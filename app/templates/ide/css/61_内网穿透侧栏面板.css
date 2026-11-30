@@ -477,7 +477,9 @@ html.theme-light .tnl-web {
   overflow: hidden;
   margin-bottom: 0;
 }
-#tunnelPanel .tnl-list-sec > .tnl-sec-h { flex: none; }
+/* 标题行不在 .tnl-top 滚动区内，少了 scrollbar-gutter(10px) + padding-right(2px) 的右侧预留，
+   「刷新」按钮会比上面「设置 / 启动 / 备用命令」等按钮多伸出 12px，这里补齐同样的右缩进 */
+#tunnelPanel .tnl-list-sec > .tnl-sec-h { flex: none; padding-right: 12px; }
 #tunnelPanel .tnl-list {
   flex: 1 1 auto;
   min-height: 0;

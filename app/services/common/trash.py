@@ -90,7 +90,7 @@ def _get_trash_item_path(trash_id):
 def _safe_filename(name):
     """将文件名转为安全的回收站文件名，避免冲突"""
     import re
-    safe = re.sub(r'[<>:"/\|?*\n\t]', '_', name)
+    safe = re.sub(r'[<>:"/\\|?*\n\t]', '_', name)
     safe = safe.strip('.')
     return safe[:180] or "unnamed"
 

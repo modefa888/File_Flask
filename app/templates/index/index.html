@@ -40,6 +40,9 @@
 <style>{% include "index/css/17_保险箱.css" %}</style>
 <style>{% include "index/css/18_自定义下拉框.css" %}</style>
 <style>{% include "index/css/19_界面美化.css" %}</style>
+<!-- m3u / m3u8 复用 IDE 的 IPTV 播放器皮肤 -->
+<style>{% include "ide/css/28_标签页内嵌视频播放器.css" %}</style>
+<style>{% include "ide/css/52_IPTV播放列表.css" %}</style>
 </head>
 <body>
 {% include 'index/partials/body.html' %}
@@ -54,6 +57,8 @@
 {% include "index/js/07_解压（服务端解压到 zip 所在目录，同移动版）.js" %}
 {% include "index/js/08_后台任务系统（压缩解压删除，同移动版：进度弹窗 + 左下角后台胶囊）.js" %}
 {% include "index/js/09_文件预览.js" %}
+<!-- m3u / m3u8 预览用的 IPTV 播放器（导出 window.iptvBuildStandalone） -->
+{% include "ide/js/51_IPTV播放列表_m3u_内嵌播放.js" %}
 {% include "index/js/10_全盘搜索.js" %}
 {% include "index/js/11_视图切换.js" %}
 {% include "index/js/12_图标大小切换.js" %}

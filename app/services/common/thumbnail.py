@@ -20,7 +20,7 @@ from ...config import (
     _THUMB_CACHE_DIR, _THUMB_CACHE_MAX_ENTRIES, _THUMB_MEM_CACHE_MAX,
     _COVER_DIR, DATA_ROOT,
 )
-from .store_db import store_conn, store_tx, migrate_json_once
+from .store_db import store_conn, store_tx, migrate_json_once, get_meta, set_meta
 
 # 图片缩略图最长边（像素）。兼顾网格小图清晰度与预览大图加载速度。
 _THUMB_IMAGE_SIZE = (512, 512)
@@ -472,7 +472,7 @@ _DUR_FAIL_TTL = 300
 
 
 def get_video_duration(video_path):
-    """返回视频时长（秒，float）；失败返回 None。内存缓存，文件未变时秒回。"""
+    """返回视频时长（秒，float）；失败返回 None。内存 + store.db 两级缓存。"""
     key = _make_cache_key(video_path)
     if key:
         with _DUR_MEM_LOCK:
@@ -484,6 +484,18 @@ def get_video_duration(video_path):
                 if fail_until > time.monotonic():
                     return None
                 _DUR_FAIL.pop(key, None)
+        # 内存没有但库里有：服务重启后不必对每个视频重新跑一遍 ffprobe。
+        # 键已经含 mtime + size，文件改动后自然失效。
+        try:
+            saved = get_meta("video_dur:" + key)
+            if saved is not None:
+                dur = float(saved)
+                with _DUR_MEM_LOCK:
+                    _DUR_MEM[key] = dur
+                    _DUR_MEM.move_to_end(key)
+                return dur
+        except Exception:
+            pass
     if not _DUR_SEM.acquire(timeout=_DUR_WAIT_TIMEOUT):
         return None
     try:
@@ -527,4 +539,9 @@ def get_video_duration(video_path):
                 _DUR_MEM.move_to_end(key)
                 while len(_DUR_MEM) > _DUR_MEM_MAX:
                     _DUR_MEM.popitem(last=False)
+        if dur is not None:
+            try:
+                set_meta("video_dur:" + key, str(dur))
+            except Exception:
+                pass                # 库暂时不可写时仍有内存缓存，不影响本次返回
     return dur

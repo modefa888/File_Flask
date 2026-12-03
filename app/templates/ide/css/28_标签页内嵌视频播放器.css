@@ -540,6 +540,32 @@ html.vpv-fillpage-lock body { overflow: hidden; }
   overflow: auto;
   padding: 4px 0;
 }
+
+/* 播放列表 / 观看记录：自定义细滚动条，替代深色侧栏上的浏览器默认白条 */
+.vpv-pl-list,
+.iptv-history {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.32) transparent;
+}
+.vpv-pl-list::-webkit-scrollbar,
+.iptv-history::-webkit-scrollbar { width: 6px; height: 6px; }
+.vpv-pl-list::-webkit-scrollbar-track,
+.iptv-history::-webkit-scrollbar-track { background: transparent; }
+.vpv-pl-list::-webkit-scrollbar-thumb,
+.iptv-history::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.3);
+  border-radius: 99px;
+}
+.vpv-pl-list::-webkit-scrollbar-thumb:hover,
+.iptv-history::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, 0.55); }
+.vpv-pl-list::-webkit-scrollbar-thumb:active,
+.iptv-history::-webkit-scrollbar-thumb:active { background: rgba(96, 165, 250, 0.7); }
+/* 浅色播放器皮肤下换成深灰滑块 */
+.vpv-wrap.vpv-light .vpv-pl-list,
+.vpv-wrap.vpv-light .iptv-history { scrollbar-color: rgba(100, 116, 139, 0.3) transparent; }
+.vpv-wrap.vpv-light .vpv-pl-list::-webkit-scrollbar-thumb,
+.vpv-wrap.vpv-light .iptv-history::-webkit-scrollbar-thumb { background: rgba(100, 116, 139, 0.28); }
+
 .vpv-pl-empty {
   padding: 26px 12px;
   text-align: center;

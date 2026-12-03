@@ -219,20 +219,21 @@
                 </div>
                 <div class="media-pager-wrap" id="mediaPagerWrap" style="display:none;">
                     <div class="media-pager">
-                        <button class="idx-btn" id="mediaPrevBtn"><i class="bi bi-chevron-left"></i> 上一页</button>
+                        <button class="idx-btn" id="mediaPrevBtn" title="上一页"><i class="bi bi-chevron-left"></i> 上一页</button>
                         <span class="media-pager-info" id="mediaPagerInfo">第 1 / 1 页</span>
-                        <button class="idx-btn" id="mediaNextBtn">下一页 <i class="bi bi-chevron-right"></i></button>
+                        <button class="idx-btn" id="mediaNextBtn" title="下一页">下一页 <i class="bi bi-chevron-right"></i></button>
+                        <span class="mp-sep"></span>
                         <select class="form-select form-select-sm media-page-size" id="mediaPageSize" title="每页条数">
-                            <option value="20" selected>20/页</option>
-                            <option value="40">40/页</option>
-                            <option value="60">60/页</option>
-                            <option value="100">100/页</option>
+                            <option value="20" selected>20 / 页</option>
+                            <option value="40">40 / 页</option>
+                            <option value="60">60 / 页</option>
+                            <option value="100">100 / 页</option>
                         </select>
                         <span class="media-jump">
-                            跳至
+                            <span>跳至</span>
                             <input type="number" class="media-jump-input" id="mediaJumpInput" min="1" step="1" placeholder="页码" title="输入页码后回车跳转">
-                            页
-                            <button class="idx-btn media-jump-btn" id="mediaJumpBtn"><i class="bi bi-arrow-return-right"></i> 跳转</button>
+                            <span>页</span>
+                            <button class="idx-btn media-jump-btn" id="mediaJumpBtn" title="跳转"><i class="bi bi-arrow-right"></i></button>
                         </span>
                     </div>
                 </div>
@@ -538,7 +539,11 @@
             const info = document.getElementById('mediaPagerInfo');
             const prev = document.getElementById('mediaPrevBtn');
             const next = document.getElementById('mediaNextBtn');
-            if (info) info.textContent = `第 ${_mediaState.page} / ${_mediaState.total_pages} 页`;
+            if (info) {
+                const cur = Number(_mediaState.page) || 1;
+                const total = Number(_mediaState.total_pages) || 1;
+                info.innerHTML = `第 <span class="mp-cur">${cur}</span> <span class="mp-slash">/</span> <span class="mp-all">${total}</span> 页`;
+            }
             if (prev) prev.disabled = _mediaState.page <= 1;
             if (next) next.disabled = _mediaState.page >= _mediaState.total_pages;
             const jumpInput = document.getElementById('mediaJumpInput');

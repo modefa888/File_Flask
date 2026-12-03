@@ -3,6 +3,62 @@
         const _IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'bmp', 'ico']);
         const _VIDEO_EXTS = new Set(['mp4', 'webm', 'mkv', 'avi', 'mov', 'm4v', 'ogg', 'flv']);
         const _AUDIO_EXTS = new Set(['mp3', 'wav', 'ogg', 'flac', 'aac', 'm4a', 'opus', 'wma', 'mp2']);
+        // IPTV 频道列表：走 /api/iptv/playlist + hls.js，不能当普通文本或视频处理
+        const _IPTV_EXTS = new Set(['m3u', 'm3u8']);
+        // 表格文件：像 IDE 一样用数据网格打开，不再显示成一大坨纯文本
+        const _SHEET_EXTS = new Set(['csv', 'tsv', 'xlsx', 'xlsm', 'xltx', 'xltm', 'xls', 'et', 'ett']);
+
+        function _sheetColName(i) {
+            let s = '';
+            let n = i + 1;
+            while (n > 0) {
+                s = String.fromCharCode(65 + (n - 1) % 26) + s;
+                n = Math.floor((n - 1) / 26);
+            }
+            return s;
+        }
+
+        // 只读表格视图：最多渲染 300 行 × 40 列，避免大表把浏览器卡死；
+        // 需要看全量 / 编辑时点「用编辑器打开」进 IDE 的完整表格编辑器。
+        function _renderSheetPreview(body, d, absPath) {
+            const MAX_ROWS = 300, MAX_COLS = 40;
+            const rows = Array.isArray(d.data) ? d.data : [];
+            const shown = rows.slice(0, MAX_ROWS);
+            let cols = Math.min(Math.max(d.cols || 0, ...rows.map(r => (r || []).length)), MAX_COLS);
+            if (!isFinite(cols) || cols < 1) cols = 1;
+            const heads = [];
+            for (let c = 0; c < cols; c++) heads.push(`<th class="sh-col">${_sheetColName(c)}</th>`);
+            const trs = shown.map((r, i) => {
+                const tds = [];
+                for (let c = 0; c < cols; c++) {
+                    const v = r && r[c] != null ? String(r[c]) : '';
+                    tds.push(`<td title="${_escapeHtml(v)}">${_escapeHtml(v)}</td>`);
+                }
+                return `<tr><th class="sh-row">${i + 1}</th>${tds.join('')}</tr>`;
+            });
+            const tsv = shown.map(r => (r || []).slice(0, cols)
+                .map(v => v == null ? '' : String(v)).join('\t')).join('\n');
+            const limited = rows.length > MAX_ROWS || (d.cols || 0) > MAX_COLS;
+            body.className = 'preview-body preview-sheet';
+            body.innerHTML = `
+                <div class="sheetv-bar">
+                    <span class="sheetv-stat"><i class="bi bi-table"></i> ${d.rows || 0} 行 × ${d.cols || 0} 列${d.truncated ? ' · 源文件已截断' : ''}${limited ? ' · 仅显示前 ' + MAX_ROWS + ' 行 / ' + MAX_COLS + ' 列' : ''}</span>
+                    <button class="sheetv-ide" id="sheetOpenIdeBtn" title="在 IDE 中用完整表格编辑器打开"><i class="bi bi-pencil-square"></i> 用编辑器打开</button>
+                </div>
+                <div class="sheetv-scroll">
+                    <table class="sheetv-table">
+                        <thead><tr><th class="sh-corner"></th>${heads.join('')}</tr></thead>
+                        <tbody>${trs.join('')}</tbody>
+                    </table>
+                </div>
+                <pre style="display:none">${_escapeHtml(tsv)}</pre>`;
+            const btn = document.getElementById('sheetOpenIdeBtn');
+            if (btn) btn.addEventListener('click', () => {
+                const parentDir = absPath.slice(0, absPath.lastIndexOf('/')) || '/';
+                window.open('/ide?path=' + encodeURIComponent(parentDir) + '&file=' + encodeURIComponent(absPath), '_blank');
+            });
+            document.getElementById('previewCopyBtn').style.display = '';
+        }
 
         // 视频预览的键盘监听清理函数：由 previewFile 内部赋值，closePreview 时调用
         let _videoPreviewUnbind = null;
@@ -46,7 +102,7 @@
         function _canPreview(ext) {
             const e = (ext || '').toLowerCase();
             // 视频走 /api/stream 流式播放（支持 Range，边下边播），不会把整个文件读进内存
-            return _TEXT_EXTS.has(e) || _IMAGE_EXTS.has(e) || _VIDEO_EXTS.has(e) || _AUDIO_EXTS.has(e);
+            return _TEXT_EXTS.has(e) || _IMAGE_EXTS.has(e) || _VIDEO_EXTS.has(e) || _AUDIO_EXTS.has(e) || _IPTV_EXTS.has(e);
         }
 
         // 点开头文件（.env / .env.example / .npmrc 等）没有常规扩展名，按首段名匹配视为文本
@@ -95,6 +151,7 @@
             const isTextFile = _TEXT_EXTS.has(ext) || _isDotfileText(absPath);
             const isVideoFile = _VIDEO_EXTS.has(ext);
             const isImageFile = _IMAGE_EXTS.has(ext);
+            const isIptvFile = _IPTV_EXTS.has(ext);
             container.innerHTML = `
             <div class="preview-overlay">
                 <div class="preview-modal">
@@ -133,6 +190,32 @@
             container.querySelector('.preview-overlay').addEventListener('click', (e) => e.stopPropagation());
             const body = container.querySelector('.preview-body');
 
+            // 表格文件：走 /api/sheet/read，渲染成和 IDE 一致的数据网格
+            if (_SHEET_EXTS.has(ext)) {
+                body.classList.remove('preview-loading');
+                fetch('/api/sheet/read?path=' + encodeURIComponent(absPath))
+                    .then(r => r.json())
+                    .then(d => {
+                        if (!d || !d.ok) throw new Error((d && d.error) || '解析表格失败');
+                        _renderSheetPreview(body, d, absPath);
+                    })
+                    .catch(err => {
+                        body.className = 'preview-body preview-error';
+                        body.innerHTML = `<i class="bi bi-exclamation-circle"></i><span>表格加载失败: ${_escapeHtml(err.message || String(err))}</span>`;
+                        document.getElementById('previewCopyBtn').style.display = 'none';
+                    });
+                return;
+            }
+            // m3u / m3u8：复用 IDE 的 IPTV 播放器（频道分组、点台即播、HLS 代理、观看记录）
+            if (isIptvFile) {
+                body.classList.remove('preview-loading');
+                if (typeof window.iptvBuildStandalone === 'function') {
+                    body.appendChild(window.iptvBuildStandalone(body, absPath));
+                } else {
+                    body.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100%;gap:8px;color:#94a3b8;"><i class="bi bi-exclamation-triangle"></i> IPTV 播放器未加载，请硬刷新页面</div>';
+                }
+                return;
+            }
             // 音乐文件：直接构建「封面 + 歌词滚动」播放器
             // （后端 /api/stream 原生支持音频流式播放，无需走 /api/preview）
             if (_AUDIO_EXTS.has(ext)) {
@@ -263,6 +346,7 @@
                             </div>
                             <canvas class="video-virtual-bg" aria-hidden="true"></canvas>
                             <video autoplay playsinline preload="metadata" style="width:100%;height:100%;">您的浏览器不支持视频播放</video>
+                            <div class="video-loading"><div class="spinner-border" role="status"></div></div>
                             <div class="video-seek-tip" style="position:absolute;bottom:92px;left:50%;transform:translate(-50%,8px);background:rgba(0,0,0,0.72);color:#fff;padding:8px 16px;border-radius:8px;font-size:0.85rem;font-weight:600;z-index:20;pointer-events:none;opacity:0;transition:opacity .2s ease,transform .2s ease;display:flex;align-items:center;gap:6px;white-space:nowrap;"></div>
                             <button class="vp-panel-toggle" title="收起播放列表"><i class="bi bi-chevron-right"></i></button>
                             <div class="video-tip" style="position:absolute;bottom:72px;left:50%;transform:translateX(-50%);background:rgba(0,0,0,0.6);color:#fff;padding:4px 10px;border-radius:6px;font-size:0.72rem;z-index:10;opacity:0;transition:opacity .3s ease;pointer-events:none;">
@@ -432,6 +516,17 @@
             const stage = body.querySelector('.video-stage');
             if (!video || !stage) return null;
 
+            // 加载中旋转图标：换源 / 缓冲时显示，首帧可播后淡出
+            const loadingEl = body.querySelector('.video-loading');
+            const setLoading = on => { if (loadingEl) loadingEl.classList.toggle('show', !!on); };
+            video.addEventListener('loadstart', () => setLoading(true));
+            video.addEventListener('waiting', () => setLoading(true));
+            video.addEventListener('stalled', () => setLoading(true));
+            video.addEventListener('canplay', () => setLoading(false));
+            video.addEventListener('playing', () => setLoading(false));
+            video.addEventListener('loadeddata', () => setLoading(false));
+            video.addEventListener('error', () => { if (transMode) setLoading(false); });
+
             // ===== 虚拟背景：把当前帧画到低分辨率 canvas，CSS 放大模糊后铺满两侧黑边 =====
             // 只用一个 video 解码源，canvas 每 50ms 取一帧，画布宽度取舞台的 1/4，开销很小。
             const bg = body.querySelector('.video-virtual-bg');
@@ -490,16 +585,6 @@
             const transUrlOf = (p, ss) => '/api/stream_transcode?path=' + encodeURIComponent(p) + '&ss=' + encodeURIComponent(String(ss || 0));
             const infoUrlOf = p => '/api/video_playback_info?path=' + encodeURIComponent(p);
             const stopCachePoll = () => { if (cachePollTimer) { clearInterval(cachePollTimer); cachePollTimer = null; } };
-            // 探测最多等 2.5 秒，超时就先按直连起播（后面还有 error 兜底），
-            // 绝不因为探测慢让用户对着黑屏干等。
-            const fetchInfo = p => new Promise(resolve => {
-                let done = false;
-                const timer = setTimeout(() => { if (!done) { done = true; resolve(null); } }, 2500);
-                fetch(infoUrlOf(p)).then(r => r.ok ? r.json() : null)
-                    .then(info => { if (!done) { done = true; clearTimeout(timer); resolve(info); } })
-                    .catch(() => { if (!done) { done = true; clearTimeout(timer); resolve(null); } });
-            });
-
             // 拉取真实总时长：转码流 duration 为 Infinity，进度条/拖拽都靠它换算
             const fetchTransDuration = p => {
                 fetch('/api/video_duration?path=' + encodeURIComponent(p))
@@ -530,6 +615,7 @@
 
             // 切换到转码流（ss 为绝对起播秒数）
             const startTranscode = (p, ss, autoplay, silent) => {
+                setLoading(true);
                 const first = !transMode;
                 transMode = true;
                 curPath = p;
@@ -548,8 +634,10 @@
             };
 
             // 加载某个视频（初始化 / 播放列表切集共用）
-            // 先用轻量接口判断是否需要转码：需要且缓存未就绪就直接走转码流，
-            // 不再让浏览器对解不了的编码空等/黑屏；缓存就绪后则直连，起播快且可拖动。
+            // 先直连 /api/stream 起播，不让 ffprobe 探测挡在前面：
+            // 绝大多数 mp4 是浏览器原生支持的 H.264/AAC，直连最快且天然支持拖动。
+            // 探测结果异步回来后，只有明确「必须转码」才切转码流；
+            // 另有 error / checkDecodable 两道兜底应对解不了的编码。
             const loadSource = (p, opts) => {
                 opts = opts || {};
                 if (!p) return;
@@ -560,35 +648,31 @@
                 transStart = 0;
                 transDur = 0;
                 resetVirtualBg();
+                setLoading(true);
+                if (_VP_TRANSCODE_FIRST.has(extOf(p))) {
+                    startTranscode(p, 0, opts.autoplay !== false);
+                    watchCacheReady(p);
+                    return;
+                }
                 const applySeek = () => {
                     if (opts.seekTo == null) return;
                     const go = () => { seekAbs(opts.seekTo); video.removeEventListener('loadedmetadata', go); };
                     if (video.readyState >= 1) go();
                     else video.addEventListener('loadedmetadata', go);
                 };
-                const directPlay = () => {
-                    video.src = streamUrlOf(token);
-                    video.load();
-                    if (opts.autoplay !== false) video.play().catch(() => {});
-                    updateProgress();
-                    applySeek();
-                };
-                if (_VP_TRANSCODE_FIRST.has(extOf(p))) {
-                    startTranscode(p, 0, opts.autoplay !== false);
-                    watchCacheReady(p);
-                    return;
-                }
-                fetchInfo(p)
-                    .then(info => {
-                        if (curPath !== token) return;
-                        if (info && info.need_transcode && !info.ready) {
-                            startTranscode(token, 0, opts.autoplay !== false);
-                            watchCacheReady(token);
-                        } else {
-                            directPlay();
-                        }
-                    })
-                    .catch(directPlay);
+                video.src = streamUrlOf(token);
+                video.load();
+                if (opts.autoplay !== false) video.play().catch(() => {});
+                updateProgress();
+                applySeek();
+                // 探测只用于补一次主动转码切换，不再阻塞起播。
+                fetch(infoUrlOf(p)).then(r => r.ok ? r.json() : null).then(info => {
+                    if (!info || curPath !== token || transMode) return;
+                    if (info.need_transcode && !info.ready) {
+                        startTranscode(token, video.currentTime || 0, !video.paused);
+                        watchCacheReady(token);
+                    }
+                }).catch(() => {});
             };
 
             // 直连源解码失败 / 出不了画面 → 自动切转码
@@ -1689,27 +1773,53 @@
                         _switchVideoInPlace(body, el.dataset.path);
                     });
                 });
-                // 异步获取各视频时长（ffprobe 后端探测 + 前端缓存），追加到副标题
+                // 异步获取各视频时长（ffprobe 后端探测 + 前端缓存），追加到副标题。
+                // 必须等主视频起播后再探测：外置盘上单次 ffprobe 可达 5~7 秒，
+                // 一次性并发几十个会抢光磁盘/CPU，主视频要等 20 秒才开始出画面。
+                // 同时把探测并发限制为 2，避免后端 8 路 ffprobe 排队拖慢彼此。
                 const fmtDur = (s) => {
                     s = Math.round(s);
                     const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
                     return (h ? h + ':' + String(m).padStart(2, '0') : String(m)) + ':' + String(sec).padStart(2, '0');
                 };
-                vids.forEach((it, i) => {
-                    const p = dir + '/' + it.name;
-                    const subEl = listEl.querySelector(`.vp-item[data-i="${i}"] .vp-sub`);
-                    if (!subEl) return;
-                    if (_vpDurCache[p]) { subEl.textContent += ' · ' + _vpDurCache[p]; return; }
-                    fetch(`/api/video_duration?path=${encodeURIComponent(p)}`)
-                        .then(r => r.ok ? r.json() : null)
-                        .then(d => {
-                            if (!d || !d.duration) return;
-                            const t = fmtDur(d.duration);
-                            _vpDurCache[p] = t;
-                            if (subEl.isConnected) subEl.textContent += ' · ' + t;
-                        })
-                        .catch(() => {});
-                });
+                const durJobs = vids.map((it, i) => ({
+                    p: dir + '/' + it.name,
+                    subEl: listEl.querySelector(`.vp-item[data-i="${i}"] .vp-sub`),
+                }));
+                let durCursor = 0, durRunning = 0, durStarted = false;
+                const pumpDur = () => {
+                    while (durRunning < 2 && durCursor < durJobs.length) {
+                        const job = durJobs[durCursor++];
+                        if (!job.subEl) continue;
+                        if (_vpDurCache[job.p]) {
+                            job.subEl.textContent += ' · ' + _vpDurCache[job.p];
+                            continue;
+                        }
+                        durRunning++;
+                        fetch(`/api/video_duration?path=${encodeURIComponent(job.p)}`)
+                            .then(r => r.ok ? r.json() : null)
+                            .then(d => {
+                                if (!d || !d.duration) return;
+                                const t = fmtDur(d.duration);
+                                _vpDurCache[job.p] = t;
+                                if (job.subEl.isConnected) job.subEl.textContent += ' · ' + t;
+                            })
+                            .catch(() => {})
+                            .then(() => { durRunning--; pumpDur(); });
+                    }
+                };
+                const startDur = () => {
+                    if (durStarted) return;
+                    durStarted = true;
+                    pumpDur();
+                };
+                const mainVideo = document.querySelector('#previewContainer video');
+                if (!mainVideo || mainVideo.readyState >= 2) startDur();
+                else {
+                    mainVideo.addEventListener('playing', startDur, { once: true });
+                    mainVideo.addEventListener('canplay', startDur, { once: true });
+                    setTimeout(startDur, 12000);   // 起播失败也要让时长最终显示出来
+                }
                 // 播完行为按播放模式处理：顺序=播下一个（末尾停止）、循环=原生 loop、随机=随机换一个
                 const video = document.querySelector('#previewContainer video');
                 // 封面与网格共用 /api/thumbnail（磁盘/浏览器两级缓存），没必要等主视频 canplay：

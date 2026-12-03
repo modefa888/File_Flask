@@ -790,6 +790,102 @@
             color: #1a202c;
         }
 
+        /* 表格文件预览：参考 IDE 表格编辑器的数据网格（浅色版） */
+        .preview-body.preview-sheet {
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            background: #fff;
+        }
+        .sheetv-bar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            padding: 8px 14px;
+            border-bottom: 1px solid #e2e8f0;
+            background: #f8fafc;
+            flex: none;
+        }
+        .sheetv-stat {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 0.8rem;
+            color: #475569;
+        }
+        .sheetv-stat i { color: #2563eb; }
+        .sheetv-ide {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            padding: 5px 12px;
+            border: 1px solid #bfdbfe;
+            border-radius: 999px;
+            background: #eff6ff;
+            color: #2563eb;
+            font-size: 0.78rem;
+            cursor: pointer;
+        }
+        .sheetv-ide:hover { background: #dbeafe; border-color: #93c5fd; }
+        .sheetv-scroll {
+            flex: 1;
+            min-height: 0;
+            overflow: auto;
+            scrollbar-width: thin;
+        }
+        .sheetv-scroll::-webkit-scrollbar { width: 8px; height: 8px; }
+        .sheetv-scroll::-webkit-scrollbar-thumb {
+            background: rgba(148, 163, 184, 0.45);
+            border-radius: 99px;
+        }
+        .sheetv-table {
+            border-collapse: separate;
+            border-spacing: 0;
+            min-width: 100%;
+            font-family: "SF Mono", "Menlo", "Consolas", monospace;
+            font-size: 0.78rem;
+            color: #334155;
+        }
+        .sheetv-table th,
+        .sheetv-table td {
+            border-right: 1px solid #e8eef6;
+            border-bottom: 1px solid #e8eef6;
+            padding: 5px 9px;
+            height: 28px;
+            max-width: 260px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .sheetv-table thead th {
+            position: sticky;
+            top: 0;
+            z-index: 3;
+            background: #eff6ff;
+            color: #2563eb;
+            font-weight: 600;
+            text-align: center;
+        }
+        .sheetv-table .sh-col { min-width: 64px; }
+        .sheetv-table .sh-row,
+        .sheetv-table .sh-corner {
+            position: sticky;
+            left: 0;
+            z-index: 2;
+            min-width: 44px;
+            background: #f8fafc;
+            color: #94a3b8;
+            font-weight: 500;
+            text-align: center;
+        }
+        .sheetv-table thead .sh-corner {
+            z-index: 4;
+            background: #dbeafe;
+        }
+        .sheetv-table tbody tr:nth-child(even) td { background: #fafcff; }
+        .sheetv-table tbody tr:hover td { background: #eff6ff; }
+
         .preview-body.preview-image {
             display: flex;
             align-items: center;
@@ -1242,6 +1338,27 @@
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
+        }
+
+        /* ===== 视频加载中：居中旋转图标，起播/缓冲时显示，能播时淡出 ===== */
+        .video-stage .video-loading {
+            position: absolute;
+            inset: 0;
+            z-index: 8;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity .25s ease;
+        }
+        .video-stage .video-loading.show { opacity: 1; }
+        .video-stage .video-loading .spinner-border {
+            width: 3rem;
+            height: 3rem;
+            color: #fff;
+            border-width: .28em;
+            filter: drop-shadow(0 2px 12px rgba(0, 0, 0, .85));
         }
 
         /* ===== 播放列表面板收起/展开：右缘隐藏式透明按钮，平时不可见，悬停浮现 ===== */

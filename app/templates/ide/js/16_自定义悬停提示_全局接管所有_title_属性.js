@@ -87,5 +87,13 @@
     loadGitStatus();          // 启动时同步分支信息到状态栏
     loadGitignoreRules();     // 启动时加载 .gitignore 规则，文件树忽略条目置灰
     if (typeof sessionRestore === "function") await sessionRestore();
+    // ?file= 自动打开文件时：展开侧栏、切到资源管理器并高亮该文件。
+    // 放在 sessionRestore 之后，避免被恢复的旧面板覆盖；此时文件树也已建好。
+    if (INITIAL_FILE) {
+      const sb = $("sidebar");
+      if (sb && sb.classList.contains("collapsed")) toggleSidebar();
+      showPanel("explorer");
+      revealInTree(INITIAL_FILE);
+    }
   });
 })();

@@ -579,7 +579,8 @@
 
     /* ---------- 键盘：空格 / M / F（仅当前标签可见时接管） ---------- */
     function onKey(e) {
-      if (destroyed || !host.isConnected || !host.classList.contains("active")) return;
+      if (destroyed || !host.isConnected ||
+          (!tab.standalone && !host.classList.contains("active"))) return;
       var tag = (e.target && e.target.tagName || "").toLowerCase();
       if (tag === "input" || tag === "textarea" || tag === "select" || (e.target && e.target.isContentEditable)) return;
       var k = (e.key || "").toLowerCase();
@@ -615,3 +616,21 @@
     setTimeout(load, 0);
     return root;
   }
+
+  /* 文件管理器首页预览弹窗复用：没有编辑器 tab，只给容器和文件路径 */
+  window.iptvBuildStandalone = function (host, path) {
+    if (!host) return null;
+    var tab = { host: host, path: path, standalone: true };
+    var root = iptvBuildView(tab);
+    // 首页没有文本编辑器可返回，把「返回编辑」改成「关闭预览」
+    var back = root.querySelector(".iptv-back");
+    if (back) {
+      back.title = "关闭预览";
+      back.innerHTML = '<i class="bi bi-x-lg"></i>';
+      back.addEventListener("click", function () {
+        if (typeof window.closePreview === "function") window.closePreview();
+        else if (root.parentNode) root.parentNode.removeChild(root);
+      });
+    }
+    return root;
+  };

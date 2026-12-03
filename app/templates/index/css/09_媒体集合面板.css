@@ -425,9 +425,9 @@
 
 /* ---------- 分页区 ---------- */
 .media-pager-wrap {
-    padding: 12px 22px;
-    border-top: 1px solid #eef2f7;
-    background: #fbfcfe;
+    padding: 13px 20px;
+    border-top: 1px solid #e8eef7;
+    background: linear-gradient(180deg, #fcfdff 0%, #f5f9ff 100%);
     display: flex;
     justify-content: center;
     flex-shrink: 0;
@@ -436,31 +436,95 @@
 .media-pager {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
     flex-wrap: wrap;
     justify-content: center;
 }
 
+/* 上一页 / 下一页：胶囊按钮，与顶部分类 tab 同一套圆角语言 */
 .media-pager .idx-btn {
-    min-width: 92px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-width: 88px;
+    height: 34px;
+    padding: 0 14px;
+    border: 1px solid #d7e2f2;
+    border-radius: 999px;
+    background: #fff;
+    color: #475569;
+    font-size: 0.8rem;
+    font-weight: 500;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    transition: border-color 0.18s ease, background 0.18s ease, color 0.18s ease,
+                transform 0.18s ease, box-shadow 0.18s ease;
 }
 
+.media-pager .idx-btn i { font-size: 0.85rem; }
+
+.media-pager .idx-btn:hover:not(:disabled) {
+    border-color: #93c5fd;
+    background: #eff6ff;
+    color: #2563eb;
+    transform: translateY(-1px);
+    box-shadow: 0 3px 10px rgba(37, 99, 235, 0.12);
+}
+
+.media-pager .idx-btn:active:not(:disabled) { transform: translateY(0); }
+
 .media-pager .idx-btn:disabled {
-    opacity: 0.45;
+    opacity: 0.4;
     cursor: not-allowed;
 }
 
+/* 页码：当前页高亮，总数弱化 */
 .media-pager-info {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 34px;
+    padding: 0 13px;
+    border: 1px solid #e4ebf5;
+    border-radius: 999px;
+    background: #fff;
     font-size: 0.8rem;
-    color: #475569;
+    color: #64748b;
     font-variant-numeric: tabular-nums;
-    min-width: 96px;
-    text-align: center;
+    white-space: nowrap;
 }
 
+.media-pager-info .mp-cur {
+    color: #2563eb;
+    font-weight: 700;
+    font-size: 0.9rem;
+}
+.media-pager-info .mp-slash { color: #cbd5e1; }
+.media-pager-info .mp-all { color: #475569; font-weight: 600; }
+
+/* 分页控件之间的细分隔线 */
+.media-pager .mp-sep {
+    width: 1px;
+    height: 22px;
+    background: #e2e8f0;
+    margin: 0 2px;
+}
+
+/* 每页条数：覆盖自定义下拉框触发器 */
 .media-page-size {
     width: auto !important;
-    min-width: 96px;
+    min-width: 86px;
+}
+.media-pager .cselect-btn {
+    height: 34px;
+    padding: 0 12px;
+    border-color: #d7e2f2;
+    border-radius: 999px;
+    font-size: 0.8rem;
+}
+.media-pager .cselect-btn:hover:not(:disabled) {
+    border-color: #93c5fd;
+    background: #eff6ff;
 }
 
 /* ---------- 跳转到指定页 ---------- */
@@ -468,19 +532,22 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    font-size: 0.78rem;
-    color: #475569;
+    font-size: 0.8rem;
+    color: #64748b;
 }
 
 .media-jump-input {
-    width: 76px;
-    padding: 4px 8px;
-    border: 1px solid #e2e8f0;
-    border-radius: 8px;
-    font-size: 0.78rem;
+    width: 66px;
+    height: 34px;
+    padding: 0 8px;
+    border: 1px solid #d7e2f2;
+    border-radius: 999px;
+    background: #fff;
+    font-size: 0.8rem;
     text-align: center;
     color: #334155;
     outline: none;
+    font-variant-numeric: tabular-nums;
     -moz-appearance: textfield;
     appearance: textfield;
     transition: border-color 0.15s ease, box-shadow 0.15s ease;
@@ -497,15 +564,24 @@
     box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
 }
 
+/* 跳转按钮：圆形主色图标按钮 */
 .media-pager .media-jump-btn {
-    min-width: auto;
-    padding: 4px 12px;
-    background: #2563eb;
-    color: white;
+    min-width: 34px;
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    border-color: transparent;
+    border-radius: 50%;
+    background: linear-gradient(135deg, #2563eb, #3b82f6);
+    color: #fff;
+    box-shadow: 0 3px 10px rgba(37, 99, 235, 0.25);
 }
 
-.media-pager .media-jump-btn:hover {
-    background: #1d4ed8;
+.media-pager .media-jump-btn:hover:not(:disabled) {
+    border-color: transparent;
+    background: linear-gradient(135deg, #1d4ed8, #2563eb);
+    color: #fff;
+    box-shadow: 0 4px 14px rgba(37, 99, 235, 0.35);
 }
 
 /* ---------- 过滤设置按钮 ---------- */

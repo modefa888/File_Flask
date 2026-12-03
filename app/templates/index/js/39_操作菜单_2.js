@@ -17,7 +17,7 @@
             const items = [];
             // 视频：播放放最上面（常用操作优先）
             const _menuExt = isDir ? '' : _getExtFromPath(absPath);
-            if (!isDir && _VIDEO_EXTS.has(_menuExt)) {
+            if (!isDir && (_VIDEO_EXTS.has(_menuExt) || _IPTV_EXTS.has(_menuExt))) {
                 items.push({ icon: 'bi bi-play-circle', label: '播放', action: 'play', cls: '' });
             }
             items.push({ icon: 'bi bi-pencil', label: '重命名', action: 'rename', cls: '' });
@@ -32,7 +32,7 @@
             if (!isDir) {
                 const ext = _menuExt;
                 items.push({ icon: 'bi bi-folder-symlink', label: '打开所在文件夹', action: 'open-parent', cls: '' });
-                if (_TEXT_EXTS.has(ext) || _IMAGE_EXTS.has(ext) || _isZip(ext) || _VIDEO_EXTS.has(ext)) {
+                if (_TEXT_EXTS.has(ext) || _IMAGE_EXTS.has(ext) || _isZip(ext) || _VIDEO_EXTS.has(ext) || _IPTV_EXTS.has(ext)) {
                     items.push({ icon: 'bi bi-download', label: '下载文件', action: 'download', cls: '' });
                 }
                 if (_TEXT_EXTS.has(ext)) {

@@ -61,6 +61,9 @@
   // 工作区根目录：?path 优先，其次 localStorage（不带参数访问时自动恢复上次项目）；
   // 去掉尾部斜杠，否则文件树会拼出 "a//b" 这种路径，与搜索/新建等入口的标准路径对不上，
   // 同一个文件会被当成两个文件重复打开
+  // ?file=<绝对路径>：启动后自动打开指定文件（首页预览「用编辑器打开」用）。
+  // 必须在下面 history.replaceState 把 URL 换成 ?id= 之前读出来。
+  const INITIAL_FILE = (new URLSearchParams(location.search).get("file") || "").trim();
   const ROOT = (() => {
     let raw = (new URLSearchParams(location.search).get("path") || "").trim();
     if (!raw) {
@@ -2506,5 +2509,14 @@
     sessionSaveTabs();
     renderWelcomeExtra();   // 空编辑器时欢迎页重新可见，刷新最近打开 / 扩展入口
     ideEmit("fileClosed", { path: tab.path, name: tab.name });   // 广播给插件
+  }
+
+  // URL 带 ?file= 时自动打开该文件：延迟到所有脚本执行完，
+  // 确保 openFile 与各编辑器模块（表格 / IPTV / 视频）都已就绪
+  if (INITIAL_FILE) {
+    setTimeout(function () {
+      try { openFile(INITIAL_FILE, baseName(INITIAL_FILE)); }
+      catch (e) { console.error("打开 URL 指定文件失败", e); }
+    }, 0);
   }
 

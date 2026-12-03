@@ -63,6 +63,9 @@
   .g-btn.split-arrow:hover { background: #0d7cc4; }
   .g-btn.split-arrow i { transition: transform .12s ease; }
   .g-btn.split-arrow.open i { transform: rotate(180deg); }
+  /* 提交中：复用已有的 gspin 动画，按钮与下拉箭头一起禁用 */
+  .git-commit-spin { display: inline-block; animation: gspin .9s linear infinite; }
+  .git-commit-btns .g-btn:disabled { opacity: .6; cursor: not-allowed; }
   .git-list { flex: 1; overflow-y: auto; overflow-x: hidden; min-height: 0; display: flex; flex-direction: column; }
   /* 更改区始终完整显示（不压缩、无内部滚动条），与参考图一致；
      内容超出面板时由 .git-list 整体滚动。图形区占满剩余空间，最矮 140px */

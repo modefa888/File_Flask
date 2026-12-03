@@ -2431,8 +2431,22 @@
   ];
   const commitModeLabel = (id) => (COMMIT_MODES.find(m => m.id === id) || COMMIT_MODES[0]).label;
   function updateCommitBtnLabel() { $("gitCommitBtnLabel").textContent = commitModeLabel(gitCommitMode); }
+  // 提交中：按钮转圈禁用，防止重复点击 / Ctrl+Enter 触发多次提交
+  let gitCommitting = false;
+  function setGitCommitting(on) {
+    gitCommitting = on;
+    const btn = $("gitCommitBtn"), more = $("gitCommitMore"), label = $("gitCommitBtnLabel");
+    if (btn) {
+      btn.disabled = on;
+      const icon = btn.querySelector("i");
+      if (icon) icon.className = on ? "bi bi-arrow-repeat git-commit-spin" : "bi bi-check-lg";
+    }
+    if (more) more.disabled = on;
+    if (label) label.textContent = on ? "提交中…" : commitModeLabel(gitCommitMode);
+  }
   function doGitCommit(mode) {
     mode = mode || gitCommitMode;
+    if (gitCommitting) return;
     if (!gitState.isRepo) { toast("当前不是 Git 仓库", "warn"); return; }
     const msg = $("gitCommitMsg").value.trim();
     const amend = mode === "amend";
@@ -2451,6 +2465,7 @@
       }
       return;
     }
+    setGitCommitting(true);
     gitPost("/api/git/commit", { repo: gitState.repo, message: msg, amend: amend },
         commitModeLabel(mode) + "成功")
       .then(ok => {
@@ -2460,7 +2475,8 @@
         refreshTree(ROOT);
         if (mode === "push") remoteOp("push", "推送");
         if (mode === "sync") remoteOp("pull", "拉取", () => remoteOp("push", "推送"));
-      });
+      })
+      .finally(() => setGitCommitting(false));
   }
   /* 提交按钮下拉菜单（VS Code 式拆分按钮） */
   function showCommitMenu(anchor) {

@@ -63,8 +63,17 @@
   .g-btn.split-arrow:hover { background: #0d7cc4; }
   .g-btn.split-arrow i { transition: transform .12s ease; }
   .g-btn.split-arrow.open i { transform: rotate(180deg); }
-  /* 提交中：复用已有的 gspin 动画，按钮与下拉箭头一起禁用 */
-  .git-commit-spin { display: inline-block; animation: gspin .9s linear infinite; }
+  /* 提交中：纯 CSS 圆环 spinner，不依赖图标字体，稳定旋转 */
+  .git-commit-spin {
+    display: inline-block;
+    width: 13px;
+    height: 13px;
+    border: 2px solid rgba(255, 255, 255, 0.4);
+    border-top-color: #fff;
+    border-radius: 50%;
+    animation: gspin .7s linear infinite;
+    vertical-align: -2px;
+  }
   .git-commit-btns .g-btn:disabled { opacity: .6; cursor: not-allowed; }
   .git-list { flex: 1; overflow-y: auto; overflow-x: hidden; min-height: 0; display: flex; flex-direction: column; }
   /* 更改区始终完整显示（不压缩、无内部滚动条），与参考图一致；

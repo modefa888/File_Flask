@@ -2439,7 +2439,7 @@
     if (btn) {
       btn.disabled = on;
       const icon = btn.querySelector("i");
-      if (icon) icon.className = on ? "bi bi-arrow-repeat git-commit-spin" : "bi bi-check-lg";
+      if (icon) icon.className = on ? "git-commit-spin" : "bi bi-check-lg";
     }
     if (more) more.disabled = on;
     if (label) label.textContent = on ? "提交中…" : commitModeLabel(gitCommitMode);

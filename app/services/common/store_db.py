@@ -814,11 +814,12 @@ def _store_conn_raw():
     """真正打开一条新连接（调用方负责关闭）。"""
     conn = sqlite3.connect(_STORE_DB_FILE, timeout=30)
     conn.row_factory = sqlite3.Row
-    if _JOURNAL["mode"] == "delete":
-        conn.execute("PRAGMA synchronous=FULL")
-        return conn
-    if _JOURNAL["mode"] == "wal":
-        conn.execute("PRAGMA synchronous=NORMAL")
+    if _JOURNAL["mode"] in ("delete", "wal"):
+        try:
+            conn.execute("PRAGMA synchronous=%s" % ("FULL" if _JOURNAL["mode"] == "delete" else "NORMAL"))
+        except sqlite3.Error:
+            conn.close()
+            raise
         return conn
     try:
         conn.execute("PRAGMA journal_mode=WAL")

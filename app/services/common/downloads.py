@@ -359,6 +359,11 @@ def _build_zip(tid, entries, total, out_path, zip_level):
         except OSError:
             pass
         _update(tid, status="failed", phase="", error=str(e)[:300])
+    finally:
+        # 打包线程已结束（完成 / 取消 / 失败），取消标记不再有用，
+        # 否则每取消一次任务 _CANCEL 就永久多一个 tid。
+        with _CANCEL_LOCK:
+            _CANCEL.discard(tid)
 
 
 class _Cancelled(Exception):
@@ -558,11 +563,16 @@ def set_status(tid, status, error=""):
 
 def request_cancel(tid):
     """打包中的任务：置取消标记，由线程自行收尾。"""
-    with _CANCEL_LOCK:
-        _CANCEL.add(tid)
     task = get(tid)
-    if task and task["status"] in ("pending", "building"):
-        _update(tid, phase="正在取消…")
+    # 只对仍在进行中的任务置标记；已结束的任务再点取消不应留下永不清理的 tid
+    if not task or task["status"] not in ("pending", "building"):
+        return False
+    with _CANCEL_LOCK:
+        # 兜底：取消标记是短生命的，异常残留时超过上限就整批清掉，保证集合有界
+        if len(_CANCEL) >= 1024:
+            _CANCEL.clear()
+        _CANCEL.add(tid)
+    _update(tid, phase="正在取消…")
     return True
 
 

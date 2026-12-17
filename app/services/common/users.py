@@ -526,6 +526,10 @@ def touch_api(username: str, api: str):
         hit = _api_seen.get(username)
         if hit and hit[0] == api and now - hit[1] < _API_TOUCH_GAP:
             return
+        # 上限兜底：账号被删除后键不会自己消失，限制内存占用（按写入顺序淘汰最旧）
+        if username not in _api_seen and len(_api_seen) >= 512:
+            for k in list(_api_seen)[:len(_api_seen) - 512 + 1]:
+                _api_seen.pop(k, None)
         _api_seen[username] = (api, now)
     try:
         _ensure_table()

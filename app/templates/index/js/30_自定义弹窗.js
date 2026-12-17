@@ -53,21 +53,23 @@
                 </div>
             `;
                 container.appendChild(overlay);
-                const close = () => {
+                const onKey = (e) => { if (e.key === 'Escape') done(false); };
+                const done = (result) => {
+                    // 所有关闭路径（按钮 / 遮罩 / Esc）统一解绑 keydown，
+                    // 否则每次点「确认/取消」都会在 document 上遗留一个监听器。
+                    document.removeEventListener('keydown', onKey);
                     if (document.body.contains(overlay)) overlay.remove();
+                    resolve(result);
                 };
                 overlay.querySelectorAll('[data-result]').forEach(btn => {
                     btn.addEventListener('click', () => {
-                        close();
-                        resolve(btn.dataset.result === 'true');
+                        done(btn.dataset.result === 'true');
                     });
                 });
                 overlay.addEventListener('click', (e) => {
-                    if (e.target === overlay) { close(); resolve(false); }
+                    if (e.target === overlay) { done(false); }
                 });
-                document.addEventListener('keydown', function onKey(e) {
-                    if (e.key === 'Escape') { close(); resolve(false); document.removeEventListener('keydown', onKey); }
-                });
+                document.addEventListener('keydown', onKey);
             });
         }
 

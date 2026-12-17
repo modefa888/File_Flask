@@ -1169,7 +1169,14 @@ def _deps_unmet(task):
 
 def _tick():
     now = datetime.now().replace(microsecond=0)
-    for t in crondb.list_tasks():
+    tasks = crondb.list_tasks()
+    # 清理已删除任务的触发标记：_LAST_FIRED 的 key 是每次新建任务生成的随机 id，
+    # 任务删除后条目不会自己消失。每次 tick 只保留仍存在的任务（集合通常很小）。
+    if _LAST_FIRED:
+        live_ids = {t["id"] for t in tasks}
+        for stale in [k for k in _LAST_FIRED if k not in live_ids]:
+            _LAST_FIRED.pop(stale, None)
+    for t in tasks:
         if not t.get("enabled"):
             continue
         tid = t["id"]

@@ -275,6 +275,7 @@ def api_iptv_proxy():
             body = resp.read(_MAX_M3U8_BYTES)
             text = body.decode("utf-8", "replace")
             out = _rewrite_playlist(text, resp.geturl() or target)
+            resp.close()                       # 播放列表已读完，及时归还上游连接
             r = Response(out, mimetype="application/vnd.apple.mpegurl")
             r.headers["Cache-Control"] = "no-store"
             return r
@@ -284,6 +285,7 @@ def api_iptv_proxy():
             rest = resp.read(_MAX_M3U8_BYTES)
             text = (head + rest).decode("utf-8", "replace")
             out = _rewrite_playlist(text, resp.geturl() or target)
+            resp.close()                       # 同上；m3u8 会被客户端高频轮询，不能每次泄漏连接
             r = Response(out, mimetype="application/vnd.apple.mpegurl")
             r.headers["Cache-Control"] = "no-store"
             return r

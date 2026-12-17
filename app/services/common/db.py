@@ -146,20 +146,31 @@ def _get_index_conn(db_path=None):
         return _open_empty_index_conn()
     try:
         conn = sqlite3.connect(path, timeout=30)
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA synchronous=NORMAL")
-        # 大小写敏感的 LIKE 才能让 abs_path LIKE '前缀%' 走索引（默认 OFF 时是全表扫描，
-        # 百万行索引库单次查询可达数秒，目录列表会被拖到超时）
-        conn.execute("PRAGMA case_sensitive_like=ON")
-        return conn
     except sqlite3.OperationalError:
-        # 只读文件系统：用 immutable 模式只读打开
+        conn = None
+    if conn is not None:
         try:
-            conn = sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True, timeout=30)
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=NORMAL")
+            # 大小写敏感的 LIKE 才能让 abs_path LIKE '前缀%' 走索引（默认 OFF 时是全表扫描，
+            # 百万行索引库单次查询可达数秒，目录列表会被拖到超时）
             conn.execute("PRAGMA case_sensitive_like=ON")
             return conn
         except sqlite3.OperationalError:
-            raise
+            # PRAGMA 失败（如只读文件系统）：必须先关掉这条连接再回退，否则每次
+            # 查询都泄漏一个连接 / 文件描述符。
+            try:
+                conn.close()
+            except Exception:                           # noqa: BLE001
+                pass
+    # 只读文件系统：用 immutable 模式只读打开
+    conn = sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True, timeout=30)
+    try:
+        conn.execute("PRAGMA case_sensitive_like=ON")
+    except Exception:                                   # noqa: BLE001
+        conn.close()
+        raise
+    return conn
 
 
 def _init_index_db(db_path=None):

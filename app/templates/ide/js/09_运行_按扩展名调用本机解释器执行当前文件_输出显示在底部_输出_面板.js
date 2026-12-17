@@ -349,6 +349,15 @@
     if (typeof opFindReset === "function") opFindReset();   // 输出清空 → 搜索命中计数归零
     histRender();
   }
+  const OP_LINE_MAX = 2000;   // 输出面板 DOM 行数上限，与 histPush 的 buf 上限一致
+  function opTrimLines(body) {
+    // 持续刷屏的进程（死循环 print / 长跑服务）每帧追加行，不裁剪会让 span 无限累积。
+    while (body.childElementCount > OP_LINE_MAX) {
+      const gone = body.firstElementChild;
+      if (gone && typeof opFindDropLine === "function") opFindDropLine(gone);  // 命中行被淘汰要扣计数
+      if (gone) gone.remove();
+    }
+  }
   function opLine(text, cls) {
     if (/进程已退出，代码/.test(text || "")) cls = ((cls || "") + " op-result").trim();   // 运行结果单独一类
     if (curHist) histPush(curHist, text, cls);                  // 运行记录缓存
@@ -359,6 +368,7 @@
     span.textContent = (text || "");
     body.appendChild(span);
     if (typeof opFindNewLine === "function") opFindNewLine(span);   // 搜索条开着时新行实时参与匹配
+    opTrimLines(body);
     body.scrollTop = body.scrollHeight;
   }
   function opLineHtml(html, cls) {
@@ -370,6 +380,7 @@
     span.innerHTML = html;
     body.appendChild(span);
     if (typeof opFindNewLine === "function") opFindNewLine(span);
+    opTrimLines(body);
     body.scrollTop = body.scrollHeight;
   }
 

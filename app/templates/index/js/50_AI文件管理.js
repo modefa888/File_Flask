@@ -490,6 +490,23 @@
         }
 
         function _aiFmBodyEl() { return document.getElementById('aiFmBody'); }
+        // 单个超长会话里气泡会持续累积；新一轮对话开始时裁掉最旧的气泡，
+        // 只保留最近 300 个节点。跳过正在使用 / 浮层类节点，避免破坏进行中的交互。
+        function _aiFmTrimBubbles() {
+            const b = _aiFmBodyEl();
+            if (!b) return;
+            const MAX = 300;
+            let n = b.childElementCount;
+            if (n <= MAX) return;
+            const keep = new Set([_aiFm.thinking, _aiFm.curBubble, _aiFm.stepsBox].filter(Boolean));
+            const nodes = Array.prototype.slice.call(b.children);
+            for (let i = 0; i < nodes.length && n > MAX; i++) {
+                const el = nodes[i];
+                if (keep.has(el)) continue;
+                if (el.classList && (el.classList.contains('aifm-ask') && !el.classList.contains('decided'))) continue;
+                if (el.parentNode) { el.parentNode.removeChild(el); n--; }
+            }
+        }
         function _aiFmScroll() {
             const b = _aiFmBodyEl();
             if (b) b.scrollTop = b.scrollHeight;
@@ -756,6 +773,7 @@
                 _aiFm.savedMids = new Set();
             }
 
+            _aiFmTrimBubbles();   // 新一轮对话前裁掉最旧气泡，防止长会话 DOM 无限增长
             _aiFm.history.push({ mid: _aiFmNewPid(), role: 'user', content: text, ts: Date.now() });
             const userMsg = document.createElement('div');
             userMsg.className = 'aifm-msg user';

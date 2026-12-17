@@ -359,7 +359,7 @@ def api_pip_install():
                     resp["content"] = content
                 resp["versions"] = {k: v["version"] for k, v in updates.items()}
                 for k, v in resp["versions"].items():
-                    _latest_cache[k] = (time.time(), v)
+                    _latest_cache_put(k, v)
         return jsonify(resp)
     except subprocess.TimeoutExpired:
         return jsonify({"ok": False, "error": "安装超时（600 秒）"}), 504
@@ -628,6 +628,22 @@ _LATEST_TTL = 600
 _LATEST_MAX = 120
 _latest_cache = {}
 
+
+def _latest_cache_put(key, ver, now=None):
+    """写入版本缓存并限制容量：键是用户查询的任意包名，不淘汰会无限增长。
+
+    先清掉过期项；仍超上限则淘汰最早写入的若干条（dict 保序）。
+    """
+    now = now if now is not None else time.time()
+    for k, (ts, _v) in list(_latest_cache.items()):
+        if now - ts >= _LATEST_TTL:
+            _latest_cache.pop(k, None)
+    if key not in _latest_cache and len(_latest_cache) >= _LATEST_MAX:
+        for k in list(_latest_cache)[:len(_latest_cache) - _LATEST_MAX + 1]:
+            _latest_cache.pop(k, None)
+    _latest_cache[key] = (now, ver)
+
+
 # PEP 691：simple 索引可以直接返回 JSON（带 versions 数组），比解析 HTML 稳
 _SIMPLE_ACCEPT = "application/vnd.pypi.simple.v1+json"
 
@@ -697,7 +713,7 @@ def _latest_of(pkg: str, index_key: str) -> str:
         if info and isinstance(info.get("info"), dict):
             ver = (info["info"].get("version") or "").strip()
     if ver:
-        _latest_cache[key] = (time.time(), ver)   # 只缓存成功结果，失败下次还能重试
+        _latest_cache_put(key, ver)              # 只缓存成功结果，失败下次还能重试
     return ver
 
 
@@ -768,7 +784,7 @@ def api_pip_upgrade():
                 # 返回升级后的实际版本：前端据此立即更新行内版本号 / 按钮状态
                 resp["versions"] = versions
                 for k, v in versions.items():
-                    _latest_cache[k] = (time.time(), v)
+                    _latest_cache_put(k, v)
             if updates:
                 content = _sync_req_lines(path, cleaned, updates)
                 if content is not None:

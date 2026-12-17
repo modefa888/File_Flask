@@ -36,6 +36,7 @@ _INDEX_LOCK = threading.Lock()
 _SCAN_EVENT = threading.Event()          # 触发重新扫描的信号
 _CANCEL_EVENT = threading.Event()        # 取消当前扫描的信号（与触发信号分开，避免被调度器清掉）
 _INDEX_BUILD_LOCK = threading.Lock()
+_SCHEDULER_STARTED = False               # 调度线程幂等守卫（create_app 可能被重复调用）
 _INDEX_CREATING = threading.Event()      # 正在为临时库建索引：此阶段暂停「扫描中统计」的后台读库
 
 # 全盘搜索运行态
@@ -477,15 +478,24 @@ def _build_index(roots):
     if not _INDEX_BUILD_LOCK.acquire(timeout=1):
         return {"status": "busy", "message": "索引构建中..."}
 
-    if os.path.exists(_INDEX_DB_NEW):
-        try:
-            os.remove(_INDEX_DB_NEW)
-        except Exception:
-            pass
+    try:
+        if os.path.exists(_INDEX_DB_NEW):
+            try:
+                os.remove(_INDEX_DB_NEW)
+            except Exception:
+                pass
 
-    # 重建专用：普通表（无索引 / 唯一约束），扫完再一次性建索引
-    _init_bulk_index_db(_INDEX_DB_NEW)
-    _CANCEL_EVENT.clear()        # 清掉上一轮可能残留的取消信号
+        # 重建专用：普通表（无索引 / 唯一约束），扫完再一次性建索引
+        _init_bulk_index_db(_INDEX_DB_NEW)
+        _CANCEL_EVENT.clear()    # 清掉上一轮可能残留的取消信号
+    except Exception as e:
+        # 锁本打算在 _worker 的 finally 里释放；若初始化阶段就失败、worker 根本没启动，
+        # 必须在这里释放，否则这把锁永久泄漏，之后所有重建 / 清空都会卡死。
+        _INDEX_CREATING.clear()
+        _INDEX_BUILD_LOCK.release()
+        _INDEX_META["status"] = "idle"
+        _INDEX_META["status_detail"] = f"初始化索引失败: {e}"
+        raise
     stop_event = _CANCEL_EVENT   # 与 /api/index/cancel 共用同一个信号，否则「取消扫描」不会生效
 
     def _worker():
@@ -740,6 +750,11 @@ def _clear_index():
 def _schedule_index_scan():
     """后台扫描调度器：仅在收到 _SCAN_EVENT 信号（手动触发 / API 触发）时才执行扫描；
     不做定时自动扫描，避免重启后或每隔一段时间自动全盘索引——索引完全由用户在界面手动「重建索引」启动。"""
+    global _SCHEDULER_STARTED
+    if _SCHEDULER_STARTED:
+        return None                       # 调度线程常驻且无退出条件，重复启动会永久累积
+    _SCHEDULER_STARTED = True
+
     def _scheduler():
         if sys.platform.startswith("win"):
             roots = os.environ.get("SystemDrive", "C:") + "\\"

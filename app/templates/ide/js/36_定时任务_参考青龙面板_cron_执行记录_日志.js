@@ -1993,6 +1993,15 @@
     if (done) pre.insertAdjacentHTML("beforeend", cronLogLinesHtml(done, "", pre.__logState));
     /* 临时半行不补空隙：它随时会被移除重画，插了会在下一次残留一条空行 */
     if (tail) pre.insertAdjacentHTML("beforeend", cronLogLinesHtml(tail, "is-tail"));
+    /* 行数上限：长任务每秒追加，不裁剪会让 <pre> 里的 DOM 节点无限增长。
+       保留最近 2000 行（与运行日志一致），移除最早的完整行。 */
+    const lines = pre.querySelectorAll(".cr-line");
+    const MAX = 2000;
+    if (lines.length > MAX) {
+      for (let k = 0; k < lines.length - MAX; k++) {
+        if (lines[k].parentNode) lines[k].parentNode.removeChild(lines[k]);
+      }
+    }
   }
   /* 整段重绘（切换记录 / 详情重建） */
   function cronPaintLog(pre, text) {
@@ -2761,6 +2770,10 @@
         .then(r => r.json()).then(d => {
           if (d.error) { CRON.view.log += "\n[读取失败] " + d.error; }
           else if (d.text) { CRON.view.logOffset = d.offset; CRON.view.log += d.text; }
+          /* 长任务每秒累加文本，整体重绘成本随之线性上升；只保留最近一段。
+             logOffset 是服务端读取游标，裁剪本地显示串不影响它。 */
+          const LOG_CAP = 200000;
+          if (CRON.view.log.length > LOG_CAP) CRON.view.log = CRON.view.log.slice(-LOG_CAP);
           const el = $("cvLog");
           if (el && (d.text || d.error)) {
             const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 60;

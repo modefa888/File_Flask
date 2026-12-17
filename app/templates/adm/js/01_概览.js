@@ -115,10 +115,18 @@ ADM.modules.push({
             } catch (e) { /* 网络抖动等静默跳过，等下一轮 */ }
             pollBusy = false;
         }
+        // 先停掉上一轮可能残留的轮询：快速离开又返回时旧 ovResWrap 被重建，
+        // 旧定时器检测不到 DOM 消失会与新定时器并存。用模块级引用保证同时只有一个。
+        if (window.__ovPollTimer) { clearInterval(window.__ovPollTimer); window.__ovPollTimer = null; }
         pollTimer = setInterval(function () {
-            if (!document.getElementById('ovResWrap')) { clearInterval(pollTimer); return; }
+            if (!document.getElementById('ovResWrap')) {
+                clearInterval(pollTimer);
+                if (window.__ovPollTimer === pollTimer) window.__ovPollTimer = null;
+                return;
+            }
             pollResource();
         }, 2000);
+        window.__ovPollTimer = pollTimer;
     }
 });
 

@@ -30,6 +30,14 @@ _ZIP_EXTRACT_LIMIT = 2 * 1024 * 1024 * 1024  # 整包重新打包上限 2GB
 # ---------- 实时解压进度（任务制） ----------
 _UNZIP_TASKS = {}
 _UNZIP_LOCK = threading.Lock()
+# 压缩 / 解压是 CPU + 内存密集操作，限制同时干活的 worker 数，避免并发请求
+# 瞬间拉起大量线程打爆内存。任务状态本身另有 1800s TTL 清理，这里只管线程并发。
+_ARCHIVE_SEM = threading.Semaphore(4)
+
+
+def _run_archive_worker(fn, args=()):
+    with _ARCHIVE_SEM:
+        fn(*args)
 
 
 def _mark_canceled(task, lock, remove_path=None, cache_dir=None):
@@ -940,8 +948,9 @@ def api_zip_create_start():
             "done_files": 0, "done_bytes": 0, "current": "", "error": "",
             "errors": [], "started_at": time.time(),
         }
-    threading.Thread(target=_zip_create_worker,
-                     args=(task_id, target, file_list, dest_dir), daemon=True).start()
+    threading.Thread(target=_run_archive_worker,
+                     args=(_zip_create_worker, (task_id, target, file_list, dest_dir)),
+                     daemon=True).start()
     return jsonify({"success": True, "task_id": task_id,
                     "total_files": total_files, "total_bytes": total_bytes})
 
@@ -1084,7 +1093,9 @@ def api_zip_unzip_start():
                 "done_files": 0, "done_bytes": 0, "current": "", "error": "",
                 "started_at": time.time(),
             }
-        threading.Thread(target=_rar_worker, args=(task_id, zip_path, target, dest_dir, password), daemon=True).start()
+        threading.Thread(target=_run_archive_worker,
+                         args=(_rar_worker, (task_id, zip_path, target, dest_dir, password)),
+                         daemon=True).start()
         return jsonify({"success": True, "task_id": task_id,
                         "total_files": total_files, "total_bytes": total_bytes})
     try:
@@ -1112,7 +1123,9 @@ def api_zip_unzip_start():
             "done_files": 0, "done_bytes": 0, "current": "", "error": "",
             "started_at": time.time(),
         }
-    threading.Thread(target=_unzip_worker, args=(task_id, zip_path, target, dest_dir), daemon=True).start()
+    threading.Thread(target=_run_archive_worker,
+                     args=(_unzip_worker, (task_id, zip_path, target, dest_dir)),
+                     daemon=True).start()
     return jsonify({"success": True, "task_id": task_id,
                     "total_files": total_files, "total_bytes": total_bytes})
 
@@ -1266,8 +1279,8 @@ def api_zip_nested_unzip_start():
             "done_files": 0, "done_bytes": 0, "current": "", "error": "",
             "started_at": time.time(),
         }
-    threading.Thread(target=_nested_unzip_worker,
-                     args=(task_id, outer_data, member_name, target, dest_dir),
+    threading.Thread(target=_run_archive_worker,
+                     args=(_nested_unzip_worker, (task_id, outer_data, member_name, target, dest_dir)),
                      daemon=True).start()
     return jsonify({"success": True, "task_id": task_id,
                     "total_files": total_files, "total_bytes": total_bytes})

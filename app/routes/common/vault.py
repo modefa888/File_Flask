@@ -39,8 +39,30 @@ _unlocked = {}                     # session 标识 -> (密钥, 过期时间戳)
 _fails = {}                        # session 标识 -> [失败次数, 首次失败时间]
 _MAX_FAILS = 5
 _FAIL_WINDOW = 10 * 60
+_MAX_SESSION_ENTRIES = 512          # 内存里最多保留的会话条目数，防止登录会话无限累积
 
 _table_ready = False
+
+
+def _sweep_sessions_locked():
+    """清理过期 / 超限的会话条目。调用方必须已持有 _lock。
+
+    这两个字典的 key 是每次登录新生成的 sid，只靠「同一 sid 再来访问时惰性删除」
+    会让「登录过但再没碰过保险箱」的会话永久驻留。改为每次写入顺带全局清扫，
+    并加硬上限兜底，避免进程运行越久字典越大。
+    """
+    now = time.time()
+    for sid, (_key, until) in list(_unlocked.items()):
+        if until < now:
+            _unlocked.pop(sid, None)
+    for sid, (_cnt, since) in list(_fails.items()):
+        if now - since > _FAIL_WINDOW:
+            _fails.pop(sid, None)
+    # dict 保持插入顺序，超出上限时淘汰最早插入的条目
+    for d in (_unlocked, _fails):
+        if len(d) > _MAX_SESSION_ENTRIES:
+            for sid in list(d)[:len(d) - _MAX_SESSION_ENTRIES]:
+                d.pop(sid, None)
 
 
 # ---------------------------------------------------------------- 基础设施
@@ -118,6 +140,7 @@ def _enabled() -> bool:
 
 def _cache_put(key: bytes):
     with _lock:
+        _sweep_sessions_locked()
         _unlocked[_sid()] = (key, time.time() + _UNLOCK_TTL)
 
 
@@ -162,6 +185,7 @@ def _too_many_fails() -> bool:
 def _bump_fail():
     sid = _sid()
     with _lock:
+        _sweep_sessions_locked()
         rec = _fails.get(sid)
         now = time.time()
         if not rec or now - rec[1] > _FAIL_WINDOW:

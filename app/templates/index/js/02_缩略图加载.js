@@ -104,6 +104,7 @@
             thumbEl.dataset.thumbDone = '1';
         }
 
+        let _iconThumbIO = null;   // 上一轮观察者：切目录 / 切视图时先断开，避免持有被移除的旧 DOM 节点
         function _loadIconThumbnails(grid) {
             const thumbs = Array.from(grid.querySelectorAll('.icon-thumb[data-thumb-path]'));
             if (!thumbs.length) return;
@@ -112,6 +113,7 @@
                 thumbs.forEach(el => _renderThumbAsync(el, el.dataset.thumbPath));
                 return;
             }
+            if (_iconThumbIO) { try { _iconThumbIO.disconnect(); } catch (e) {} }
             const io = new IntersectionObserver((entries) => {
                 entries.forEach(entry => {
                     if (!entry.isIntersecting) return;
@@ -120,6 +122,7 @@
                     _renderThumbAsync(el, el.dataset.thumbPath);
                 });
             }, { root: null, rootMargin: '200px 0px', threshold: 0.01 });
+            _iconThumbIO = io;
             thumbs.forEach(el => {
                 if (el.dataset.thumbDone === '1') return;
                 io.observe(el);

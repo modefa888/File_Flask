@@ -271,15 +271,14 @@ def install_plugin():
             zf = zipfile.ZipFile(zpath)
         except zipfile.BadZipFile:
             return jsonify({"error": "不是有效的 zip 包"}), 400
-        # 校验无绝对路径 / 目录穿越
-        names = zf.namelist()
-        for n in names:
-            norm = n.replace("\\", "/")
-            if norm.startswith("/") or ".." in norm.split("/"):
-                zf.close()
-                return jsonify({"error": "插件包包含非法路径"}), 400
-        zf.extractall(tmp)
-        zf.close()
+        # 校验无绝对路径 / 目录穿越；用 with 保证异常路径也关闭句柄
+        with zf:
+            names = zf.namelist()
+            for n in names:
+                norm = n.replace("\\", "/")
+                if norm.startswith("/") or ".." in norm.split("/"):
+                    return jsonify({"error": "插件包包含非法路径"}), 400
+            zf.extractall(tmp)
         # 定位 plugin.json（允许根目录直接是插件文件，或嵌套一层目录）
         top = ""
         for n in sorted(os.listdir(tmp)):
@@ -290,7 +289,8 @@ def install_plugin():
         if not os.path.isfile(mpath):
             return jsonify({"error": "插件包缺少 plugin.json"}), 400
         try:
-            meta = json.load(open(mpath, encoding="utf-8"))
+            with open(mpath, encoding="utf-8") as mf:
+                meta = json.load(mf)
         except Exception as e:
             return jsonify({"error": "plugin.json 解析失败：" + str(e)}), 400
         pid = str(meta.get("id", "")).strip()

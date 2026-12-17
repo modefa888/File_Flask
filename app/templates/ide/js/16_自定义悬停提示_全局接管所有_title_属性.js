@@ -82,18 +82,31 @@
     setInterval(() => { if (cur && !cur.isConnected) hide(); }, 300);
   })();
 
-  loadRecentFolders().then(() => loadSpecialHints()).then(async () => {  // 先取最近打开，再加载命名说明
-    initTree();
-    loadGitStatus();          // 启动时同步分支信息到状态栏
-    loadGitignoreRules();     // 启动时加载 .gitignore 规则，文件树忽略条目置灰
+  /* 启动顺序优化：文件树不等「最近目录 / 文件说明」两个接口。
+     这两个请求在慢盘上可能要 7-8 秒，之前串行 await 完才 initTree()，
+     表现为打开 IDE 后左侧资源管理器一片空白。现在树第一帧就建，
+     辅助数据并行加载，晚到的说明就地补到已渲染的节点上。 */
+  Promise.resolve().then(() => initTree()).catch(() => { });
+  loadGitStatus();          // 启动时同步分支信息到状态栏
+  loadGitignoreRules();     // 启动时加载 .gitignore 规则，文件树忽略条目置灰
+
+  Promise.all([
+    loadRecentFolders().catch(() => { }),
+    loadSpecialHints().catch(() => { }),
+  ]).then(() => {
+    // 说明比树晚到：只补文字，不重建树（避免树闪第二遍）
+    try { Object.keys(SPECIAL_NAME_HINTS).forEach(refreshNameHintInTree); } catch (_) { }
+  });
+
+  Promise.resolve().then(async () => {
     if (typeof sessionRestore === "function") await sessionRestore();
     // ?file= 自动打开文件时：展开侧栏、切到资源管理器并高亮该文件。
-    // 放在 sessionRestore 之后，避免被恢复的旧面板覆盖；此时文件树也已建好。
+    // 放在 sessionRestore 之后，避免被恢复的旧面板覆盖。
     if (INITIAL_FILE) {
       const sb = $("sidebar");
       if (sb && sb.classList.contains("collapsed")) toggleSidebar();
       showPanel("explorer");
       revealInTree(INITIAL_FILE);
     }
-  });
+  }).catch(() => { });
 })();

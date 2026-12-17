@@ -224,6 +224,118 @@ def api_users_delete():
     return _ok()
 
 
+# --------------------------------------------------------------------------- API 访问令牌
+@bp.route("/api/adm/tokens", methods=["GET"])
+def api_tokens_list():
+    """令牌列表（脱敏，不含摘要 / 明文）。"""
+    from ...services.common import api_token
+    return _ok({"tokens": api_token.list_tokens()})
+
+
+@bp.route("/api/adm/tokens/modules", methods=["GET"])
+def api_tokens_modules():
+    """可用于令牌授权的功能模块清单（来自接口登记表，按接口数排序）。"""
+    from ...services.adm import api_registry
+    modules = api_registry.summary().get("modules", [])
+    return _ok({"modules": [
+        {"id": m.get("module") or "", "name": m.get("name") or m.get("module") or "其他",
+         "total": m.get("total", 0), "disabled": m.get("disabled", 0)}
+        for m in modules if m.get("module")
+    ]})
+
+
+@bp.route("/api/adm/tokens/create", methods=["POST"])
+def api_tokens_create():
+    """创建令牌。明文仅本次响应返回一次，之后无法再取回。
+
+    令牌角色不能超过创建者自身角色（防提权）：member 只能建 member 令牌。
+    """
+    from ...services.common import api_token
+    from ..common.auth import current_role, current_username
+    data = request.get_json(silent=True) or {}
+    name = (data.get("name") or "").strip()
+    role = (data.get("role") or "admin").strip().lower()
+    try:
+        ttl = int(data.get("ttl_days", 0))
+    except (TypeError, ValueError):
+        ttl = 0
+
+    # 防提权：令牌角色上限 = 创建者角色
+    cap = api_token.max_role_for(current_role())
+    if api_token.role_rank(role) > api_token.role_rank(cap):
+        return _fail("令牌角色不能超过你自身的角色（%s）" % cap)
+    if not name:
+        return _fail("请填写令牌备注名")
+
+    scopes = api_token.normalize_scopes(data.get("scopes"))
+    result = api_token.create_token(name, role, current_username(), ttl, scopes)
+    _log.info("管理员创建 API 令牌: id=%s role=%s by=%s",
+              result["info"]["id"], role, current_username())
+    return _ok({"token": result["token"], "info": result["info"],
+                "note": "请立即复制保存，明文令牌只显示这一次"})
+
+
+@bp.route("/api/adm/tokens/revoke", methods=["POST"])
+def api_tokens_revoke():
+    """撤销 / 恢复令牌（不删除记录）。"""
+    from ...services.common import api_token
+    data = request.get_json(silent=True) or {}
+    try:
+        tid = int(data.get("id"))
+    except (TypeError, ValueError):
+        return _fail("缺少有效的令牌 id")
+    revoked = bool(data.get("revoked", True))
+    if not api_token.revoke_token(tid, revoked):
+        return _fail("令牌不存在")
+    _log.info("API 令牌撤销状态变更: id=%s revoked=%s", tid, revoked)
+    return _ok({"id": tid, "revoked": revoked})
+
+
+@bp.route("/api/adm/tokens/delete", methods=["POST"])
+def api_tokens_delete():
+    """彻底删除令牌记录。"""
+    from ...services.common import api_token
+    data = request.get_json(silent=True) or {}
+    try:
+        tid = int(data.get("id"))
+    except (TypeError, ValueError):
+        return _fail("缺少有效的令牌 id")
+    if not api_token.delete_token(tid):
+        return _fail("令牌不存在")
+    _log.info("API 令牌已删除: id=%s", tid)
+    return _ok({"id": tid})
+
+
+@bp.route("/api/adm/tokens/rename", methods=["POST"])
+def api_tokens_rename():
+    """修改令牌备注名。"""
+    from ...services.common import api_token
+    data = request.get_json(silent=True) or {}
+    try:
+        tid = int(data.get("id"))
+    except (TypeError, ValueError):
+        return _fail("缺少有效的令牌 id")
+    name = (data.get("name") or "").strip()
+    if not api_token.rename_token(tid, name):
+        return _fail("令牌不存在")
+    return _ok({"id": tid, "name": name})
+
+
+@bp.route("/api/adm/tokens/scopes", methods=["POST"])
+def api_tokens_scopes():
+    """修改令牌的功能模块白名单（空数组 = 不限制模块）。"""
+    from ...services.common import api_token
+    data = request.get_json(silent=True) or {}
+    try:
+        tid = int(data.get("id"))
+    except (TypeError, ValueError):
+        return _fail("缺少有效的令牌 id")
+    scopes = api_token.normalize_scopes(data.get("scopes"))
+    if not api_token.set_token_scopes(tid, scopes):
+        return _fail("令牌不存在")
+    return _ok({"id": tid, "scopes": scopes})
+
+
 # --------------------------------------------------------------------------- 系统设置（注册开关）
 @bp.route("/api/adm/settings/register-open", methods=["POST"])
 def api_set_register_open():
@@ -246,10 +358,22 @@ def api_apis():
     """
     from ...services.adm import api_registry
     from ..common.paginate import paginate_opt
+    from ...services.adm import api_fields
     rows = api_registry.list_interfaces()
     access = (request.args.get("access") or "").strip()
     if access in api_registry.ACCESS_META:
         rows = [r for r in rows if r["access"] == access]
+    # 为每条接口补充「请求字段」与「说明」（静态分析路由函数源码）
+    for r in rows:
+        try:
+            r["fields"] = api_fields.fields_for(r.get("endpoint", ""))
+        except Exception:
+            r["fields"] = {"json": [], "query": [], "form": []}
+        if not (r.get("desc") or "").strip():
+            try:
+                r["desc"] = api_fields.desc_for(r.get("endpoint", ""), r.get("path", ""), r.get("method", ""))
+            except Exception:
+                r["desc"] = ""
     page_items, total = paginate_opt(rows, request)
     if total is None:
         return jsonify({"items": page_items, "total": len(page_items)})

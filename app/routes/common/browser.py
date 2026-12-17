@@ -1,4 +1,12 @@
-"""浏览/预览/缩略图/视频流转发路由。"""
+"""浏览/预览/缩略图/视频流转发路由。
+
+端点一览
+--------
+GET    /api/system             系统信息（主目录 / 桌面 / 下载 / 平台等常用路径）
+GET    /api/preview            文本 / 图片文件预览内容 ?path=
+GET    /api/stream_transcode   视频转码流（不支持直播的格式转码后播放）?path=
+POST   /api/favorites          添加收藏 {path, group?}
+DELETE /api/favorites          移除收藏 {path}"""
 import os
 import sys
 import re

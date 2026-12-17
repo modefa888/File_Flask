@@ -14,6 +14,7 @@ GET  /api/ssh/fs/stream    ?id=&path=             音视频流（支持 Range，
 POST /api/ssh/fs/size      {id, path}             递归统计目录占用（条目 / 耗时都有上限）
 POST /api/ssh/fs/upload    multipart: id, path(目标目录), file
 POST /api/ssh/fs/download_zip {id, paths:[...]}  流式打包下载多选文件 / 文件夹
+GET  /api/ssh/fs/download_zip_progress ?token=  查询远程打包进度（打包任务 token）
 
 连接复用 sshconn 的存储（.ssh_connections.json，密码 / 私钥 secret 加密）。
 SFTP 客户端按连接 id 缓存（默认 15 分钟 TTL，惰性清理），请求出错自动重建一次。

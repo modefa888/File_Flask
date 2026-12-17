@@ -1,6 +1,6 @@
 """API 调试（仿 Postman）：服务端代发 HTTP 请求，绕开浏览器 CORS。
 
-POST /api/http/send
+POST /api/http/send           服务端代发 HTTP 请求（绕开浏览器 CORS，仿 Postman）
     body: {
       method,                                  # GET / POST / PUT / PATCH / DELETE / HEAD / OPTIONS
       url,                                     # 完整 URL（查询串由前端拼好）

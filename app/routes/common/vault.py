@@ -8,6 +8,13 @@
 - 解锁状态只存在进程内存（30 分钟无操作自动锁定）：服务端重启 / 超时后需要重新输入密码，
   密钥不进 Cookie、不落库，避免会话被窃取后直接解密文件。
 - 文件元信息（原名 / 大小 / 时间）存 store.db 的 vault_items 表。
+
+端点一览
+--------
+POST /api/vault/lock              立即锁定（清除内存中的解锁密钥）
+GET  /api/vault/list              已加密存放的文件列表（需解锁）
+GET  /api/vault/download/<item_id> 下载并解密单个文件
+POST /api/vault/delete            删除保险箱中的文件 {id}
 """
 import hashlib
 import io

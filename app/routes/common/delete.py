@@ -1,4 +1,16 @@
-"""删除 / 撤销删除 / 删除历史路由。"""
+"""删除 / 撤销删除 / 删除历史路由。
+
+端点一览
+--------
+POST /api/delete          删除文件 / 目录到回收站（同步，返回 task_id 可查进度）{paths[]}
+POST /api/delete/start    启动异步删除任务 {paths[]}
+GET  /api/delete/progress 查询删除任务进度 ?task_id=
+POST /api/undo-delete     从回收站恢复到原路径 {trash_id}
+GET  /api/delete-history  删除历史记录（关键字搜索 + 分页）
+GET  /api/trash/list      回收站条目内容清单（查看被删文件夹内部）
+GET  /api/trash/raw       回收站条目的原始内容（查看用，带 MIME）
+GET  /api/trash/thumb     回收站条目的缩略图（图片 Pillow / 视频 ffmpeg 抽帧）
+GET  /api/trash/archive   回收站压缩包的内容清单"""
 import hashlib
 import mimetypes
 import os

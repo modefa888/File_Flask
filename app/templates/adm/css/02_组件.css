@@ -1561,3 +1561,595 @@ html[data-theme="light"] .adm-op-params {
 html[data-theme="light"] .adm-op-bar {
     background: #edf1f8;
 }
+
+/* API 令牌：功能模块白名单勾选区 */
+.tok-scope-all {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin: 2px 0 9px;
+    font-size: 13px;
+    color: var(--adm-text);
+    cursor: pointer;
+}
+
+.tok-scope-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 10px;
+    max-height: 220px;
+    overflow: auto;
+    padding: 8px 10px;
+    border: 1px solid var(--adm-line, rgba(148, 163, 184, .28));
+    border-radius: 8px;
+    background: rgba(127, 140, 170, .06);
+    transition: opacity .15s;
+}
+
+.tok-scope-grid.disabled {
+    opacity: .45;
+}
+
+.tok-scope-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12.5px;
+    color: var(--adm-text);
+    cursor: pointer;
+    min-width: 0;
+}
+
+.tok-scope-item input {
+    flex: none;
+    accent-color: #4f7cff;
+}
+
+.tok-scope-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.tok-scope-item small {
+    margin-left: auto;
+    color: var(--adm-text-dim);
+    font-size: 11px;
+    white-space: nowrap;
+}
+
+html[data-theme="light"] .tok-scope-grid {
+    background: #f6f8fc;
+}
+
+/* ===== API 令牌：使用说明书 / Demo ===== */
+.tok-guide {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+.tok-guide-lead {
+    display: flex;
+    gap: 10px;
+    padding: 12px 14px;
+    border-radius: 8px;
+    background: rgba(79, 124, 255, .08);
+    border: 1px solid rgba(79, 124, 255, .22);
+    color: var(--adm-text-dim);
+    font-size: 12.5px;
+    line-height: 1.85;
+}
+
+.tok-guide-lead > i {
+    flex: none;
+    color: #4f7cff;
+    font-size: 16px;
+    margin-top: 2px;
+}
+
+.tok-guide-lead code {
+    color: #4f7cff;
+    background: rgba(79, 124, 255, .12);
+    padding: 1px 5px;
+    border-radius: 4px;
+}
+
+.tok-guide-lead b { color: var(--adm-text); }
+.tok-guide-red { color: #dc2626 !important; }
+
+/* 三步上手 */
+.tok-guide-steps {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+}
+
+.tok-guide-step {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    padding: 12px;
+    border: 1px solid var(--adm-line, rgba(148, 163, 184, .28));
+    border-radius: 8px;
+    min-width: 0;
+}
+
+.tok-guide-num {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: #4f7cff;
+    color: #fff;
+    font-size: 12.5px;
+    font-weight: 700;
+}
+
+.tok-guide-step b {
+    display: block;
+    font-size: 13px;
+    color: var(--adm-text);
+    margin-bottom: 3px;
+}
+
+.tok-guide-step small {
+    display: block;
+    font-size: 11.5px;
+    line-height: 1.6;
+    color: var(--adm-text-dim);
+}
+
+/* 请求头说明 */
+.tok-guide-auth {
+    padding: 12px 14px;
+    border: 1px solid var(--adm-line, rgba(148, 163, 184, .28));
+    border-radius: 8px;
+}
+
+.tok-guide-auth-title {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--adm-text);
+    margin-bottom: 8px;
+}
+
+.tok-guide-auth-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+}
+
+.tok-guide-auth-row code {
+    font-size: 12px;
+    color: #4f7cff;
+    background: rgba(79, 124, 255, .1);
+    padding: 5px 9px;
+    border-radius: 5px;
+    word-break: break-all;
+}
+
+.tok-guide-or { color: var(--adm-text-dim); font-size: 11.5px; }
+
+.tok-guide-auth-tip {
+    margin-top: 8px;
+    font-size: 11.5px;
+    color: var(--adm-text-dim);
+    line-height: 1.7;
+}
+
+.tok-guide-auth-tip code {
+    color: #4f7cff;
+}
+
+/* 代码示例 Tab */
+.tok-guide-code {
+    border: 1px solid var(--adm-line, rgba(148, 163, 184, .28));
+    border-radius: 8px;
+    overflow: hidden;
+}
+
+.tok-guide-code-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 8px 12px;
+    background: rgba(127, 140, 170, .08);
+    border-bottom: 1px solid var(--adm-line, rgba(148, 163, 184, .28));
+}
+
+.tok-guide-code-label {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--adm-text);
+}
+
+.tok-guide-tabs {
+    display: flex;
+    gap: 4px;
+    flex-wrap: wrap;
+}
+
+.tok-guide-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 10px;
+    font-size: 12px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--adm-text-dim);
+    cursor: pointer;
+}
+
+.tok-guide-tab:hover { color: #4f7cff; }
+
+.tok-guide-tab.active {
+    color: #4f7cff;
+    border-color: rgba(79, 124, 255, .4);
+    background: rgba(79, 124, 255, .1);
+}
+
+.tok-guide-copy {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 11px;
+    font-size: 12px;
+    border: 1px solid var(--adm-line, rgba(148, 163, 184, .28));
+    border-radius: 6px;
+    background: transparent;
+    color: var(--adm-text-dim);
+    cursor: pointer;
+}
+
+.tok-guide-copy:hover { color: #4f7cff; border-color: #4f7cff; }
+
+.tok-guide-pre {
+    display: none;
+    margin: 0;
+    padding: 14px 16px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+    line-height: 1.7;
+    color: var(--adm-text);
+    background: rgba(0, 0, 0, .18);
+    overflow-x: auto;
+    white-space: pre;
+    tab-size: 2;
+}
+
+.tok-guide-pre.active { display: block; }
+
+html[data-theme="light"] .tok-guide-pre { background: #f6f8fc; }
+
+/* 通用小标题 */
+.tok-guide-block-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--adm-text);
+    margin-bottom: 10px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+}
+
+.tok-guide-block-title i { color: #4f7cff; }
+
+.tok-guide-block {
+    padding: 12px 14px;
+    border: 1px solid var(--adm-line, rgba(148, 163, 184, .28));
+    border-radius: 8px;
+}
+
+.tok-guide-iface-count {
+    margin-left: auto;
+    font-size: 11.5px;
+    font-weight: 400;
+    color: var(--adm-text-dim);
+}
+
+.tok-guide-search {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+    padding: 0 10px;
+    height: 36px;
+    border: 1px solid var(--adm-line, rgba(148, 163, 184, .28));
+    border-radius: 7px;
+    background: rgba(127, 140, 170, .06);
+}
+
+.tok-guide-search > i { color: var(--adm-text-dim); font-size: 14px; flex: none; }
+
+.tok-guide-search input {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: var(--adm-text);
+    font-size: 12.5px;
+}
+
+.tok-guide-search input::placeholder { color: var(--adm-text-dim); }
+
+.tok-guide-search button {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--adm-text-dim);
+    cursor: pointer;
+}
+
+.tok-guide-search button:hover { background: rgba(148, 163, 184, .2); color: var(--adm-text); }
+html[data-theme="light"] .tok-guide-search { background: #f6f8fc; }
+
+.tok-guide-table code { color: #4f7cff; font-size: 11.5px; }
+
+.tok-guide-desc {
+    max-width: 360px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.tok-guide-method {
+    display: inline-block;
+    min-width: 40px;
+    text-align: center;
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-size: 10.5px;
+    font-weight: 700;
+    color: var(--adm-text-dim);
+    background: transparent;
+    border: 1px solid var(--adm-line, rgba(148, 163, 184, .28));
+}
+
+/* HTTP 方法按类型区分颜色（同 Swagger / Postman 惯例） */
+.tok-guide-method.m-get    { color: #16a34a; background: rgba(22, 163, 74, .13); border-color: rgba(22, 163, 74, .32); }
+.tok-guide-method.m-post   { color: #2563eb; background: rgba(37, 99, 235, .13); border-color: rgba(37, 99, 235, .32); }
+.tok-guide-method.m-put    { color: #ea580c; background: rgba(234, 88, 12, .13); border-color: rgba(234, 88, 12, .32); }
+.tok-guide-method.m-patch  { color: #9333ea; background: rgba(147, 51, 234, .13); border-color: rgba(147, 51, 234, .32); }
+.tok-guide-method.m-delete { color: #dc2626; background: rgba(220, 38, 38, .13); border-color: rgba(220, 38, 38, .32); }
+.tok-guide-method.m-head   { color: #0891b2; background: rgba(8, 145, 178, .13); border-color: rgba(8, 145, 178, .32); }
+.tok-guide-method.m-options { color: #64748b; background: rgba(100, 116, 139, .13); border-color: rgba(100, 116, 139, .32); }
+
+.tok-guide-two {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+}
+
+.tok-guide-rule {
+    font-size: 12px;
+    color: var(--adm-text-dim);
+    padding: 8px 10px;
+    background: rgba(79, 124, 255, .08);
+    border-radius: 6px;
+    margin-bottom: 8px;
+}
+
+.tok-guide-rule b { color: #4f7cff; }
+
+.tok-guide-ul {
+    margin: 0;
+    padding-left: 18px;
+    color: var(--adm-text-dim);
+    font-size: 12px;
+    line-height: 1.9;
+}
+
+.tok-guide-ul li { margin: 1px 0; }
+.tok-guide-ul b { color: var(--adm-text); }
+
+.tok-guide-code-inline {
+    display: inline-block;
+    min-width: 30px;
+    text-align: center;
+    padding: 0 5px;
+    border-radius: 4px;
+    font-size: 11px;
+    font-weight: 700;
+    color: #4f7cff;
+    background: rgba(79, 124, 255, .12);
+}
+
+/* FAQ */
+.tok-guide-faq {
+    border: 1px solid var(--adm-line, rgba(148, 163, 184, .28));
+    border-radius: 8px;
+    padding: 0 14px;
+}
+
+.tok-guide-faq summary {
+    padding: 11px 0;
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--adm-text);
+    list-style: none;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+}
+
+.tok-guide-faq summary::-webkit-details-marker { display: none; }
+.tok-guide-faq summary i { color: #4f7cff; }
+.tok-guide-faq[open] summary { border-bottom: 1px solid var(--adm-line, rgba(148, 163, 184, .28)); }
+.tok-guide-faq .tok-guide-ul { padding: 12px 0 14px 18px; }
+
+/* 接口调试 */
+.tok-guide-try {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 3px 8px;
+    font-size: 11.5px;
+    border: 1px solid rgba(79, 124, 255, .4);
+    border-radius: 5px;
+    background: rgba(79, 124, 255, .08);
+    color: #4f7cff;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.tok-guide-try:hover { background: #4f7cff; color: #fff; }
+
+.tok-try { display: flex; flex-direction: column; gap: 10px; }
+
+.tok-try-bar {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    flex-wrap: wrap;
+    padding: 9px 11px;
+    border-radius: 7px;
+    background: rgba(127, 140, 170, .08);
+}
+
+.tok-try-bar code { font-size: 12.5px; color: var(--adm-text); word-break: break-all; }
+.tok-try-desc { font-size: 12px; color: var(--adm-text-dim); padding: 0 2px; }
+
+.tok-try-tip {
+    padding: 9px 11px;
+    border-radius: 7px;
+    background: rgba(234, 179, 8, .1);
+    border: 1px solid rgba(234, 179, 8, .28);
+    color: var(--adm-text-dim);
+    font-size: 11.5px;
+    line-height: 1.7;
+}
+
+.tok-try-tip i { color: #eab308; margin-right: 4px; }
+.tok-try-tip b { color: #dc2626; }
+
+.tok-try-sec-title {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin-top: 4px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--adm-text);
+}
+
+.tok-try-sec-title i { color: #4f7cff; }
+.tok-try-sec-title small { font-weight: 400; font-size: 11px; color: var(--adm-text-dim); }
+
+.tok-try-add {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 9px;
+    font-size: 11.5px;
+    border: 1px solid var(--adm-line, rgba(148, 163, 184, .28));
+    border-radius: 5px;
+    background: transparent;
+    color: #4f7cff;
+    cursor: pointer;
+}
+
+.tok-try-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; }
+.tok-try-grid .adm-field { margin: 0; }
+
+.tok-try-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; }
+.tok-try-fields .adm-field { margin: 0 0 4px; }
+.tok-try-fields .adm-field label { color: #4f7cff; }
+
+.tok-try-raw { margin-top: 6px; border: 1px solid var(--adm-line, rgba(148, 163, 184, .28)); border-radius: 7px; padding: 8px 11px; }
+.tok-try-raw summary { cursor: pointer; font-size: 12px; color: var(--adm-text-dim); user-select: none; }
+.tok-try-raw[open] summary { margin-bottom: 8px; color: var(--adm-text); }
+
+.tok-try-body, .tok-try-preview, .tok-try-response {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+    line-height: 1.6;
+}
+
+.tok-try-body { min-height: 92px; resize: vertical; }
+
+.tok-try-qrow { display: flex; gap: 7px; align-items: center; margin-bottom: 6px; }
+.tok-try-qrow .adm-input { flex: 1; min-width: 0; }
+
+.tok-try-qdel {
+    flex: none;
+    width: 26px;
+    height: 30px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--adm-text-dim);
+    cursor: pointer;
+}
+
+.tok-try-qdel:hover { color: #dc2626; background: rgba(220, 38, 38, .1); }
+
+.tok-try-hint { font-size: 11.5px; color: var(--adm-text-dim); }
+.tok-try-hint code { color: #4f7cff; margin: 0 2px; }
+
+.tok-try-preview {
+    margin: 0;
+    padding: 10px 12px;
+    border-radius: 7px;
+    background: rgba(0, 0, 0, .18);
+    white-space: pre-wrap;
+    word-break: break-all;
+    color: var(--adm-text);
+}
+
+html[data-theme="light"] .tok-try-preview { background: #f6f8fc; }
+
+.tok-try-result {
+    border: 1px solid var(--adm-line, rgba(148, 163, 184, .28));
+    border-radius: 7px;
+    padding: 10px 12px;
+    min-height: 56px;
+}
+
+.tok-try-status { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+
+.tok-code-inline {
+    display: inline-block;
+    padding: 2px 9px;
+    border-radius: 5px;
+    font-size: 12px;
+    font-weight: 700;
+    color: #16a34a;
+    background: rgba(22, 163, 74, .14);
+}
+
+.tok-code-inline.err { color: #dc2626; background: rgba(220, 38, 38, .14); }
+
+.tok-try-response {
+    margin: 0;
+    max-height: 320px;
+    overflow: auto;
+    white-space: pre-wrap;
+    word-break: break-all;
+    color: var(--adm-text);
+}
+
+@media (max-width: 900px) {
+    .tok-guide-steps, .tok-guide-two, .tok-try-grid, .tok-try-fields { grid-template-columns: 1fr; }
+}

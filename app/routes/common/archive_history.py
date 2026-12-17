@@ -1,4 +1,10 @@
-"""压缩 / 解压历史路由。"""
+"""压缩 / 解压历史路由。
+
+端点一览
+--------
+GET    /api/archive-history      压缩 / 解压历史（支持关键字搜索与分页）
+DELETE /api/archive-history/one  删除单条历史记录 {id}
+POST   /api/archive-history/clear 清空全部压缩 / 解压历史"""
 from flask import Blueprint, jsonify, request
 
 from ...log import get_logger

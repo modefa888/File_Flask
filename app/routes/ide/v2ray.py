@@ -32,6 +32,22 @@ POST /api/v2ray/exit-test        通过本机代理出口访问探测地址，�
 GET  /api/v2ray/traffic          实时网速 + 各节点 / 总流量统计（持久化）
 POST /api/v2ray/traffic/reset    流量统计清零
 
+本地服务端（把本机做成 v2 代理供其他设备连接，与 10808 客户端实例隔离）：
+GET  /api/v2ray/server/status              本地服务端状态 / 配置 / 分享链接
+POST /api/v2ray/server/start               启动本地服务端内核
+POST /api/v2ray/server/stop                停止本地服务端内核
+POST /api/v2ray/server/save                保存服务端配置
+GET  /api/v2ray/server/nodes               本地服务端节点列表
+POST /api/v2ray/server/nodes/create        新建本地服务端节点 {auto?}
+POST /api/v2ray/server/nodes/<sid>/update  更新节点配置 {sid}
+POST /api/v2ray/server/nodes/<sid>/delete  删除本地节点
+POST /api/v2ray/server/nodes/<sid>/start   启动指定本地节点
+POST /api/v2ray/server/nodes/<sid>/stop    停止指定本地节点
+GET  /api/v2ray/server/nodes/<sid>/log     节点运行日志 ?sid=&lines=
+POST /api/v2ray/server/nodes/<sid>/log/clear 清空节点运行日志
+POST /api/v2ray/server/nodes/<sid>/new-uuid 更换节点 UUID（旧分享链接失效）
+POST /api/v2ray/server/nodes/<sid>/gen-keys 生成节点密钥对（REALITY / TLS）
+
 说明：入站监听地址默认 0.0.0.0，即同网段的其他用户填 本机IP:10808 即可把本机当
 SOCKS5 代理使用；如需限制范围，可在设置里改为 127.0.0.1，或给入站加用户名密码。
 """

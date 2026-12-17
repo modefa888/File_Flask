@@ -1,4 +1,17 @@
-"""全盘搜索与索引管理路由。"""
+"""全盘搜索与索引管理路由。
+
+端点一览
+--------
+GET  /api/search             全盘搜索（优先索引，回退遍历）?q=&path=&case=&skip=&min_size=&max_size=
+GET  /api/search/<token>      查询搜索任务进度与结果
+GET  /api/index/meta          索引元信息（构建时间 / 文件数 / 目录数）
+GET  /api/index/detail        索引详细信息（多级缓存统计）
+GET  /api/index/charts        可视化图表数据（类型 / 大小 / 时间分布、Top 目录、最大文件）
+GET  /api/media/collection    媒体集合（视频 / 音频 / 图片，按大小倒序分页）
+POST /api/index/build         手动触发索引构建
+POST /api/index/cancel        取消正在进行的索引扫描
+POST /api/index/clear         清空索引数据库（不自动重建）
+GET  /api/index/status        查询索引扫描状态（供前端轮询）"""
 import os
 import sys
 import time

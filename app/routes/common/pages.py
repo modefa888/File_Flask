@@ -1,4 +1,15 @@
-"""页面路由。"""
+"""页面路由（HTML 页面入口，非 API）。
+
+端点一览
+--------
+GET /             文件管理器首页（手机 UA 自动跳移动版，?view=desktop|mobile 强制）
+GET /desktop      强制桌面版首页
+GET /mobile       移动版首页
+GET /m            移动版首页（短路径）
+GET /mtools       移动版工具台（仅管理员显示入口）
+GET /m/tools      移动版工具台（短路径别名）
+GET /ide          IDE 代码编辑器页面
+GET /collab       协作编辑邀请链接落地页（携 token 加入）"""
 import re
 
 from flask import Blueprint, make_response, redirect, render_template, request

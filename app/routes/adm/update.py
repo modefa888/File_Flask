@@ -7,7 +7,7 @@ GET  /admin/update                 旧地址：重定向到后台管理的「在
 接口
 ----
 GET  /api/adm/update               页面初始化：配置（token 脱敏）+ 本地版本 + 上次结果 + 当前任务
-GET  /api/adm/update/check         检查远端是否有更新（?method=api|git 可临时覆盖配置）
+POST /api/adm/update/check         检查远端是否有更新（?method=api|git 可临时覆盖配置）
 POST /api/adm/update/config        保存配置（仓库 / 分支 / 令牌 / 检查方式 / 重启方式…）
 POST /api/adm/update/init          把当前目录初始化为 Git 仓库（ZIP 安装后的补装）→ {run_id}
 POST /api/adm/update/zip           上传源码 ZIP 包并覆盖更新（multipart: file）→ {run_id}

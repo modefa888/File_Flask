@@ -4,7 +4,7 @@ import time
 
 from flask import (
     Blueprint, request, session, redirect, url_for,
-    render_template, jsonify,
+    render_template, jsonify, g,
 )
 
 from ... import config
@@ -23,17 +23,28 @@ _log = get_logger()
 bp = Blueprint("auth", __name__)
 
 
+def _api_token_info() -> dict | None:
+    """当前请求是否以 API Token 认证（由 _require_login 写入 g）"""
+    return getattr(g, "api_token", None)
+
+
 def is_logged_in() -> bool:
-    """当前会话是否已登录"""
+    """当前请求是否已认证：浏览器会话，或 API Token 免会话调用。"""
+    if _api_token_info() is not None:
+        return True
     return bool(session.get("logged_in"))
 
 
 def current_role() -> str:
-    """当前登录用户的角色：'admin' / 'member'；未登录返回 ''。
+    """当前请求的权限角色：'admin' / 'member'；未认证返回 ''。
 
+    API Token 请求返回令牌绑定的角色；浏览器会话取 session.role。
     老会话（引入角色机制之前登录）没有 role 字段，视为 admin——
     那时系统只有 config 单账号，必然是管理员。
     """
+    tok = _api_token_info()
+    if tok is not None:
+        return tok.get("role") or "member"
     if not is_logged_in():
         return ""
     return session.get("role") or "admin"
@@ -44,11 +55,14 @@ def is_admin() -> bool:
 
 
 def current_username() -> str:
-    """当前登录用户的用户名（数据库 users 表的主键）；未登录返回空串。
+    """当前认证身份的用户名：Token 请求为令牌 owner，会话为登录名；否则空串。
 
-    用于协作编辑的固定昵称：昵称不能再随机生成，否则每次刷新都会变成
-    「房主1234 / 访客5678」这类新身份，「谁改的」记录也跟着乱。
+    用于协作编辑固定昵称、操作日志署名等——Token 场景取创建者，
+    使「谁通过令牌改的」始终有可追溯的归属。
     """
+    tok = _api_token_info()
+    if tok is not None:
+        return "token:" + (tok.get("name") or tok.get("prefix") or "?")
     if not is_logged_in():
         return ""
     return (session.get("username") or "").strip()
@@ -144,20 +158,65 @@ def _safe_next() -> str:
     return nxt
 
 
+def _extract_token() -> str:
+    """从请求里提取 API Token，支持两种标准写法（都不依赖 Cookie）：
+      1. Authorization: Bearer <token>
+      2. X-API-Token: <token>
+    Token 场景要求路径以 /api/ 开头；非 API 路径即便带了头也不认，
+    避免把令牌凭证误用到页面导航（页面仍走会话）。
+    """
+    if not request.path.startswith("/api/"):
+        return ""
+    auth = request.headers.get("Authorization", "")
+    if auth.lower().startswith("bearer "):
+        return auth[7:].strip()
+    return (request.headers.get("X-API-Token") or "").strip()
+
+
+def _token_denied(msg: str = "API Token 无效或已过期", code: int = 401):
+    resp = jsonify({"error": msg, "token_invalid": code == 401,
+                    "forbidden": code == 403})
+    resp.status_code = code
+    return resp
+
+
 @bp.before_app_request
 def _require_login():
     """统一鉴权：以数据库「接口登记表 + 权限表」为准（见 services/adm/api_registry.py）。
 
-    判定顺序：
+    认证身份有两条来源：
+      A. API Token（Bearer / X-API-Token，仅 /api/ 路径）——脚本、定时任务、外部工具免会话调用；
+         跳过密码版本 / 单设备 / 强制改密等「仅浏览器会话适用」的校验，但接口级权限照常判定。
+      B. 浏览器登录会话——沿用原有全部校验。
+
+    接口权限判定顺序（两条来源一致）：
       1. 接口被停用 -> 一律拒绝（403）；
       2. 当前「角色 + 接口」有「手动设置」的权限记录 -> 以记录为准（允许 / 禁止）；
       3. 否则按接口访问级别推导：public 所有角色可用、member 协作者/管理员可用、admin 仅管理员。
     仅当接口未登记（未同步 / 未知路由）时，才回退到代码默认级别 access_level()。
     注：权限表里的「默认快照」（source='default'）仅供查看，不参与鉴权。
     """
+    # ---- A. API Token 认证（优先于会话；仅 /api/ 路径）----
+    token_plain = _extract_token()
+    if token_plain:
+        from ...services.common import api_token
+        info = api_token.verify_token(token_plain, ip=_client_ip())
+        if info is None:
+            return _token_denied()
+        g.api_token = info                     # current_role()/current_username() 据此识别身份
+        # 令牌只能扮演不超过自身的角色；这里的 role 已在创建时按创建者角色封顶。
+        # 自管接口禁止用令牌调用：否则拿到 admin 令牌就能再发子令牌 / 改权限，等于绕过白名单。
+        if request.path.startswith("/api/adm/tokens") or \
+                request.path.startswith("/api/adm/apis/permission"):
+            return _token_denied("API Token 不能管理令牌或权限，请改用浏览器会话", code=403)
+
+    # 以下三项为「浏览器会话专属」校验，API Token 请求一律跳过
+    # （令牌没有 pw_ver / sid / must_change_pw 这些会话状态，用显式 session.get 判定）。
+    _session_auth = bool(session.get("logged_in")) and _api_token_info() is None
+
     # 密码版本校验：改密 / 后台重置后，该账号在其它设备上的旧登录会话自动失效。
     # 老会话没有 pw_ver 字段（升级前的登录），不参与校验，保持兼容。
-    if is_logged_in() and session.get("pw_ver") is not None:
+    if _session_auth and session.get("pw_ver") is not None:
         if get_password_version(current_username()) != session["pw_ver"]:
             session.clear()
             return _need_login()
@@ -165,7 +224,7 @@ def _require_login():
     # 单设备登录：同一账号只允许一处在线。别的设备登录后会写入新的会话 ID，
     # 这里的 ID 对不上就说明「已被顶掉」——直接清会话，退回登录页并给出提示。
     # （静态资源不算一次「使用」，跳过查询，避免每个 css/js 都打一次库）
-    if is_logged_in() and not request.path.startswith("/static") and request.path != "/logout":
+    if _session_auth and not request.path.startswith("/static") and request.path != "/logout":
         sid = session.get("sid")
         # 升级前的旧会话没有会话 ID：无法判断是不是「唯一在线的那一台」，
         # 不放行（否则新旧两个浏览器能一直并存），强制重新登录一次补齐。
@@ -180,7 +239,7 @@ def _require_login():
 
     # 首次运行的初始密码未修改：除改密页 / 登出 / 登录 / 静态资源外一律拦下，
     # 不允许带着默认口令使用系统里的任何功能。
-    if is_logged_in() and session.get("must_change_pw"):
+    if _session_auth and session.get("must_change_pw"):
         path = request.path
         if not (path in _FORCE_PW_PASS_PATHS or path.startswith("/static")):
             return _force_change_password()
@@ -195,6 +254,13 @@ def _require_login():
         if ent["disabled"]:
             _log.warning("已停用接口被拦截: %s %s", method, request.path)
             return _deny_disabled()
+        # 令牌的模块白名单：与角色权限是「与」关系，角色再高也不能访问未授权模块
+        tok_info = _api_token_info()
+        if tok_info is not None:
+            from ...services.common import api_token as _at
+            module = ent.get("module") or (request.endpoint or "").split(".")[0]
+            if not _at.module_allowed(tok_info, module):
+                return _token_denied("该 API Token 未授权访问「%s」模块" % module, code=403)
         level = ent["access"] or ent["access_default"] or access_level(rule_str, method)
         subject = current_role() if is_logged_in() else "guest"
         allowed = ent["manual"].get(subject)          # 仅后台「手动设置」的权限参与鉴权
@@ -202,16 +268,25 @@ def _require_login():
             allowed = api_registry.role_allowed(subject, level)
         if allowed:
             return None
+        if _api_token_info() is not None:
+            return _token_denied("该 API Token 的角色无权访问此接口", code=403)
         return _need_login() if subject == "guest" else _member_denied()
 
     # 未登记：按代码默认级别兜底（与旧逻辑一致）
     level = access_level(rule_str, method)
+    tok_info = _api_token_info()
+    if tok_info is not None:
+        from ...services.common import api_token as _at
+        module = (request.endpoint or "").split(".")[0]
+        if not _at.module_allowed(tok_info, module):
+            return _token_denied("该 API Token 未授权访问「%s」模块" % module, code=403)
     if level == ACCESS_PUBLIC:
         return None
     if not is_logged_in():
         return _need_login()
     if level == ACCESS_ADMIN and current_role() != "admin":
-        return _member_denied()
+        return _token_denied("该 API Token 的角色无权访问此接口", code=403) \
+            if _api_token_info() is not None else _member_denied()
     return None
 
 

@@ -395,6 +395,7 @@
 
             function open() {
                 build();
+                if (window.__dupCloseIfOpen) window.__dupCloseIfOpen();
                 _open = true;
                 $('upRecDrawer').classList.add('open');
                 const btn = $('uploadRecordsBtn');
@@ -420,4 +421,6 @@
 
             // 供拖拽上传完成后调用：抽屉开着才刷新，关着不打扰
             window.__uprRefreshIfOpen = function () { if (_open) load(); };
+            // 供文件去重抽屉打开时调用，避免两个抽屉叠在一起
+            window.__upRecCloseIfOpen = function () { if (_open) close(); };
         })();

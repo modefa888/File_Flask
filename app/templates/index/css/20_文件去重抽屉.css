@@ -1,0 +1,508 @@
+/* ========== 文件去重侧边抽屉（文件管理顶栏「文件去重」） ========== */
+
+#dupDrawer {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 820px;
+    max-width: 96vw;
+    display: flex;
+    flex-direction: column;
+    background: #f5f7fa;
+    border-left: 1px solid #e3e6ea;
+    box-shadow: -8px 0 28px rgba(30, 35, 50, .14);
+    z-index: 1053;
+    color: #1f2328;
+    font-size: 13px;
+    line-height: 1.55;
+    transform: translateX(105%);
+    transition: transform .22s ease;
+}
+
+#dupDrawer.open { transform: translateX(0); }
+#dupDrawer.resizing { transition: none; }
+
+/* 左边缘拖动改宽度 */
+#dupDrawer .dupd-resizer {
+    position: absolute;
+    left: -4px;
+    top: 0;
+    bottom: 0;
+    width: 8px;
+    cursor: col-resize;
+    z-index: 20;
+    touch-action: none;
+}
+
+#dupDrawer .dupd-resizer::after {
+    content: '';
+    position: absolute;
+    left: 3px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 3px;
+    height: 42px;
+    border-radius: 2px;
+    background: #dfe3e9;
+    opacity: 0;
+    transition: opacity .15s, background .15s;
+}
+
+#dupDrawer .dupd-resizer:hover::after,
+#dupDrawer.resizing .dupd-resizer::after {
+    opacity: 1;
+    background: #2f6feb;
+}
+
+/* 头部 */
+#dupDrawer .dupd-head {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 11px 14px;
+    background: #fff;
+    border-bottom: 1px solid #eceff3;
+}
+
+#dupDrawer .dupd-title {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 14.5px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+#dupDrawer .dupd-title i { color: #2f6feb; }
+
+#dupDrawer .dupd-sub {
+    font-size: 11.5px;
+    color: #98a2b3;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+#dupDrawer .dupd-hbtns {
+    margin-left: auto;
+    display: flex;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+#dupDrawer .dupd-hbtn {
+    width: 30px;
+    height: 30px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid #e3e7ec;
+    border-radius: 8px;
+    background: #fff;
+    color: #475467;
+    font-size: 13px;
+    cursor: pointer;
+    transition: all .15s;
+}
+
+#dupDrawer .dupd-hbtn:hover {
+    border-color: #2f6feb;
+    color: #2f6feb;
+    background: #f5f8ff;
+}
+
+#dupDrawer .dupd-hbtn:disabled { opacity: .5; cursor: not-allowed; }
+
+#dupDrawer .dupd-hbtn.danger:hover {
+    border-color: #d1242f;
+    color: #d1242f;
+    background: #fff5f5;
+}
+
+/* 主体 */
+#dupDrawer .dupd-body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 12px 14px 18px;
+}
+
+#dupDrawer .dupd-card {
+    background: #fff;
+    border: 1px solid #e9edf2;
+    border-radius: 9px;
+    margin-bottom: 12px;
+    overflow: hidden;
+}
+
+#dupDrawer .dupd-card-pad { padding: 11px 12px; }
+
+#dupDrawer .dupd-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+#dupDrawer .dupd-label {
+    font-size: 11.5px;
+    color: #8b949e;
+    white-space: nowrap;
+    flex: 0 0 auto;
+}
+
+#dupDrawer .dupd-input,
+#dupDrawer .dupd-num {
+    height: 32px;
+    border: 1px solid #e3e7ec;
+    border-radius: 7px;
+    background: #fafbfc;
+    color: #1f2328;
+    font-size: 12.5px;
+    outline: none;
+    padding: 0 9px;
+}
+
+#dupDrawer .dupd-scan-line { flex-wrap: nowrap; }
+
+#dupDrawer .dupd-input {
+    flex: 1 1 auto;
+    width: 100%;
+    min-width: 160px;
+}
+
+#dupDrawer .dupd-num {
+    width: 72px;
+    flex: 0 0 auto;
+    padding: 0 8px;
+}
+
+#dupDrawer .dupd-min-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+    white-space: nowrap;
+    flex: 0 0 auto;
+}
+
+#dupDrawer .dupd-input:focus,
+#dupDrawer .dupd-num:focus { border-color: #2f6feb; background: #fff; }
+
+#dupDrawer .dupd-btn {
+    flex: 0 0 auto;
+    height: 32px;
+    padding: 0 12px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    border: 1px solid #e3e7ec;
+    border-radius: 7px;
+    background: #fff;
+    color: #475467;
+    font-size: 12.5px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: all .15s;
+}
+
+#dupDrawer .dupd-btn:hover:not(:disabled) { border-color: #2f6feb; color: #2f6feb; }
+#dupDrawer .dupd-btn:disabled { opacity: .5; cursor: not-allowed; }
+
+#dupDrawer .dupd-btn.active {
+    border-color: #2f6feb;
+    color: #2f6feb;
+    background: #f5f8ff;
+}
+
+#dupDrawer .dupd-btn.primary {
+    background: #2f6feb;
+    border-color: #2f6feb;
+    color: #fff;
+}
+
+#dupDrawer .dupd-btn.primary:hover:not(:disabled) { background: #2459c9; color: #fff; }
+
+#dupDrawer .dupd-btn.danger { color: #d1242f; border-color: #f0c9cb; }
+#dupDrawer .dupd-btn.danger:hover:not(:disabled) { border-color: #d1242f; color: #d1242f; background: #fff5f5; }
+
+#dupDrawer .dupd-btn.sm { height: 27px; padding: 0 9px; font-size: 11.5px; }
+
+#dupDrawer .dupd-chip {
+    flex: 0 0 auto;
+    border: 1px solid #e3e7ec;
+    border-radius: 20px;
+    padding: 3px 10px;
+    background: #fafbfc;
+    color: #667085;
+    font-size: 11.5px;
+    cursor: pointer;
+}
+
+#dupDrawer .dupd-chip:hover { border-color: #2f6feb; color: #2f6feb; }
+
+#dupDrawer .dupd-hint { font-size: 11.5px; color: #98a2b3; }
+
+/* 进度 */
+#dupDrawer .dupd-progress {
+    display: none;
+    padding: 0 12px 11px;
+}
+
+#dupDrawer .dupd-progress.show { display: block; }
+
+#dupDrawer .dupd-bar {
+    height: 7px;
+    background: #eef1f5;
+    border-radius: 8px;
+    overflow: hidden;
+}
+
+#dupDrawer .dupd-bar > i {
+    display: block;
+    height: 100%;
+    width: 0;
+    background: #2f6feb;
+    transition: width .2s;
+}
+
+#dupDrawer .dupd-ptext {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    margin-top: 5px;
+    font-size: 11.5px;
+    color: #8b949e;
+}
+
+#dupDrawer .dupd-ptext span:first-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* 统计 */
+#dupDrawer .dupd-stats {
+    display: none;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 8px;
+    padding: 0 12px 11px;
+}
+
+#dupDrawer .dupd-stats.show { display: grid; }
+
+#dupDrawer .dupd-stat {
+    background: #fafbfc;
+    border: 1px solid #eef1f5;
+    border-radius: 7px;
+    padding: 6px 9px;
+}
+
+#dupDrawer .dupd-stat span {
+    display: block;
+    font-size: 11px;
+    color: #98a2b3;
+    white-space: nowrap;
+}
+
+#dupDrawer .dupd-stat b {
+    font-size: 15px;
+    color: #1f2328;
+    font-variant-numeric: tabular-nums;
+}
+
+#dupDrawer .dupd-stat.warn b { color: #d97706; }
+
+/* 结果区头 */
+#dupDrawer .dupd-list-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 12px;
+    border-bottom: 1px solid #f0f3f6;
+}
+
+#dupDrawer .dupd-list-title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 600;
+    font-size: 13px;
+}
+
+#dupDrawer .dupd-list-title i { color: #2f6feb; }
+
+#dupDrawer .dupd-list-actions {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+#dupDrawer .dupd-groups { padding: 4px 0; }
+
+#dupDrawer .dupd-summary {
+    padding: 8px 12px;
+    font-size: 11.5px;
+    color: #667085;
+    border-bottom: 1px solid #f3f5f8;
+}
+
+#dupDrawer .dupd-summary b { color: #d97706; }
+
+#dupDrawer .dupd-group { border-bottom: 1px solid #f0f3f6; }
+#dupDrawer .dupd-group:last-child { border-bottom: 0; }
+
+#dupDrawer .dupd-group-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    background: #fafbfc;
+    cursor: pointer;
+    flex-wrap: wrap;
+}
+
+#dupDrawer .dupd-group-head:hover { background: #f5f8ff; }
+
+#dupDrawer .dupd-gtitle { font-weight: 500; color: #1f2328; }
+#dupDrawer .dupd-waste { color: #d97706; font-size: 11.5px; }
+#dupDrawer .dupd-hash {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px;
+    color: #98a2b3;
+    margin-left: auto;
+}
+
+#dupDrawer .dupd-files { display: none; padding: 3px 0; }
+#dupDrawer .dupd-files.show { display: block; }
+
+#dupDrawer .dupd-file {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px 6px 26px;
+    border-top: 1px solid #f6f8fa;
+    font-size: 12px;
+}
+
+#dupDrawer .dupd-file:first-child { border-top: 0; }
+#dupDrawer .dupd-file:hover { background: #fafcff; cursor: default; }
+
+#dupDrawer .dupd-file .dupd-path {
+    flex: 1;
+    min-width: 0;
+    word-break: break-all;
+    color: #344054;
+}
+
+/* 右侧槽位固定宽度：时间和按钮叠在同一位置，悬停切换时不触发布局重排（消除抖动） */
+#dupDrawer .dupd-file-tail {
+    position: relative;
+    flex: 0 0 118px;
+    width: 118px;
+    height: 22px;
+    min-width: 0;
+}
+
+#dupDrawer .dupd-file .dupd-meta {
+    position: absolute;
+    top: 0;
+    right: 0;
+    display: block;
+    width: 100%;
+    height: 22px;
+    line-height: 22px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: #98a2b3;
+    font-size: 11px;
+    white-space: nowrap;
+    text-align: right;
+}
+
+/* 悬停文件行 → 显示「打开位置」，左侧文件管理跳转并高亮，抽屉保持打开 */
+#dupDrawer .dupd-open-pos {
+    position: absolute;
+    top: 0;
+    right: 0;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    height: 22px;
+    padding: 0 8px;
+    border: 1px solid #cfe0ff;
+    border-radius: 6px;
+    background: #f5f8ff;
+    color: #2f6feb;
+    font-size: 11px;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+#dupDrawer .dupd-open-pos:hover {
+    border-color: #2f6feb;
+    background: #eaf1ff;
+}
+
+#dupDrawer .dupd-file:hover .dupd-open-pos,
+#dupDrawer .dupd-open-pos:focus { display: inline-flex; }
+
+/* 用 visibility 而非 display，时间仍占位，行高/宽度不变 */
+#dupDrawer .dupd-file:hover .dupd-meta { visibility: hidden; }
+
+#dupDrawer .dupd-keep {
+    background: #e9f7ee;
+    color: #1a7f37;
+    border-radius: 5px;
+    padding: 1px 6px;
+    font-size: 10.5px;
+    white-space: nowrap;
+}
+
+#dupDrawer .dupd-more {
+    padding: 9px 12px;
+    color: #98a2b3;
+    font-size: 11.5px;
+    background: #fafbfc;
+}
+
+#dupDrawer .dupd-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    padding: 52px 0;
+    color: #b0b8c1;
+    text-align: center;
+}
+
+#dupDrawer .dupd-empty[hidden] { display: none; }
+#dupDrawer .dupd-empty i { font-size: 36px; }
+#dupDrawer .dupd-empty p { margin: 0; font-size: 12.5px; }
+
+/* 缓存卡片 */
+#dupDrawer .dupd-cache {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-size: 11.5px;
+    color: #667085;
+}
+
+#dupDrawer .dupd-cache .dupd-cache-actions { margin-left: auto; display: flex; gap: 6px; }
+
+@media (max-width: 720px) {
+    #dupDrawer { width: 100vw; max-width: 100vw; }
+    #dupDrawer .dupd-sub { display: none; }
+    #dupDrawer .dupd-stats { grid-template-columns: repeat(2, 1fr); }
+    #dupDrawer .dupd-scan-line { flex-wrap: wrap; }
+    #dupDrawer .dupd-input { flex-basis: 100%; min-width: 0; }
+    #dupDrawer .dupd-min-group { margin-left: 0; }
+}

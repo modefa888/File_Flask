@@ -8,6 +8,9 @@ POST /api/git/discard    {repo, files[]}        放弃更改（仅已跟踪文�
 POST /api/git/delete-untracked {repo, files[], all}  删除未跟踪的新增文件
 POST /api/git/commit     {repo, message, all}   提交
 POST /api/git/init       {repo}                 初始化仓库
+POST /api/git/fetch      {repo, remote?, prune?}   拉取远端引用（不合并工作区）
+POST /api/git/pull       {repo, remote?, branch?}  拉取并合并远端变更
+POST /api/git/push       {repo, remote?, branch?}  推送本地提交到远端
 """
 import fnmatch
 import json

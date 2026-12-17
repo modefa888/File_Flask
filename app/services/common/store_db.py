@@ -753,6 +753,43 @@ CREATE TABLE IF NOT EXISTS codearts_packages (
     updated_at REAL DEFAULT 0,
     PRIMARY KEY (uid, pid)
 );
+
+-- API 访问令牌（开放接口用 Bearer Token 调用，无需浏览器 Cookie 会话）
+-- 只存 token 的 SHA-256 摘要，明文仅在创建时返回一次；prefix 用于列表脱敏展示。
+-- role：继承创建者的最高权限上限，取值 admin / member（与登录角色同一套口径）；
+--       实际可访问哪些接口仍由 api_registry 的「角色 + 接口」权限表决定。
+CREATE TABLE IF NOT EXISTS api_token (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT NOT NULL DEFAULT '',       -- 令牌备注名（便于识别用途）
+    prefix      TEXT NOT NULL DEFAULT '',       -- 明文前 12 位，展示用（如 fm_live_1a2b）
+    token_hash  TEXT NOT NULL UNIQUE,           -- sha256(token 明文)
+    role        TEXT NOT NULL DEFAULT 'admin',  -- admin / member：令牌的角色权限上限
+    owner       TEXT NOT NULL DEFAULT '',       -- 创建者用户名
+    created_at  REAL NOT NULL DEFAULT 0,
+    expires_at  REAL NOT NULL DEFAULT 0,        -- 0 = 永不过期
+    last_used_at REAL NOT NULL DEFAULT 0,
+    last_used_ip TEXT NOT NULL DEFAULT '',
+    use_count   INTEGER NOT NULL DEFAULT 0,
+    revoked     INTEGER NOT NULL DEFAULT 0,     -- 1 = 已撤销
+    scopes      TEXT NOT NULL DEFAULT ''        -- 允许访问的模块 id JSON 数组；空 = 不限模块
+);
+CREATE INDEX IF NOT EXISTS idx_api_token_hash ON api_token(token_hash);
+
+-- 文件去重：内容 hash 缓存（分块 SHA-256）
+-- 缓存键是路径，size/mtime 一致时直接复用；
+-- mtime 变了但 size 一致时，用 quick_hash（首尾各 2MB 抽样）再校验一次，
+-- 抽样一致就复用完整 hash，避免复制/同步过的文件每次全盘重算。
+-- 只有「同 size 的候选文件」才会被计算 hash，结果落库避免下次重复读盘。
+CREATE TABLE IF NOT EXISTS file_hash (
+    abs_path    TEXT PRIMARY KEY,
+    size        INTEGER NOT NULL DEFAULT 0,
+    mtime       REAL NOT NULL DEFAULT 0,
+    hash        TEXT NOT NULL DEFAULT '',
+    quick_hash  TEXT NOT NULL DEFAULT '',
+    computed_at REAL NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_file_hash_hash ON file_hash(hash);
+CREATE INDEX IF NOT EXISTS idx_file_hash_size ON file_hash(size);
 """
 
 
@@ -999,6 +1036,10 @@ def _migrate_ai_columns(conn):
         ("dl_tasks", "srv_done", "INTEGER DEFAULT 0"),
         ("dl_tasks", "srv_size", "INTEGER DEFAULT 0"),
         ("dl_tasks", "speed", "INTEGER DEFAULT 0"),
+        # 文件去重：首尾抽样 hash，mtime 变化时用来复用已算过的完整指纹
+        ("file_hash", "quick_hash", "TEXT NOT NULL DEFAULT ''"),
+        # API 令牌：功能模块白名单（JSON 数组，空 = 全部模块）
+        ("api_token", "scopes", "TEXT NOT NULL DEFAULT ''"),
     ):
         try:
             cols = {r["name"] for r in conn.execute("PRAGMA table_info(%s)" % table)}

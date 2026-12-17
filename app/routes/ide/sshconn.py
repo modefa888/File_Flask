@@ -1,6 +1,6 @@
 """SSH 终端连接工具：管理与远程主机的连接，在编辑器区打开交互式终端。
 
-POST /api/ssh/list           列出已保存的连接（密码 / 私钥脱敏）
+GET/POST /api/ssh/list       列出已保存的连接（密码 / 私钥脱敏；POST 为兼容老前端）
 POST /api/ssh/save           {id?, name, host, port, user, auth, password, key, keypass, remark}  新建 / 更新
 POST /api/ssh/delete         {id}
 POST /api/ssh/test           {id} 或连接字段 —— 仅测试连通性，不建 shell

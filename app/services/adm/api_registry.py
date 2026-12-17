@@ -56,7 +56,7 @@ UNAUTHORIZED_HINT = ("访客被拒：跳转登录页；协作者被拒：接口�
 MODULE_NAMES = {
     "auth": "登录认证", "pages": "页面", "browser": "文件浏览", "zip": "压缩 / 解压",
     "delete": "删除与回收站", "archive_history": "归档历史", "fileops": "文件操作",
-    "index": "全文索引", "progress_stream": "进度推送", "grep": "内容检索",
+    "index": "全文索引", "dup": "文件去重", "progress_stream": "进度推送", "grep": "内容检索",
     "git": "Git 版本控制", "run": "运行 / 脚本执行", "port": "端口管理", "term": "终端会话",
     "env": "环境变量", "proc": "进程管理", "shares": "分享链接", "ai": "AI 能力",
     "agent": "AI 代理", "chat_history": "AI 会话历史", "pip": "Python 依赖", "npm": "Node 依赖",
@@ -89,6 +89,20 @@ RULE_DESC = {
     ("/api/adm/apis/permission/clear", "POST"): "清除默认权限快照（保留手动设置）",
     ("/api/adm/apis/stats/reset", "POST"): "清零接口请求统计",
     ("/api/adm/apis/sync", "POST"): "从路由同步接口登记表",
+    ("/api/adm/tokens", "GET"): "API 令牌：列表（脱敏，仅显示前缀）",
+    ("/api/adm/tokens/modules", "GET"): "API 令牌：可授权的功能模块清单",
+    ("/api/adm/tokens/create", "POST"): "API 令牌：新建（明文只返回一次，角色不可超过创建者，可限定模块）",
+    ("/api/adm/tokens/scopes", "POST"): "API 令牌：修改功能模块白名单",
+    ("/api/adm/tokens/revoke", "POST"): "API 令牌：撤销 / 恢复（保留记录）",
+    ("/api/adm/tokens/delete", "POST"): "API 令牌：彻底删除",
+    ("/api/adm/tokens/rename", "POST"): "API 令牌：修改备注名",
+    ("/api/dup/scan", "POST"): "文件去重：启动后台扫描（先按大小分组再算 hash）",
+    ("/api/dup/progress", "GET"): "文件去重：扫描进度轮询",
+    ("/api/dup/groups", "GET"): "文件去重：重复文件分组结果",
+    ("/api/dup/cancel", "POST"): "文件去重：取消扫描",
+    ("/api/dup/cache/stats", "GET"): "文件去重：hash 缓存统计",
+    ("/api/dup/cache/clear", "POST"): "文件去重：清空 hash 缓存",
+    ("/api/dup/cache/remove", "POST"): "文件去重：移除指定路径的缓存",
     ("/api/shared/files", "GET"): "协作者：被分享文件清单 / 分享范围内目录",
     ("/api/adm/permissions", "GET"): "权限视图（角色 → 可访问接口）",
     ("/api/adm/pages", "GET"): "页面模块：全部页面级路由清单",
@@ -473,12 +487,15 @@ def _runtime_map():
         m = {}
         conn = store_conn()
         try:
-            for r in conn.execute("SELECT rule, method, access, access_default, disabled, orphan FROM api_interface"):
+            for r in conn.execute(
+                "SELECT rule, method, module, access, access_default, disabled, orphan FROM api_interface"
+            ):
                 m[(r["rule"], (r["method"] or "GET").upper())] = {
                     "access": (r["access"] or "").strip(),
                     "access_default": (r["access_default"] or "").strip(),
                     "disabled": bool(r["disabled"]),
                     "orphan": bool(r["orphan"]),
+                    "module": (r["module"] or "").strip(),  # 令牌模块白名单按此判定
                     "manual": {},                    # 仅「手动设置」的权限参与鉴权
                 }
             for p in conn.execute("SELECT role, rule, method, allowed, source FROM api_permission"):

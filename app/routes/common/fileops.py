@@ -1,4 +1,28 @@
-"""文件操作路由：创建 / 保存 / 重命名 / 移动 / 复制 / 新建文件夹 / 属性。"""
+"""文件操作路由：创建 / 保存 / 重命名 / 移动 / 复制 / 新建文件夹 / 属性 / 上传。
+
+端点一览
+--------
+POST /api/move/start           启动异步移动任务 {paths[], dest_dir}
+POST /api/copy/start           启动异步复制任务 {paths[], dest_dir}
+GET  /api/move/progress        查询移动任务进度 ?task_id=
+GET  /api/copy/progress        查询复制任务进度 ?task_id=
+POST /api/move                 同步移动单个文件 / 目录（立即完成）{path, dest_dir}
+POST /api/copy                 同步复制单个文件 / 目录（立即完成）{path, dest_dir}
+POST /api/rename               重命名 {path, new_name}
+POST /api/new-folder           新建文件夹 {parent, name}
+POST /api/files/create         新建文件（或目录）{path, name, is_dir}
+POST /api/files/save           保存文件内容 {path, content}
+GET  /api/properties           文件 / 目录属性（大小 / 时间 / MIME / 子项统计）?path=&light=
+POST /api/files/upload         普通上传（multipart: dir, files[], keep_structure?）
+POST /api/files/upload_check   上传前同名检测：返回会被覆盖的文件 {dir, paths[]}
+POST /api/files/upload_status  查询分块续传已收到的分块 {rel, size, mtime}
+POST /api/files/upload_chunk   上传单个分块（multipart: rel, size, mtime, index, total, file）
+POST /api/files/upload_merge   合并所有分块落盘 {rel, size, mtime, keep_structure?, overwrite?}
+GET  /api/files/upload_records       上传记录列表（分页 / 搜索）
+POST /api/files/upload_records/clear 清空上传记录
+POST /api/files/upload_records/missing 标记上传记录里的文件已丢失
+GET  /api/files/exists         批量判断文件是否存在 ?paths=
+POST /api/files/upload_record_fail   上报一次上传失败记录"""
 import os
 import json
 import shutil

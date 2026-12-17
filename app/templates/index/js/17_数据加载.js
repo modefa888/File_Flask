@@ -230,7 +230,7 @@
             _sizePollTimer = setInterval(async () => {
                 if (_sizePollPath !== dir) { _stopSizePoll(); return; }
                 if (dir !== currentPath) { _stopSizePoll(); return; }        // 已切到别的目录
-                if (++tries > 45) { _stopSizePoll(); return; }               // 最多轮询约 90s，之后放弃
+                if (++tries > 30) { _stopSizePoll(); return; }               // 最多轮询约 2 分钟，之后放弃
                 try {
                     const resp = await fetch(`/api/size-status?path=${encodeURIComponent(dir)}${showHidden ? '&hidden=1' : ''}`);
                     const d = await resp.json();
@@ -248,5 +248,5 @@
                     if (changed) { applyFiltersAndSort(); _recomputeStats(); }
                     if (!d.pending || !d.pending.length) _stopSizePoll();     // 全部算完
                 } catch (e) { /* 网络抖动忽略，下轮再试 */ }
-            }, 2000);
+            }, 4000);
         }

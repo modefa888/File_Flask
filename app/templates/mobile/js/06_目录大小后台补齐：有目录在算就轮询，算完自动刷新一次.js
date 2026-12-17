@@ -33,7 +33,7 @@
           }
         })
         .catch(function () { /* 网络抖动忽略，下轮再试 */ });
-    }, 2500);
+    }, 4000);
   }
 
   function renderBreadcrumb(absPath) {

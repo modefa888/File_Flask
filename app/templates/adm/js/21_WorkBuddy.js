@@ -275,18 +275,21 @@ function wbRender(el, d) {
             { id: 'expiry', name: '到期提醒', icon: 'bi-calendar2-week',
                 content: wbExpiry(d.credits_summary) },
             { id: 'models', name: '模型与档位', icon: 'bi-cpu',
+                onShow: function () { wbLoadModels(el); },
                 content: '<div class="adm-section">' +
                     ADM.sectionHead('bi-cpu', '可用模型与订阅档位',
                         '<span class="adm-hint">模型清单来自官方 /v3/config（CLI 渠道）· 档位来自计费摘要接口</span>') +
-                    '<div class="adm-card" id="wbModelsBody"><div class="wb-empty">正在读取模型清单…</div></div></div>' },
+                    '<div class="adm-card" id="wbModelsBody"><div class="wb-empty">切换到本标签后读取模型清单…</div></div></div>' },
             { id: 'info', name: '账户信息', icon: 'bi-info-square', content: infoHtml }
         ], { key: 'wb-detail-tabs' }) + '</div>';
 
     el.innerHTML = html;
     ADM.mountServTables(el);
     ADM.mountTabs(el);
-    /* 模型与档位 Tab：懒加载（该 Tab 的容器就绪后再拉数据） */
-    wbLoadModels(el);
+    /* 模型与档位 Tab：只有它当前被选中时才拉官方接口（1~10 秒），
+       否则等用户点到该 Tab 再由 onShow 触发，避免首屏白等外网请求 */
+    var wbTabState = ADM._tabs['wb-detail-tabs'];
+    if (wbTabState && wbTabState.active === 'models') wbLoadModels(el);
 }
 
 /* ---------------- 模型与档位（参考 dsh-our-free-model 的模型浏览范式） ---------------- */
@@ -552,7 +555,7 @@ function wbModelsBind(d, body) {
     });
 }
 
-/* 模型与档位 Tab：进页面拉一次；点「刷新」强制重拉 */
+/* 模型与档位 Tab：切到该 Tab 才拉，点「刷新」强制重拉 */
 async function wbLoadModels(el, force) {
     var body = el.querySelector('#wbModelsBody');
     if (!body) return;
@@ -560,7 +563,7 @@ async function wbLoadModels(el, force) {
     body.innerHTML = '<div class="wb-empty">正在读取模型清单…</div>';
     try {
         var d = await ADM.api('/api/workbuddy/models?uid=' +
-            encodeURIComponent(wbCurrentUid || ''));
+            encodeURIComponent(wbCurrentUid || '') + (force ? '&force=1' : ''));
         if (d.error) {
             body.innerHTML = '<div class="wb-empty">' + wbEsc(d.error) + '</div>';
             return;

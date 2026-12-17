@@ -139,6 +139,51 @@ def _in_pseudo_fs(path):
     return False
 
 
+# 慢速文件系统（FUSE / NTFS 挂载盘）：对其整棵子树做 du 会走用户态 FUSE 转换，
+# 几个分区并发 du 能把磁盘 IO 打满，进而拖慢所有请求（含后台管理接口）。
+# 这类挂载点本身的大小没有实时统计价值：跳过 du，只依赖索引/缓存。
+_SLOW_FS_TYPES = frozenset((
+    "fuseblk", "ntfs", "ntfs3", "exfat", "vfat", "fat", "fat32",
+    "cifs", "smbfs", "9p", "fuse", "fuse.sshfs", "fuse.gvfsd-fuse",
+))
+_SLOW_MOUNT_CACHE = {"ts": 0.0, "points": []}
+
+
+def _slow_mount_points():
+    """慢速文件系统挂载点（绝对路径、无尾斜杠）；非 Linux / 读取失败返回空表。
+    结果缓存 30 秒，与伪文件系统一致。"""
+    now = time.monotonic()
+    if now - _SLOW_MOUNT_CACHE["ts"] < 30:
+        return _SLOW_MOUNT_CACHE["points"]
+    points = []
+    if sys.platform.startswith("linux"):
+        try:
+            with open("/proc/mounts", "r", encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    parts = line.split()
+                    if len(parts) < 3:
+                        continue
+                    fstype = parts[2].lower()
+                    if fstype not in _SLOW_FS_TYPES and not fstype.startswith("fuse."):
+                        continue
+                    mp = parts[1].replace("\\040", " ").rstrip("/")
+                    if mp and mp != "/":
+                        points.append(mp)
+        except OSError:
+            points = []
+    _SLOW_MOUNT_CACHE["ts"] = now
+    _SLOW_MOUNT_CACHE["points"] = points
+    return points
+
+
+def _is_slow_mount_root(path):
+    """目录本身就是一个 FUSE / NTFS 挂载点（如 /media/zhangjie/文件卷）。"""
+    p = os.path.abspath(path or "").rstrip("/")
+    if not p:
+        return False
+    return p in _slow_mount_points()
+
+
 
 
 
@@ -429,8 +474,10 @@ _INDEX_SIZE_TTL = 60.0
 # ---------- 后台目录大小计算（避免列表请求被大目录 du 阻塞） ----------
 _SIZE_PENDING_LOCK = threading.Lock()
 _SIZE_PENDING = set()   # 正在后台计算的目录绝对路径
-_SIZE_SEM = threading.Semaphore(8)   # 限制并发 du 数量，避免多目录同时 du 打爆磁盘 IO
-_INDEX_SEM = threading.Semaphore(3)  # 限制并发「索引子树求和」数量（百万行级别的聚合，别同时开太多）
+_SIZE_COOLDOWN = {}     # path -> 最早可再次计算的时间戳（monotonic），防止失败任务被轮询反复重启
+_SIZE_SEM = threading.Semaphore(4)   # 限制并发 du 数量，避免多目录同时 du 打爆磁盘 IO
+_INDEX_SEM = threading.Semaphore(2)  # 限制并发「索引子树求和」数量（百万行级别的聚合，别同时开太多）
+_SIZE_COOLDOWN_SEC = 120.0           # 同一目录计算失败/超时后的静默期，期间不再后台重试
 
 
 def get_dir_size_cached(dir_path, budget_ms=0):
@@ -463,12 +510,17 @@ def _bg_compute_dir_size(dir_path):
     先走索引（SQLite 子树求和，不用遍历磁盘），索引里没有这个目录才退回 du。
     对分区根这类超大目录，索引求和虽然要几秒，但仍远快于 du（几万~几百万个文件）。
     """
+    ok = False
     try:
         with _INDEX_SEM:      # 限制并发索引求和，避免多个大目录同时扫同一张表
             size = _get_dir_size_from_index(dir_path, force=True)
-        if size is None:
+        if size is None and _is_slow_mount_root(dir_path):
+            # 整棵 FUSE / NTFS 挂载分区做 du 会走用户态逐文件转换，几十 GB 的盘
+            # 能扫几分钟并占满 IO；这类挂载点跳过 du，宁可显示未知也不拖垮全局。
+            size = None
+        elif size is None:
             with _SIZE_SEM:   # 限制并发 du，避免大量子目录同时 du 打爆磁盘 IO 导致请求超时
-                size = _get_dir_size_unix(dir_path, timeout=60)
+                size = _get_dir_size_unix(dir_path, timeout=25)
         if size is not None:
             try:
                 mtime = os.stat(dir_path).st_mtime
@@ -476,9 +528,17 @@ def _bg_compute_dir_size(dir_path):
                 mtime = 0
             _set_dir_size(dir_path, {"size": size, "dir_mtime": mtime, "ts": time.time()})
             _save_cache()
+            ok = True
     finally:
         with _SIZE_PENDING_LOCK:
             _SIZE_PENDING.discard(dir_path)
+            # 失败 / 超时 / 慢盘跳过：静默一段时间，避免前端轮询每 2 秒又重新起一个线程
+            if not ok:
+                _SIZE_COOLDOWN[dir_path] = time.monotonic() + _SIZE_COOLDOWN_SEC
+                if len(_SIZE_COOLDOWN) > 256:      # 防止长期运行后无限增长
+                    now = time.monotonic()
+                    for k in [k for k, v in _SIZE_COOLDOWN.items() if v <= now][:128]:
+                        _SIZE_COOLDOWN.pop(k, None)
         # 失效父目录的列表缓存（含两种 show_hidden 变体），下次加载列表即可带上真实大小
         for _f in (True, False):
             _pop_list_entry(_list_cache_key(os.path.dirname(dir_path), _f))
@@ -491,7 +551,10 @@ def _ensure_dir_size_async(dir_path):
     with _SIZE_PENDING_LOCK:
         if dir_path in _SIZE_PENDING:
             return False
-        if len(_SIZE_PENDING) >= 64:  # 并发上限：其余目录留待下次访问/刷新再算
+        until = _SIZE_COOLDOWN.get(dir_path)
+        if until and time.monotonic() < until:   # 静默期内不再重试
+            return False
+        if len(_SIZE_PENDING) >= 16:  # 并发上限：其余目录留待下次访问/刷新再算
             return False
         _SIZE_PENDING.add(dir_path)
     threading.Thread(target=_bg_compute_dir_size, args=(dir_path,), daemon=True).start()

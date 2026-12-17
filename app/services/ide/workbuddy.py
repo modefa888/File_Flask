@@ -1695,11 +1695,34 @@ def fetch_models(creds: dict) -> list:
     return []
 
 
-def models_info(uid=None) -> dict:
-    """当前账号的订阅档位 + 可用模型列表（实时请求官方接口，不落缓存）。"""
+# 模型清单缓存：官方接口一次要 1~10 秒（甚至 15 秒超时），首屏已改为点 Tab 才拉；
+# 同一进程内短时间内重复打开直接命中缓存，只有显式刷新才重新外呼。
+_MODELS_CACHE = {}                 # uid -> (过期时间戳, 结果 dict)
+_MODELS_CACHE_TTL = 300.0          # 5 分钟
+_MODELS_CACHE_LOCK = threading.Lock()
+
+
+def models_info(uid=None, force=False) -> dict:
+    """当前账号的订阅档位 + 可用模型列表。
+
+    默认走 5 分钟进程内缓存；force=True 或缓存过期才请求官方接口。
+    """
     target = str(uid or "").strip() or current_uid()
     if not target:
         raise WorkBuddyError("尚未添加账号")
+    if not force:
+        with _MODELS_CACHE_LOCK:
+            hit = _MODELS_CACHE.get(target)
+        if hit and hit[0] > time.time():
+            return hit[1]
+    result = _models_info_live(target)
+    with _MODELS_CACHE_LOCK:
+        _MODELS_CACHE[target] = (time.time() + _MODELS_CACHE_TTL, result)
+    return result
+
+
+def _models_info_live(target) -> dict:
+    """真正访问官方接口拉取档位与模型清单（无缓存）。"""
     creds = resolve_credentials(target)
     creds["timeout"] = get_config()["timeout"]
     tier, tier_err = {}, ""
@@ -1964,6 +1987,12 @@ def _checkin_all_done(accounts, today, extra_checked=()) -> bool:
 
 
 def overview(uid=None, fresh=False) -> dict:
+    """首屏汇总。整批本地读取复用同一个 store.db 连接，避免 FUSE 盘上反复开库。"""
+    with store_db.reuse_conn():
+        return _overview_impl(uid=uid, fresh=fresh)
+
+
+def _overview_impl(uid=None, fresh=False) -> dict:
     """首屏：指定账号的余额 / 签到状态 + 全部账号列表 + 该账号最近记录。
 
     fresh=False（默认）只读本地库，切换账号 / 首屏即时返回；

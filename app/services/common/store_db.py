@@ -802,14 +802,16 @@ def _store_db_error(err):
 # 进程内缓存结果后，后续连接只设置连接级的 synchronous（几乎无开销）。
 _JOURNAL = {"mode": None}          # None = 未探测；"wal" / "delete"
 
+# 请求级连接复用：一次请求里的多次读共用一个连接。FUSE / NTFS 挂载盘上每次
+# sqlite3.connect + close 都要走一层 FUSE 转换，开销被放大；overview 这类接口
+# 一次要开 20+ 次连接，实测在慢盘上能堆到秒级。reuse_conn() 上下文里所有
+# store_conn() 共用同一条连接（代理的 close() 为空操作），退出时才真正关闭。
+# 写事务 store_tx() 始终走独立连接，保证 commit/rollback 语义不变。
+_req_local = threading.local()
 
-def store_conn():
-    """打开 store.db 连接（调用方负责关闭）。WAL 下读不阻塞写。
 
-    部分文件系统（NTFS / FAT 挂载盘、网络共享）不支持 WAL：此时 SQLite 会报
-    "unable to open database file"。这里先试 WAL，失败后回退到传统回滚日志模式，
-    宁可并发差一点，也不让整个服务起不来。
-    """
+def _store_conn_raw():
+    """真正打开一条新连接（调用方负责关闭）。"""
     conn = sqlite3.connect(_STORE_DB_FILE, timeout=30)
     conn.row_factory = sqlite3.Row
     if _JOURNAL["mode"] == "delete":
@@ -840,11 +842,68 @@ def store_conn():
     return conn
 
 
+class _ScopedConn:
+    """复用连接的轻量代理：close() 空操作，真正关闭交给 reuse_conn 上下文。
+
+    其余属性（execute / executemany / iterdump / …）全部透传给真实连接。
+    """
+    def __init__(self, real):
+        object.__setattr__(self, "_real", real)
+
+    def close(self):
+        pass
+
+    def __getattr__(self, name):
+        return getattr(object.__getattribute__(self, "_real"), name)
+
+
+@contextlib.contextmanager
+def reuse_conn():
+    """在一个请求 / 一批读操作内复用同一个 store.db 连接。
+
+    作用域内 store_conn() 返回代理对象，调用方的 conn.close() 是空操作；
+    真正的连接在上下文退出时关闭。嵌套调用只会复用最外层连接。
+    写事务 store_tx() 始终使用独立连接，事务语义不受影响。
+    """
+    if getattr(_req_local, "conn", None) is not None:
+        yield                      # 已在外层作用域：直接复用，不重复开关
+        return
+    real = _store_conn_raw()
+    _req_local.conn = real
+    try:
+        yield
+    finally:
+        _req_local.conn = None
+        try:
+            real.close()
+        except Exception:
+            pass
+
+
+def store_conn():
+    """打开 store.db 连接（调用方负责关闭）。WAL 下读不阻塞写。
+
+    在 reuse_conn() 作用域内会返回共享连接代理（close 空操作）；作用域外
+    每次都是独立连接。写事务请走 store_tx()。
+
+    部分文件系统（NTFS / FAT 挂载盘、网络共享）不支持 WAL：此时 SQLite 会报
+    "unable to open database file"。这里先试 WAL，失败后回退到传统回滚日志模式，
+    宁可并发差一点，也不让整个服务起不来。
+    """
+    shared = getattr(_req_local, "conn", None)
+    if shared is not None:
+        return _ScopedConn(shared)
+    return _store_conn_raw()
+
+
 @contextlib.contextmanager
 def store_tx():
-    """写事务：加锁 + 打开连接 + 自动 commit/rollback + 关闭。"""
+    """写事务：加锁 + 独立连接 + 自动 commit/rollback + 关闭。
+
+    始终用新连接（而非 reuse_conn 的共享读连接），避免事务与批量读互相干扰。
+    """
     with _lock:
-        conn = store_conn()
+        conn = _store_conn_raw()
         try:
             yield conn
             conn.commit()

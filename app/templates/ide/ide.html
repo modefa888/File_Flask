@@ -236,6 +236,8 @@ html.theme-light .CodeMirror-foldgutter-folded:hover:after { color: #111; opacit
 {% include 'ide/css/54_侧栏面板统一按钮样式.css' %}
 {# 包管理器浮层（requirements.txt 工具栏 🔍：PyPI 搜索 / 安装 / 升级 / 卸载 / 下载） #}
 {% include 'ide/css/55_包管理器浮层.css' %}
+{# 联网搜索面板 + 全局命令面板（Ctrl/Cmd+Shift+P） #}
+{% include 'ide/css/64_实用工具箱与命令面板.css' %}
 </style>
 {# 设置 → 外观：分组卡片式布局（大标题 / 分组说明 / 圆角卡片 / 开关 / 活动栏排序列表） #}
 <style>
@@ -389,6 +391,10 @@ try { if (localStorage.getItem('ide.sidebar.collapsed') === '1') document.docume
 {# 桌宠模块（小 Buddy / 桌小萌 / 鲸鱼娘 / 奶龙 / 肥嘟嘟）：都有表情 / 配色 / 动作，
    自包含模块（window.Deskie API），放在最后加载 #}
 {% include 'ide/js/46_桌宠_桌小萌与鲸鱼娘.js' %}
+{# 联网搜索面板（window.toolsLoad）与全局命令面板：
+   均为自包含 IIFE，只依赖全局 fetch/DOM，放在 16_ 关闭大 IIFE 之后加载 #}
+{% include 'ide/js/63_实用工具箱.js' %}
+{% include 'ide/js/65_命令面板.js' %}
 </script>
 {# 自定义下拉框：把 IDE 里剩下的原生 <select> 统一升级成自绘下拉（各模块自带的 *-sel-native 会跳过） #}
 <script src="/static/js/custom-select.js"></script>

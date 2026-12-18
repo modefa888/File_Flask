@@ -70,7 +70,7 @@
         { id: 'g_content', name: '分享与内容', icon: 'bi-share', ids: ['shares', 'hints', 'pages'] },
         { id: 'g_task', name: '任务与通知', icon: 'bi-clock-history', ids: ['cron', 'runner', 'notify', 'webhooks'] },
         { id: 'g_conn', name: '连接与网络', icon: 'bi-hdd-network', ids: ['db', 'ssh', 'v2ray', 'downloads'] },
-        { id: 'g_ai', name: 'AI 与模型', icon: 'bi-cpu', ids: ['aiusage', 'aimodels'] },
+        { id: 'g_ai', name: 'AI 与模型', icon: 'bi-cpu', ids: ['aiusage', 'aimodels', 'websearch'] },
         { id: 'g_points', name: '积分签到', icon: 'bi-coin', ids: ['workbuddy', 'traecn', 'codearts'] },
         { id: 'g_dev', name: '开发者工具', icon: 'bi-code-slash', ids: ['http', 'apis', 'icons'] },
         { id: 'g_sys', name: '系统维护', icon: 'bi-gear', ids: ['plugins', 'config', 'update'] },

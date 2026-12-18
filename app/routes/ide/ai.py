@@ -39,7 +39,9 @@ from ...services.common.store_db import (
     kv_get, kv_delete, finalize_kv_migration,
 )
 from ...log import get_logger
-from ...services.ide.web_search import search_web, format_results
+from ...services.ide.web_search import (
+    search_web, format_results, get_web_search_config, save_web_search_config,
+)
 from ...services.common import undo
 from ...services.common import notifications as notify_svc
 from ...services.common import notify_channels
@@ -859,9 +861,31 @@ def api_ai_config_set():
                     "active": cfg["active"]})
 
 
+@bp.route("/api/ai/web_search/config", methods=["GET", "POST"])
+def api_ai_web_search_config():
+    """联网搜索设置（后台「联网搜索」模块读写）。
+
+    GET  返回当前配置：{enabled, engine, max_results, deadline}
+    POST 保存配置（部分字段即可）：{enabled?, engine?, max_results?, deadline?}
+    """
+    if request.method == "POST":
+        data = request.get_json(silent=True) or {}
+        cfg = save_web_search_config(data)
+        _log.info("POST /api/ai/web_search/config -> %s", cfg)
+        return jsonify({"ok": True, "config": cfg})
+    return jsonify({"ok": True, "config": get_web_search_config()})
+
+
 @bp.route("/api/ai/web_search", methods=["GET", "POST"])
 def api_ai_web_search():
-    """独立联网搜索接口（供前端查询/测试，也可被智能体内部调用）。"""
+    """独立联网搜索接口（供前端查询/测试，也可被智能体内部调用）。
+
+    未显式传 engine / max_results / deadline 时，采用后台「联网搜索」设置里的默认值。
+    """
+    cfg = get_web_search_config()
+    if not cfg.get("enabled", True):
+        return jsonify({"error": "联网搜索已在后台设置中关闭"}), 403
+
     if request.method == "POST":
         data = request.get_json(silent=True) or {}
     else:
@@ -870,14 +894,26 @@ def api_ai_web_search():
     if not query:
         return jsonify({"error": "缺少 query"}), 400
     try:
-        max_results = max(1, min(int(data.get("max_results") or 5), 10))
+        max_results = max(1, min(int(data.get("max_results") or cfg["max_results"]), 10))
     except (TypeError, ValueError):
-        max_results = 5
+        max_results = cfg["max_results"]
     try:
-        results = search_web(query, max_results=max_results)
+        offset = max(0, int(data.get("offset") or 0))
+    except (TypeError, ValueError):
+        offset = 0
+    engine = str(data.get("engine") or cfg["engine"]).strip().lower()
+    if engine not in ("auto", "bing", "360", "ddg"):
+        engine = cfg["engine"]
+    try:
+        # with_engine=True：拿到真正命中结果的引擎（auto 或指定引擎失败回退时，
+        # 前端据此标注来源，而不是显示用户选的那个引擎）
+        engine_used, results = search_web(query, max_results=max_results, offset=offset,
+                                          engine=engine, deadline=cfg["deadline"],
+                                          with_engine=True)
     except Exception as e:  # noqa: BLE001
         return jsonify({"error": "搜索失败：%s" % e}), 500
-    return jsonify({"query": query, "results": results})
+    return jsonify({"query": query, "offset": offset, "engine": engine,
+                    "engine_used": engine_used, "results": results})
 
 
 def _now_zh():

@@ -1461,8 +1461,8 @@
   document.addEventListener("contextmenu", () => closeDrop(), true);   // 在别处右键时收起菜单
 
   /* ---------- 侧边栏面板切换 ---------- */
-  const panels = { explorer: "explorerPanel", search: "searchPanel", git: "gitPanel", run: "runPanel", runner: "runnerPanel", env: "envPanel", ext: "extPanel", dbconn: "dbconnPanel", api: "apiPanel", cron: "cronPanel", fm: "fmPanel" };
-  const titles = { explorer: "资源管理器", search: "搜索", git: "源代码管理", run: "运行和调试", runner: "后台任务", env: "运行环境", ext: "扩展", dbconn: "数据库", api: "API 调试", cron: "定时任务", fm: "文件夹管理器" };
+  const panels = { explorer: "explorerPanel", search: "searchPanel", git: "gitPanel", run: "runPanel", runner: "runnerPanel", env: "envPanel", ext: "extPanel", dbconn: "dbconnPanel", api: "apiPanel", cron: "cronPanel", fm: "fmPanel", tools: "toolsPanel" };
+  const titles = { explorer: "资源管理器", search: "搜索", git: "源代码管理", run: "运行和调试", runner: "后台任务", env: "运行环境", ext: "扩展", dbconn: "数据库", api: "API 调试", cron: "定时任务", fm: "文件夹管理器", tools: "联网搜索" };
   function showPanel(name) {
     // 未知面板（例如会话恢复时插件面板尚未注册、或插件已被卸载）回退到资源管理器，
     // 否则下面的循环会把所有面板隐藏却没有目标可显示，导致侧栏空白。
@@ -1507,7 +1507,10 @@
     if (name === "cron" && typeof loadCron === "function") loadCron().then(cronTick);
     if (name === "fm" && typeof fmLoadRemoteList === "function") fmLoadRemoteList();
     if (name === "v2ray" && typeof window.v2rayLoad === "function") window.v2rayLoad();
+    if (name === "tools" && typeof window.toolsLoad === "function") window.toolsLoad();
   }
+  // 导出给 IIFE 关闭后才加载的模块（65_ 全局命令面板）复用，避免重复维护一份面板注册表
+  window.showPanel = showPanel;
   document.getElementById("activitybar").addEventListener("click", (e) => {
     const a = e.target.closest(".act[data-panel]"); if (!a) return;
     const p = a.dataset.panel;

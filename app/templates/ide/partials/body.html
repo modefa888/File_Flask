@@ -37,26 +37,41 @@
 
   <div class="workbench">
     <div class="activitybar" id="activitybar">
+      {# 活动栏按五类分组排列（与 15_设置页.js 的 ACT_DEFAULT_ORDER 保持一致）：
+         ① 编辑器核心 → ② 任务与自动化 → ③ 开发辅助工具 → ④ 连接与网络 → ⑤ 文件与资源。
+         底部「进程资源管理器 + 设置」为固定组，不参与上面的分类排序。 #}
+
+      {# ① 编辑器核心 #}
       <div class="act active" data-panel="explorer" title="资源管理器"><i class="bi bi-files"></i></div>
       <div class="act" data-panel="search" title="搜索"><i class="bi bi-search"></i></div>
       <div class="act" data-panel="git" title="源代码管理"><i class="bi bi-git"></i><span class="runner-badge git-badge" id="actGitBadge" style="display:none">0</span></div>
       <div class="act" data-panel="run" title="运行和调试"><i class="bi bi-bug"></i></div>
+      <div class="act" data-panel="ext" title="扩展"><i class="bi bi-puzzle"></i></div>
+
+      {# ② 任务与自动化 #}
       <div class="act" data-panel="runner" title="后台任务（保持运行 / 查看日志 / 停止）"><i class="bi bi-play-btn"></i><span class="runner-badge" id="actRunnerBadge" style="display:none">0</span></div>
-      <div class="act" data-panel="env" title="运行环境（Node / Python / PHP 等）"><i class="bi bi-cpu"></i></div>
-      <div class="act" data-panel="dbconn" title="数据库（连接 SQLite / MySQL / PostgreSQL 并浏览管理）"><i class="bi bi-database"></i></div>
-      <div class="act" data-panel="api" title="API 调试（HTTP 请求客户端，仿 Postman）"><i class="bi bi-send"></i></div>
       <div class="act" data-panel="cron" title="定时任务（cron 计划任务，参考青龙面板）"><i class="bi bi-alarm"></i><span class="runner-badge" id="actCronBadge" style="display:none">0</span></div>
+
+      {# ③ 开发辅助工具 #}
+      <div class="act" data-panel="env" title="运行环境（Node / Python / PHP 等）"><i class="bi bi-cpu"></i></div>
+      <div class="act" data-panel="api" title="API 调试（HTTP 请求客户端，仿 Postman）"><i class="bi bi-send"></i></div>
+      {# 数据采集：点图标在编辑区打开「可视化采集」工作台，侧栏同时给出已保存的采集方案 #}
+      <div class="act" data-panel="scraper" id="actScraper" title="数据采集（可视化点选任意网站元素，批量采集并导出表格）"><i class="bi bi-radar"></i></div>
+
+      {# ④ 连接与网络 #}
+      <div class="act" data-panel="dbconn" title="数据库（连接 SQLite / MySQL / PostgreSQL 并浏览管理）"><i class="bi bi-database"></i></div>
       <div class="act" data-panel="sshconn" title="终端连接工具（SSH 远程主机，仿 Xshell）"><i class="bi bi-hdd-network"></i><span class="runner-badge ssh-badge" id="actSshBadge" style="display:none">0</span></div>
-      <div class="act" data-panel="fm" title="文件夹管理器（可视化浏览服务器文件系统）"><i class="bi bi-folder2-open"></i></div>
       <div class="act" data-panel="v2ray" title="V2Ray 代理（订阅 / 节点 / 10808 出口）"><i class="bi bi-shield-shaded"></i><span class="runner-badge v2-badge" id="actV2Badge" style="display:none">0</span></div>
+      {# 内网穿透（cpolar）：侧栏面板管理隧道（安装检测 / authtoken / 创建 / 停止 / 公网地址） #}
+      <div class="act" data-panel="tunnel" id="actTunnel" title="内网穿透（cpolar 隧道：把本机端口映射到公网）"><i class="bi bi-broadcast-pin"></i><span class="runner-badge" id="actTunnelBadge" style="display:none">0</span></div>
+
+      {# ⑤ 文件与资源 #}
+      <div class="act" data-panel="fm" title="文件夹管理器（可视化浏览服务器文件系统）"><i class="bi bi-folder2-open"></i></div>
       {# 下载中心：不在侧边栏开面板，点一下直接在编辑器区域打开「下载中心」标签页；
          data-panel 让它可以参与「设置 → 外观」的图标排序 / 启停，点击时在 JS 里拦掉默认的侧栏切换 #}
       <div class="act" data-panel="downloads" id="actDownloads" title="下载中心（多文件打包 / 可视化选目录 / 断点续传 / 下载记录）"><i class="bi bi-cloud-arrow-down"></i><span class="runner-badge" id="actDlBadge" style="display:none">0</span></div>
-      {# 数据采集：点图标在编辑区打开「可视化采集」工作台，侧栏同时给出已保存的采集方案 #}
-      <div class="act" data-panel="scraper" id="actScraper" title="数据采集（可视化点选任意网站元素，批量采集并导出表格）"><i class="bi bi-radar"></i></div>
-      {# 内网穿透（cpolar）：侧栏面板管理隧道（安装检测 / authtoken / 创建 / 停止 / 公网地址） #}
-      <div class="act" data-panel="tunnel" id="actTunnel" title="内网穿透（cpolar 隧道：把本机端口映射到公网）"><i class="bi bi-broadcast-pin"></i><span class="runner-badge" id="actTunnelBadge" style="display:none">0</span></div>
-      <div class="act" data-panel="ext" title="扩展"><i class="bi bi-puzzle"></i></div>
+      {# 联网搜索：通过服务端（Bing / DuckDuckGo）搜索关键词 #}
+      <div class="act" data-panel="tools" id="actTools" title="联网搜索（Bing / DuckDuckGo）"><i class="bi bi-globe2"></i></div>
       {# 底部两个图标：进程资源管理器在设置之上，设置永远在最底下。
          act-spacer 让「组内第一个」吸收上方全部空白，把整组顶到活动栏最底部（若两个都写 margin-top:auto，
          flex 会把空白平分，进程图标就会被卡在中间、设置上方留一大段空隙）。
@@ -325,6 +340,10 @@
         </div>
         <div class="scrp-list scroll-thin" id="scrTaskList"></div>
         <div class="s-hint">在页面上点选「列表项」和「字段」即可生成选择器，支持翻页与 CSV / Excel / JSON 导出；方案保存在本地数据库，换浏览器也在。</div>
+      </div>
+      {# 联网搜索面板 #}
+      <div class="side-panel" id="toolsPanel">
+        <div class="tb-body" id="tbBody"></div>
       </div>
     </div>
 

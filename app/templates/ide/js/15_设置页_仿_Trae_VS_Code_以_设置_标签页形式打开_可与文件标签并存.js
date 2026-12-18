@@ -160,14 +160,30 @@
    顺序存 ide.settings.actOrder（data-panel 组成的数组），启动时按它重排活动栏；
    插件运行期注册的图标不在数组里，保持在末尾（底部图标组之前），用户拖动后即被记入。 */
 const ACT_SHORT = { explorer: "资源管理器", search: "搜索", git: "源代码管理", run: "运行和调试",
-  runner: "后台任务", env: "运行环境", dbconn: "数据库", api: "API 调试", fm: "文件夹管理器", ext: "扩展" };
-// 默认顺序（与 partials/body.html 的书写顺序一致）：「恢复默认顺序」即回到这里，而不是回到「当前看到的顺序」
-const ACT_DEFAULT_ORDER = ["explorer", "search", "git", "run", "runner", "env", "dbconn", "api", "fm", "ext"];
+  ext: "扩展", runner: "后台任务", cron: "定时任务", env: "运行环境", api: "API 调试",
+  scraper: "数据采集", dbconn: "数据库", sshconn: "SSH 连接", v2ray: "V2Ray 代理",
+  tunnel: "内网穿透", fm: "文件夹管理器", downloads: "下载中心", tools: "联网搜索" };
+// 默认顺序（与 partials/body.html 的书写顺序一致）：按五类分组
+// ① 编辑器核心 → ② 任务与自动化 → ③ 开发辅助工具 → ④ 连接与网络 → ⑤ 文件与资源
+// 「恢复默认顺序」即回到这里，而不是回到「当前看到的顺序」
+const ACT_DEFAULT_ORDER = [
+  "explorer", "search", "git", "run", "ext",           // ① 编辑器核心
+  "runner", "cron",                                    // ② 任务与自动化
+  "env", "api", "scraper",                             // ③ 开发辅助工具
+  "dbconn", "sshconn", "v2ray", "tunnel",              // ④ 连接与网络
+  "fm", "downloads", "tools"                           // ⑤ 文件与资源（含联网搜索）
+];
+// 默认顺序方案版本：升级分类排序后，旧版用户已保存的 actOrder 不再适用，
+// 需要忽略它、改用新的 ACT_DEFAULT_ORDER；用户之后重新拖动排序会写入当前版本号。
+const ACT_ORDER_VER = "v3-tools";
+function actOrderVer() { return ideSettingGet("actOrderVer", ""); }
 function actOrderSaved() {
   const v = ideSettingGet("actOrder", []);
   return Array.isArray(v) ? v.filter(x => typeof x === "string" && x) : [];
 }
 function actOrderEffective() {
+  // 版本不匹配（含旧版自定义顺序）→ 一律用新默认，保证分类排序能看到
+  if (actOrderVer() !== ACT_ORDER_VER) return ACT_DEFAULT_ORDER;
   const saved = actOrderSaved();
   return saved.length ? saved : ACT_DEFAULT_ORDER;   // 未自定义（含已恢复默认）→ 用内置默认顺序
 }
@@ -936,6 +952,7 @@ const SETTINGS_PATH = "\u0000settings";   // 设置页虚拟路径（不与真�
       const ids = actOrderIds();
       IDE_SETTINGS.actOrder = ids;
       saveIdeSettings(); ideSettingSet("actOrder", ids);
+      ideSettingSet("actOrderVer", ACT_ORDER_VER);
       applyActOrder();
     }
     function actOrderRender() {
@@ -1019,6 +1036,7 @@ const SETTINGS_PATH = "\u0000settings";   // 设置页虚拟路径（不与真�
     q("#setActOrderReset").onclick = () => {
       IDE_SETTINGS.actOrder = [];
       saveIdeSettings(); ideSettingSet("actOrder", []);
+      ideSettingSet("actOrderVer", ACT_ORDER_VER);
       IDE_SETTINGS.actDisabled = [];                     // 顺带把停用的图标全部恢复启用
       saveIdeSettings(); ideSettingSet("actDisabled", []);
       applyActOrder(); actOrderRender();

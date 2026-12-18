@@ -1,5 +1,5 @@
 /* ==================================================================
-   联网搜索侧栏面板：通过服务端（Bing / DuckDuckGo）搜索关键词，结果可点开。
+   联网搜索侧栏面板：通过服务端（Bing / 360 / SearXNG / Google）搜索关键词，结果可点开。
    自包含模块，只依赖全局 fetch / DOM；放在 16_ 关闭大 IIFE 之后加载。
    对面板注册侧暴露 window.toolsLoad（02_ 的 showPanel 会调用）。
    交互：输入关键词搜索；结果向下滚动到底自动加载下一页（无限滚动）。
@@ -44,7 +44,7 @@
   }
 
   const ENGINE_KEY = 'ide.websearch.engine';
-  const VALID_ENGINES = ['auto', 'bing', '360', 'ddg'];
+  const VALID_ENGINES = ['auto', 'bing', '360', 'searxng', 'google'];
   // 本机是否显式选过引擎：没选过就用后台「联网搜索」设置里的默认引擎
   let engineCustom = false;
   let initialEngine = 'auto';
@@ -57,23 +57,41 @@
     results: [], seen: null,
     engine: initialEngine
   };
+  let disabledEngines = {};
+  const ENGINE_BTNS = [
+    ['auto', '自动', '自动：优先最快可用的引擎'],
+    ['bing', 'Bing', 'Bing 搜索'],
+    ['360', '360', '360 搜索'],
+    ['searxng', 'SearXNG', '本地 SearXNG 聚合搜索（Bing / 360）'],
+    ['google', 'Google', 'Google 搜索（JSON API / 网页搜索爬虫）']
+  ];
 
-  // 首次加载时向服务端取默认引擎：仅当本机没显式选过时应用
-  async function applyServerDefaultEngine() {
-    if (engineCustom) return;
+  // 渲染前向服务端取配置：先确定哪些引擎被后台禁用，避免按钮先显示后消失导致抖动
+  async function loadServerConfig() {
     try {
-      const d = await api('/api/ai/web_search/config');
-      const e = d.config && d.config.engine;
-      if (VALID_ENGINES.indexOf(e) >= 0 && e !== state.engine) {
-        state.engine = e;
-        const bar = $('wsEngines');
-        if (bar) bar.querySelectorAll('.ws-engine').forEach(b =>
-          b.classList.toggle('active', b.dataset.engine === state.engine));
+      const d = await api('/api/web_search/config');
+      const cfg = d.config || {};
+      const es = cfg.engine_settings || {};
+      const disabled = {};
+      ['bing', '360', 'searxng', 'google'].forEach((id) => {
+        const one = es[id];
+        if (one && one.enabled === false) disabled[id] = true;
+      });
+      disabledEngines = disabled;
+      const usable = (e) => VALID_ENGINES.indexOf(e) >= 0 && !disabled[e];
+      // 本机选的引擎被后台禁用时，回退到后台默认引擎（若也禁用则用自动）
+      if (disabled[state.engine]) {
+        state.engine = usable(cfg.engine) ? cfg.engine : 'auto';
+      } else if (!engineCustom && usable(cfg.engine)) {
+        state.engine = cfg.engine;
       }
-    } catch (err) { /* 取不到配置时沿用 auto */ }
+    } catch (err) { disabledEngines = {}; }
   }
 
   function render(el) {
+    const engineBtns = ENGINE_BTNS.filter((it) => it[0] === 'auto' || !disabledEngines[it[0]])
+      .map((it) => '<button type="button" class="ws-engine' + (it[0] === state.engine ? ' active' : '') +
+        '" data-engine="' + it[0] + '" title="' + esc(it[2]) + '">' + it[1] + '</button>').join('');
     el.innerHTML =
       '<div class="ws-wrap">' +
         '<div class="ws-head">' +
@@ -86,10 +104,7 @@
           '</form>' +
           '<div class="ws-engines" id="wsEngines">' +
             '<span class="ws-engines-l"><i class="bi bi-sliders2"></i> 引擎</span>' +
-            '<button type="button" class="ws-engine active" data-engine="auto" title="自动：优先最快可用的引擎">自动</button>' +
-            '<button type="button" class="ws-engine" data-engine="bing" title="Bing 搜索">Bing</button>' +
-            '<button type="button" class="ws-engine" data-engine="360" title="360 搜索">360</button>' +
-            '<button type="button" class="ws-engine" data-engine="ddg" title="DuckDuckGo（部分网络不可用，自动回退）">DuckDuckGo</button>' +
+            engineBtns +
           '</div>' +
           '<div class="ws-status" id="wsStatus" hidden></div>' +
         '</div>' +
@@ -168,7 +183,7 @@
     }
     $('webOut').innerHTML = results.map((r, i) => {
       const host = hostOf(r.href);
-      // 域名 + 实际命中引擎并排显示：auto / 回退时以服务端返回的 engine_used 为准
+      // 域名 + 实际命中引擎并排显示：auto 以服务端返回的 engine_used 为准
       const meta = [];
       if (host) meta.push('<span class="ws-host"><i class="bi bi-link-45deg"></i>' + esc(host) + '</span>');
       if (r.__engine) meta.push('<span class="ws-source"><i class="bi bi-globe2"></i>来自 ' + esc(r.__engine) + '</span>');
@@ -208,12 +223,12 @@
     setFoot();
     const query = state.query;
     try {
-      const d = await api('/api/ai/web_search?query=' + encodeURIComponent(query) +
+      const d = await api('/api/web_search?query=' + encodeURIComponent(query) +
         '&max_results=' + PAGE_SIZE + '&offset=' + (page * PAGE_SIZE) +
         '&engine=' + encodeURIComponent(state.engine));
       const all = d.results || [];
       const errs = all.filter(r => r.error);
-      // 真正命中结果的引擎由后端返回：auto / DDG 回退时不能显示用户选的那个引擎
+      // auto 显示实际命中引擎；指定引擎失败时也回显该引擎，便于展示“当前引擎不可用”
       const engineUsed = d.engine_used || d.engine || state.engine;
       // 去重：搜索源翻页可能返回重复项（某些源不真正分页），只保留没见过的结果
       let added = 0;
@@ -226,6 +241,15 @@
         state.results.push(r);
         added++;
       }
+      // 指定引擎禁用/失败/无结果时直接展示后端错误，不再显示“没有找到相关结果”
+      if (errs.length && !state.results.length) {
+        state.hasMore = false;
+        const title = state.engine === 'auto' ? '搜索失败' : '当前引擎不可用';
+        $('webOut').innerHTML = '<div class="ws-empty err"><i class="bi bi-exclamation-circle"></i><p>' + title + '</p><span>' + esc(errs[0].error) + '</span></div>';
+        setStatus('');
+        setFoot();
+        return;
+      }
       state.page = page;
       // 本页没有新增（全是重复或空）→ 判定没有更多，停止继续加载。
       // 注意：360 每页返回条数不固定（约 7~13），不能用「满 10 条」当还有更多的条件；
@@ -233,8 +257,6 @@
       const validCount = all.filter(r => !r.error).length;
       const hadDupes = added < validCount;
       state.hasMore = !hadDupes && added > 0;
-      // DDG 在部分网络被屏蔽时后端会自动回退；仅在第一页提示一次，避免翻页反复弹
-      if (state.engine === 'ddg' && page === 0) toast('DuckDuckGo 在当前网络不可用，已自动使用其它引擎', 'warn');
       setStatus('<div class="ws-meta"><i class="bi bi-globe2"></i> 「' + esc(query) + '」· 已加载 ' + state.results.length + ' 条结果' +
         (!state.hasMore ? ' · 已全部加载' : '') + '</div>');
       drawCards(state.results, query);
@@ -258,11 +280,11 @@
     }
   }
 
-  window.toolsLoad = function () {
+  window.toolsLoad = async function () {
     const bodyEl = $('tbBody');
     if (!bodyEl) return;
     bodyEl.innerHTML = '';
+    await loadServerConfig();
     render(bodyEl);
-    applyServerDefaultEngine();
   };
 })();

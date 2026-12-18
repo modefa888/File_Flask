@@ -107,6 +107,7 @@ def _register_blueprints(app: Flask) -> None:
     from .routes.ide.proc import bp as proc_bp
     from .routes.common.shares import bp as shares_bp
     from .routes.ide.ai import bp as ai_bp
+    from .routes.ide.web_search import bp as web_search_bp
     from .routes.ide.agent import bp as agent_bp
     from .routes.ide.chat_history import bp as chat_history_bp
     from .routes.ide.pip import bp as pip_bp
@@ -132,7 +133,8 @@ def _register_blueprints(app: Flask) -> None:
     for bp in (auth_bp, pages_bp, browser_bp, zip_bp, delete_bp, vault_bp, archive_history_bp,
                fileops_bp, index_bp, dup_bp, dircompare_bp, versions_bp, webhooks_bp, webdav_bp,
                progress_stream_bp, grep_bp, git_bp, run_bp, port_bp,
-               term_bp, termai_bp, debug_bp, env_bp, proc_bp, shares_bp, ai_bp, agent_bp, chat_history_bp, pip_bp, npm_bp,
+               term_bp, termai_bp, debug_bp, env_bp, proc_bp, shares_bp, ai_bp, web_search_bp,
+               agent_bp, chat_history_bp, pip_bp, npm_bp,
                plugins_bp, dbconn_bp, httpreq_bp, cron_bp, sshconn_bp, sshfile_bp, hints_bp, collab_bp,
                v2ray_bp, iptv_bp, downloads_bp, scraper_bp, workbuddy_bp, traecn_bp,
                codearts_bp, tunnel_bp,

@@ -51,14 +51,19 @@
 .ws-go:hover { filter: brightness(1.1); }
 .ws-go:active { transform: translateY(1px); }
 
-/* 搜索引擎切换：所有按钮固定同一高度，flex 居中对齐 */
-.ws-engines { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+/* 搜索引擎切换：固定单行不换行，避免引擎按钮增减时头部高度变化抖动；
+   窄屏放不下时可横向滚动，滚动条隐藏 */
+.ws-engines {
+  display: flex; align-items: center; gap: 4px; flex-wrap: nowrap;
+  overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
+}
+.ws-engines::-webkit-scrollbar { display: none; }
 .ws-engines-l {
-  display: inline-flex; align-items: center; gap: 3px; height: 24px;
+  display: inline-flex; align-items: center; gap: 3px; height: 24px; flex: none;
   color: var(--fg-mute, #8a8f9a); font-size: 10.5px; margin-right: 1px; white-space: nowrap;
 }
 .ws-engine {
-  box-sizing: border-box; height: 24px; padding: 0 10px;
+  box-sizing: border-box; height: 24px; padding: 0 8px; flex: none;
   display: inline-flex; align-items: center; justify-content: center;
   border-radius: 6px; cursor: pointer; font-size: 10.5px; font-weight: 500; line-height: 1;
   border: 1px solid var(--bd, #2a2d35); background: transparent; color: var(--fg-dim, #aab);

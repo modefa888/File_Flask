@@ -70,8 +70,8 @@
       {# 下载中心：不在侧边栏开面板，点一下直接在编辑器区域打开「下载中心」标签页；
          data-panel 让它可以参与「设置 → 外观」的图标排序 / 启停，点击时在 JS 里拦掉默认的侧栏切换 #}
       <div class="act" data-panel="downloads" id="actDownloads" title="下载中心（多文件打包 / 可视化选目录 / 断点续传 / 下载记录）"><i class="bi bi-cloud-arrow-down"></i><span class="runner-badge" id="actDlBadge" style="display:none">0</span></div>
-      {# 联网搜索：通过服务端（Bing / DuckDuckGo）搜索关键词 #}
-      <div class="act" data-panel="tools" id="actTools" title="联网搜索（Bing / DuckDuckGo）"><i class="bi bi-globe2"></i></div>
+      {# 联网搜索：通过服务端（Bing / 360 / SearXNG / Google）搜索关键词 #}
+      <div class="act" data-panel="tools" id="actTools" title="联网搜索（Bing / 360 / SearXNG / Google）"><i class="bi bi-globe2"></i></div>
       {# 底部两个图标：进程资源管理器在设置之上，设置永远在最底下。
          act-spacer 让「组内第一个」吸收上方全部空白，把整组顶到活动栏最底部（若两个都写 margin-top:auto，
          flex 会把空白平分，进程图标就会被卡在中间、设置上方留一大段空隙）。

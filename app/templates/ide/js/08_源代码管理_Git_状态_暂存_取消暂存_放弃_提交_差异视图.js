@@ -1523,6 +1523,15 @@
   }
 
   function loadGitStatus(showToast) {
+    // 等待接口返回时给出加载反馈：
+    // · 列表为空（首次打开 / 切回面板）→ 插入居中 loading，填上截图中那块空白
+    // · 已有内容（暂存/提交/轮询后刷新）→ 只让刷新按钮转圈，避免清空列表造成闪烁
+    const listBox = $("gitList");
+    if (listBox && !listBox.children.length) {
+      listBox.innerHTML = '<div class="git-loading"><span class="git-loading-spin"></span><span>正在读取 Git 状态…</span></div>';
+    }
+    const refreshBtn = $("gitRefresh");
+    if (refreshBtn) refreshBtn.classList.add("busy");
     // 状态与提交历史并行拉取，一次渲染，避免闪烁
     return Promise.all([
       fetch("/api/git/status?path=" + encodeURIComponent(ROOT) + "&show_all=" + (gitShowAll ? "1" : "0"))
@@ -1548,7 +1557,8 @@
         scheduleReloadAllChanges();          // 已打开的「更改」汇总标签页跟随刷新
         if (showToast) toast("Git 状态已刷新", "ok");
       })
-      .catch(e => renderGitMessage("Git 状态读取失败：" + (e.message || e)));
+      .catch(e => renderGitMessage("Git 状态读取失败：" + (e.message || e)))
+      .finally(() => { if (refreshBtn) refreshBtn.classList.remove("busy"); });
   }
 
   /* 分栏差异：把 unified diff 解析为左右对齐的行对（VS Code 风格） */

@@ -180,8 +180,41 @@ function pageCols() {
     ];
 }
 
+/* 页面图标：后端对已登记页面给了 icon，未登记的用通用文件图标兜底。
+ * 这里按下述规则再推断一次，让 /admin/update、/dav、分享资源等也显示贴切图标；
+ * 只对「通用兜底图标」生效，尊重后端已明确指定的图标。 */
+function guessPageIcon(r) {
+    var icon = r.icon || '';
+    var generic = !icon || icon === 'bi-file-earmark' || icon === 'bi-box';
+    if (!generic) return icon;                       // 后端已明确指定，直接采用
+    var p = String(r.path || r.name || '').toLowerCase();
+    if (p.indexOf('change-password') !== -1 || p.indexOf('password') !== -1) return 'bi-key';
+    if (p.indexOf('update') !== -1) return 'bi-cloud-arrow-down';
+    if (p.indexOf('cleanup') !== -1 || p.indexOf('clear') !== -1) return 'bi-eraser';
+    if (p.indexOf('share') !== -1) {
+        if (p.indexOf('qr') !== -1) return 'bi-qr-code';
+        if (p.indexOf('cover') !== -1) return 'bi-image';
+        if (p.indexOf('lyrics') !== -1) return 'bi-music-note-list';
+        if (p.indexOf('download') !== -1) return 'bi-download';
+        if (p.indexOf('raw') !== -1) return 'bi-file-earmark';
+        return 'bi-share';
+    }
+    if (p.indexOf('login') !== -1) return 'bi-box-arrow-in-right';
+    if (p.indexOf('logout') !== -1) return 'bi-box-arrow-right';
+    if (p.indexOf('register') !== -1) return 'bi-person-plus';
+    if (p.indexOf('admin') !== -1) return 'bi-sliders';
+    if (p.indexOf('ide') !== -1) return 'bi-code-square';
+    if (p.indexOf('collab') !== -1) return 'bi-people-fill';
+    if (p.indexOf('desktop') !== -1) return 'bi-window';
+    if (p.indexOf('mobile') !== -1 || p === '/m') return 'bi-phone';
+    if (p.indexOf('dav') !== -1 || p.indexOf('webdav') !== -1) return 'bi-folder2-open';
+    if (p.indexOf('token') !== -1) return 'bi-key';
+    if (p.indexOf('config') !== -1 || p.indexOf('setting') !== -1) return 'bi-gear';
+    return icon || 'bi-file-earmark';
+}
+
 function pageNameCell(r) {
-    return '<span class="adm-cell-strong"><i class="bi ' + ADM.esc(r.icon || 'bi-file-earmark') + '"></i> ' +
+    return '<span class="adm-cell-strong"><i class="bi ' + ADM.esc(guessPageIcon(r)) + '"></i> ' +
         ADM.esc(r.name || r.path) + '</span>' +
         (r.type && r.type !== '页面' ? ' ' + ADM.badge(r.type, 'mute') : '');
 }

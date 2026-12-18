@@ -875,6 +875,8 @@ html.theme-light body { background: #ffffff; color: #1f2328; }
 :where(html.theme-light) .git-file .gf-acts button { color: #333333; }
 :where(html.theme-light) .git-file .gf-acts button:hover { background: #e0e0e0; color: #000000; }
 :where(html.theme-light) .git-empty { color: #8a8a8a; }
+:where(html.theme-light) .git-loading { color: #8a8a8a; }
+:where(html.theme-light) .git-loading-spin { border-color: #d8d8d8; border-top-color: #005fb8; }
 :where(html.theme-light) .git-sec-head .git-acts button { color: #333333; }
 :where(html.theme-light) .git-sec-head .git-acts button:hover { background: #e0e0e0; color: #000000; }
 :where(html.theme-light) .git-dir { color: #333333; }

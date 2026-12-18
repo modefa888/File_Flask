@@ -2153,3 +2153,163 @@ html[data-theme="light"] .tok-try-preview { background: #f6f8fc; }
 @media (max-width: 900px) {
     .tok-guide-steps, .tok-guide-two, .tok-try-grid, .tok-try-fields { grid-template-columns: 1fr; }
 }
+
+/* ---------------- 功能搜索（Ctrl / ⌘ + K）---------------- */
+.adm-search-trigger { gap: 7px; }
+.adm-search-kbd, .adm-search-esc, .adm-search-foot kbd {
+    font-family: inherit; font-size: 10.5px; line-height: 1;
+    padding: 2px 5px; border-radius: 5px;
+    border: 1px solid var(--adm-border);
+    background: rgba(148, 163, 184, 0.1);
+    color: var(--adm-text-mute);
+}
+.adm-search-mask {
+    position: fixed; inset: 0; z-index: 140;
+    display: flex; align-items: flex-start; justify-content: center;
+    padding: 12vh 16px 16px;
+    background: rgba(4, 8, 20, 0.55);
+    backdrop-filter: blur(3px);
+}
+.adm-search-mask[hidden] { display: none; }
+.adm-search-panel {
+    width: min(560px, 100%);
+    background: var(--adm-panel);
+    border: 1px solid var(--adm-border);
+    border-radius: 14px;
+    box-shadow: 0 24px 70px rgba(0, 0, 0, 0.45);
+    overflow: hidden;
+    display: flex; flex-direction: column;
+    animation: admSearchIn .14s ease-out;
+}
+@keyframes admSearchIn {
+    from { opacity: 0; transform: translateY(-8px) scale(.985); }
+    to { opacity: 1; transform: none; }
+}
+.adm-search-bar {
+    display: flex; align-items: center; gap: 10px;
+    padding: 13px 15px;
+    border-bottom: 1px solid var(--adm-border);
+    color: var(--adm-text-mute);
+}
+.adm-search-bar > i { font-size: 17px; flex: none; }
+.adm-search-bar input {
+    flex: 1; min-width: 0;
+    background: transparent; border: none; outline: none;
+    color: var(--adm-text); font-size: 15px;
+}
+.adm-search-bar input::placeholder { color: var(--adm-text-mute); }
+.adm-search-esc { flex: none; cursor: pointer; }
+.adm-search-results {
+    max-height: 52vh; overflow-y: auto; padding: 6px;
+}
+.adm-search-item {
+    display: flex; align-items: center; gap: 11px;
+    padding: 9px 11px; border-radius: 9px;
+    cursor: pointer; color: var(--adm-text);
+    border: 1px solid transparent;
+}
+.adm-search-item:hover { background: var(--adm-panel-2); }
+.adm-search-item.active {
+    background: rgba(91, 140, 255, 0.14);
+    border-color: rgba(91, 140, 255, 0.4);
+}
+.adm-search-item > i {
+    width: 32px; height: 32px; flex: none;
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: 16px; border-radius: 8px;
+    background: rgba(91, 140, 255, 0.12);
+    color: var(--adm-brand);
+}
+.adm-search-item .as-body { min-width: 0; flex: 1; }
+.adm-search-item .as-name { font-size: 13.5px; font-weight: 600; }
+.adm-search-item .as-sub {
+    font-size: 11.5px; color: var(--adm-text-mute); margin-top: 2px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.adm-search-item .as-go { color: var(--adm-text-mute); font-size: 14px; opacity: 0; }
+.adm-search-item.active .as-go, .adm-search-item:hover .as-go { opacity: 1; }
+.adm-search-item mark {
+    background: rgba(251, 191, 36, 0.32); color: inherit;
+    border-radius: 3px; padding: 0 1px;
+}
+.adm-search-empty {
+    padding: 30px 12px; text-align: center;
+    color: var(--adm-text-mute); font-size: 13px;
+}
+.adm-search-foot {
+    display: flex; align-items: center; gap: 14px;
+    padding: 9px 15px;
+    border-top: 1px solid var(--adm-border);
+    font-size: 11px; color: var(--adm-text-mute);
+}
+.adm-search-foot span { display: inline-flex; align-items: center; gap: 3px; }
+.adm-search-foot #admSearchHint { margin-left: auto; }
+html[data-theme="light"] .adm-search-mask { background: rgba(15, 23, 42, 0.32); }
+
+/* ---------------- 所有模块：独立卡片一览 ---------------- */
+.am-search {
+    display: flex; align-items: center; gap: 10px;
+    margin-top: 12px; padding: 9px 13px;
+    background: var(--adm-panel-2);
+    border: 1px solid var(--adm-border);
+    border-radius: 10px;
+    color: var(--adm-text-mute);
+}
+.am-search input {
+    flex: 1; min-width: 0;
+    background: transparent; border: none; outline: none;
+    color: var(--adm-text); font-size: 13px;
+}
+.am-search input::placeholder { color: var(--adm-text-mute); }
+.am-group { margin-top: 18px; }
+.am-group-head {
+    display: flex; align-items: center; gap: 9px;
+    padding: 0 2px 9px;
+    font-size: 12.5px; font-weight: 600; color: var(--adm-text-dim);
+}
+.am-group-head > i:first-child { color: var(--adm-brand); font-size: 15px; }
+.am-group-count {
+    margin-left: auto; font-size: 11px; font-weight: 400;
+    color: var(--adm-text-mute);
+    background: rgba(148, 163, 184, 0.12);
+    padding: 1px 8px; border-radius: 999px;
+}
+.am-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    gap: 11px;
+}
+.am-card {
+    display: flex; align-items: center; gap: 11px;
+    padding: 13px 14px;
+    background: var(--adm-panel);
+    border: 1px solid var(--adm-border);
+    border-radius: 12px;
+    cursor: pointer; color: var(--adm-text);
+    transition: transform .12s, border-color .15s, box-shadow .15s, background .15s;
+}
+.am-card:hover, .am-card:focus-visible {
+    transform: translateY(-2px);
+    border-color: rgba(91, 140, 255, 0.55);
+    background: var(--adm-panel-2);
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.22);
+    outline: none;
+}
+.am-ic {
+    width: 38px; height: 38px; flex: none;
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: 18px; border-radius: 9px;
+    background: rgba(91, 140, 255, 0.13);
+    color: var(--adm-brand);
+}
+.am-body { min-width: 0; flex: 1; }
+.am-name { font-size: 13.5px; font-weight: 600; }
+.am-sub {
+    font-size: 11.5px; color: var(--adm-text-mute); margin-top: 3px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.am-go { color: var(--adm-text-mute); font-size: 14px; opacity: 0; transition: opacity .15s; }
+.am-card:hover .am-go, .am-card:focus-visible .am-go { opacity: 1; }
+html[data-theme="light"] .am-card:hover, html[data-theme="light"] .am-card:focus-visible {
+    box-shadow: 0 8px 22px rgba(15, 23, 42, 0.12);
+}

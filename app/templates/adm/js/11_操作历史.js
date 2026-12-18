@@ -31,15 +31,16 @@ async function refreshHistory(el) {
             }
         }
     ];
-    var delContent = '<div class="adm-tab-toolbar">' +
-        '<button class="adm-btn sm ghost" id="admDelClear" type="button"><i class="bi bi-trash3"></i> 清空回收站</button>' +
-        '</div>' + ADM.servTable(delCols, {
+    var delContent = ADM.servTable(delCols, {
             key: 'delete-history',
             fetch: function (p) {
                 return ADM.api('/api/delete-history?q=' + encodeURIComponent(p.q) +
                     '&page=' + p.page + '&page_size=' + p.size);
             },
-            pageSize: 10, onRender: function (host) { bindHistoryEvents(host, el); }
+            pageSize: 10, onRender: function (host) {
+                bindHistoryEvents(host, el);
+                injectClearBtn(host, 'admDelClear', 'bi-trash3', '清空回收站', '/api/delete-history/clear', el);
+            }
         });
 
     /* ---- Tab 2：压缩 / 解压历史（服务端搜索 + 分页） ---- */
@@ -51,15 +52,16 @@ async function refreshHistory(el) {
         { label: '时间', render: function (r) { return ADM.dt(r.time); } },
         { label: '操作', render: function (r) { return '<button class="adm-btn sm danger" data-arc="' + ADM.esc(r.id) + '">删除记录</button>'; } }
     ];
-    var arcContent = '<div class="adm-tab-toolbar">' +
-        '<button class="adm-btn sm ghost" id="admArcClear" type="button"><i class="bi bi-eraser"></i> 清空记录</button>' +
-        '</div>' + ADM.servTable(arcCols, {
+    var arcContent = ADM.servTable(arcCols, {
             key: 'archive-history',
             fetch: function (p) {
                 return ADM.api('/api/archive-history?q=' + encodeURIComponent(p.q) +
                     '&page=' + p.page + '&page_size=' + p.size);
             },
-            pageSize: 10, onRender: function (host) { bindHistoryEvents(host, el); }
+            pageSize: 10, onRender: function (host) {
+                bindHistoryEvents(host, el);
+                injectClearBtn(host, 'admArcClear', 'bi-eraser', '清空记录', '/api/archive-history/clear', el);
+            }
         });
 
     /* ---- Tab 3：操作日志（全站写操作的审计记录） ---- */
@@ -130,17 +132,34 @@ async function refreshHistory(el) {
             }
         }
     ];
-    var opContent = '<div class="adm-tab-toolbar">' +
-        '<button class="adm-btn sm ghost" id="admOpClear" type="button"><i class="bi bi-eraser"></i> 清空操作日志</button>' +
-        '<span class="adm-hint">只记写操作（POST / PUT / DELETE），浏览类 GET 不记录；同时记录请求参数与接口返回内容，' +
-        '最多保留最近 5000 条，密码 / Key / Token 类字段已打码</span>' +
-        '</div>' + ADM.servTable(opCols, {
+    var opContent = ADM.servTable(opCols, {
             key: 'op-logs',
             fetch: function (p) {
                 return ADM.api('/api/adm/oplogs?q=' + encodeURIComponent(p.q) +
                     '&page=' + p.page + '&page_size=' + p.size);
             },
             pageSize: 15,
+            /* 把「清空」按钮并入表格自带工具栏，页面只保留一行工具栏；
+               说明文字收进 title 提示，鼠标悬停即可查看 */
+            onRender: function (host) {
+                var bar = host && host.querySelector ? host.querySelector('.adm-table-toolbar') : null;
+                if (!bar || bar.querySelector('#admOpClear')) return;
+                var btn = document.createElement('button');
+                btn.className = 'adm-btn sm ghost';
+                btn.id = 'admOpClear';
+                btn.type = 'button';
+                btn.title = '只记写操作（POST / PUT / DELETE），浏览类 GET 不记录；同时记录请求参数与接口返回内容，最多保留最近 5000 条，密码 / Key / Token 类字段已打码';
+                btn.innerHTML = '<i class="bi bi-eraser"></i> 清空';
+                btn.addEventListener('click', async function () {
+                    var ok = await ADM.confirm('清空操作日志',
+                        '确认清空全部操作日志？该操作只删除审计记录，不影响任何业务数据。', '清空');
+                    if (!ok) return;
+                    await ADM.api('/api/adm/oplogs/clear', { method: 'POST', body: {} });
+                    ADM.toast('操作日志已清空', 'ok');
+                    await refreshHistory(el);
+                });
+                bar.appendChild(btn);
+            },
             detailTitle: function (r) {
                 return (r.op || '操作') + ' · ' + (r.rule || r.module || '');
             },
@@ -179,42 +198,75 @@ async function refreshHistory(el) {
         '今日 ' + (opStats.today || 0) + ' 条' + (opStats.last_at ? ' · 最近 ' + opStats.last_at : ''));
     cards += '</div></div>';
 
-    var html = cards + ADM.tabs([
+    /* ---- Tab 4+：其他模块历史，每个来源各占一个独立标签 ---- */
+    var otherDef = window.ADM_OTHER_HISTORY;
+    var tabDefs = [
         { id: 'del', name: '删除 / 回收站历史', icon: 'bi-trash', content: delContent },
         { id: 'arc', name: '压缩 / 解压历史', icon: 'bi-file-zip', content: arcContent },
         { id: 'op', name: '操作日志', icon: 'bi-journal-text', content: opContent }
-    ], { key: 'history-tabs' });
+    ];
+    if (otherDef && otherDef.sources) {
+        otherDef.sources.forEach(function (src) {
+            var tid = 'oh_' + src.id;
+            tabDefs.push({
+                id: tid,
+                name: src.name,
+                icon: src.icon,
+                content: '<div id="ohBody_' + tid + '">' + ADM.loading('正在加载…') + '</div>',
+                onShow: function (bar) { loadOtherTab(bar, tid, src); }
+            });
+        });
+    }
+
+    var html = cards + ADM.tabs(tabDefs, { key: 'history-tabs' });
 
     el.innerHTML = html;
     ADM.mountServTables(el);
     ADM.mountTables(el);
     ADM.mountTabs(el);
 
-    var dc = el.querySelector('#admDelClear');
-    if (dc) dc.addEventListener('click', async function () {
-        var ok = await ADM.confirm('清空回收站', '确认清空回收站并删除全部删除历史？不可恢复。', '清空');
+    /* 懒加载某个模块历史标签；bar 为 .adm-tabs 容器（onShow 传入） */
+    function loadOtherTab(bar, tid, src) {
+        if (!otherDef) return;
+        var root = bar || el;
+        var body = root.querySelector('#ohBody_' + tid) || el.querySelector('#ohBody_' + tid);
+        if (!body || body.dataset.loaded === '1') return;
+        body.dataset.loaded = '1';
+        otherDef.render(body, src);
+    }
+
+    /* 记忆为当前激活的模块历史标签时，mountTabs 不会触发 onShow，这里补一次 */
+    if (otherDef && otherDef.sources) {
+        var activeTab = el.querySelector('.adm-tabbar .adm-tab.active');
+        if (activeTab) {
+            var src = otherDef.sources.find(function (s) { return 'oh_' + s.id === activeTab.dataset.tab; });
+            if (src) loadOtherTab(el, 'oh_' + src.id, src);
+        }
+    }
+
+}
+
+/* 把一个「清空」按钮注入到表格自带工具栏（与搜索 / 条数 / 每页同一行）。
+ * confirm 文案按按钮 id 区分：回收站不可恢复会特别提示。 */
+function injectClearBtn(host, id, icon, label, api, el) {
+    var bar = host && host.querySelector ? host.querySelector('.adm-table-toolbar') : null;
+    if (!bar || bar.querySelector('#' + id)) return;
+    var btn = document.createElement('button');
+    btn.className = 'adm-btn sm ghost';
+    btn.id = id;
+    btn.type = 'button';
+    btn.innerHTML = '<i class="bi ' + ADM.esc(icon) + '"></i> ' + ADM.esc(label);
+    btn.addEventListener('click', async function () {
+        var confirmText = (id === 'admDelClear')
+            ? '确认清空回收站并删除全部删除历史？不可恢复。'
+            : '确认清空全部' + label + '记录？';
+        var ok = await ADM.confirm(label, confirmText, '清空');
         if (!ok) return;
-        await ADM.api('/api/delete-history/clear', { method: 'POST', body: {} });
+        await ADM.api(api, { method: 'POST', body: {} });
         ADM.toast('已清空', 'ok');
         await refreshHistory(el);
     });
-    var oc = el.querySelector('#admOpClear');
-    if (oc) oc.addEventListener('click', async function () {
-        var ok = await ADM.confirm('清空操作日志',
-            '确认清空全部操作日志？该操作只删除审计记录，不影响任何业务数据。', '清空');
-        if (!ok) return;
-        await ADM.api('/api/adm/oplogs/clear', { method: 'POST', body: {} });
-        ADM.toast('操作日志已清空', 'ok');
-        await refreshHistory(el);
-    });
-    var ac = el.querySelector('#admArcClear');
-    if (ac) ac.addEventListener('click', async function () {
-        var ok = await ADM.confirm('清空压缩历史', '确认清空全部压缩 / 解压历史记录？', '清空');
-        if (!ok) return;
-        await ADM.api('/api/archive-history/clear', { method: 'POST', body: {} });
-        ADM.toast('已清空', 'ok');
-        await refreshHistory(el);
-    });
+    bar.appendChild(btn);
 }
 
 /* 行内按钮绑定（分页切换后由 onRender 重新调用） */

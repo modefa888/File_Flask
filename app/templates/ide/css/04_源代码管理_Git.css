@@ -128,6 +128,20 @@
   .git-file .gf-acts button .bi { line-height: 1; vertical-align: baseline; }
   .git-file .gf-acts button:hover { background: #3a3d41; color: #fff; }
   .git-empty { color: #777; font-size: 12px; padding: 14px 12px; line-height: 1.9; }
+  /* 状态接口返回前的加载占位：居中 spinner + 文案，填满等待中的空白区域 */
+  .git-loading {
+    flex: 1 1 auto;
+    display: flex; align-items: center; justify-content: center;
+    flex-direction: column; gap: 10px; padding: 28px 12px;
+    color: #9d9d9d; font-size: 12px; user-select: none;
+  }
+  .git-loading-spin {
+    width: 22px; height: 22px; border-radius: 50%;
+    border: 2px solid #45484c; border-top-color: #6c9fd0;
+    animation: gspin .8s linear infinite;
+  }
+  /* 已有内容时刷新：头部刷新按钮图标转圈，提示正在重新读取状态 */
+  #gitRefresh.busy i { animation: gspin 1s linear infinite; display: inline-block; }
   /* 分组标题右侧的批量操作按钮 */
   /* 用 visibility 占位（而不是 display:none），鼠标移入不会改变行高，列表不会抖动 */
   .git-sec-head .git-acts {

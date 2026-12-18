@@ -76,6 +76,9 @@
                     <p id="admSubtitle">系统运行状态与管理入口</p>
                 </div>
                 <div class="adm-top-actions">
+                    <button class="adm-btn ghost adm-search-trigger" id="admSearchOpen" type="button" title="搜索功能 (Ctrl / ⌘ + K)">
+                        <i class="bi bi-search"></i><span>搜索功能</span><kbd class="adm-search-kbd">Ctrl K</kbd>
+                    </button>
                     <button class="adm-btn ghost" id="admTheme" type="button" title="切换浅色 / 深色主题">
                         <i class="bi bi-sun"></i><span id="admThemeText">浅色</span>
                     </button>
@@ -91,6 +94,24 @@
 
     <div id="admToast"></div>
     <div id="admModalRoot"></div>
+
+    {# 功能搜索（Ctrl / ⌘ + K）：从全部后台模块中快速定位并跳转 #}
+    <div class="adm-search-mask" id="admSearchMask" hidden>
+        <div class="adm-search-panel" role="dialog" aria-modal="true" aria-label="搜索功能">
+            <div class="adm-search-bar">
+                <i class="bi bi-search"></i>
+                <input id="admSearchInput" type="text" autocomplete="off" spellcheck="false"
+                    placeholder="搜索功能名称或说明…">
+                <kbd class="adm-search-esc">Esc</kbd>
+            </div>
+            <div class="adm-search-results" id="admSearchResults"></div>
+            <div class="adm-search-foot">
+                <span><kbd>↑</kbd><kbd>↓</kbd> 选择</span>
+                <span><kbd>Enter</kbd> 打开</span>
+                <span id="admSearchHint">输入关键字筛选功能</span>
+            </div>
+        </div>
+    </div>
 
     <script>
         window.ADM_USER = {{ username|tojson }};
@@ -127,6 +148,8 @@
         {# API 访问令牌：开放接口的 Bearer Token 凭证管理 #}
         {% include "adm/js/24_API令牌.js" %}
         {% include "adm/js/25_入站WebHook.js" %}
+        {# 其他模块历史记录：汇总到「操作历史」的标签页 #}
+        {% include "adm/js/26_其他模块历史.js" %}
         {% include "adm/js/99_初始化.js" %}
     </script>
     <script src="/static/js/custom-select.js"></script>

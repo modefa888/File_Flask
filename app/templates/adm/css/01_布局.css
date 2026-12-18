@@ -138,6 +138,24 @@
     border-radius: 999px;
 }
 
+/* ---------------- 侧栏分组：分类标题 + 折叠 ---------------- */
+.adm-nav-group { display: flex; flex-direction: column; }
+.adm-nav-group + .adm-nav-group { margin-top: 7px; }
+.adm-nav-group-head {
+    display: flex; align-items: center; gap: 9px;
+    padding: 6px 15px 5px;
+    color: var(--adm-text-mute);
+    font-size: 11.5px; font-weight: 600; letter-spacing: .02em;
+    cursor: pointer; user-select: none;
+}
+.adm-nav-group-head:hover { color: var(--adm-text-dim); }
+.adm-nav-group-head > i:first-child { font-size: 13px; width: 18px; text-align: center; flex: 0 0 18px; }
+.adm-nav-group-head > span { flex: 1; }
+.adm-nav-group-head .adm-ng-arrow { font-size: 11px; transition: transform .15s; }
+.adm-nav-group.collapsed .adm-ng-arrow { transform: rotate(-90deg); }
+.adm-nav-group-body { display: flex; flex-direction: column; gap: 2px; }
+.adm-nav-group.collapsed .adm-nav-group-body { display: none; }
+
 .adm-side-foot {
     padding: 12px 10px 16px;   /* 与 .adm-nav 一致，底部图标和导航图标落在同一条竖线上 */
     border-top: 1px solid var(--adm-border-soft);
@@ -275,6 +293,12 @@ html.adm-side-collapsed .adm-foot-link span {
         padding: 12px 0;
         scrollbar-width: none;              /* Firefox */
     }
+
+    /* 收成图标条时不显示分组标题，并强制展开所有分组，保证每个模块图标都可见 */
+    html.adm-side-collapsed .adm-nav-group-head { display: none; }
+    html.adm-side-collapsed .adm-nav-group + .adm-nav-group { margin-top: 4px; }
+    html.adm-side-collapsed .adm-nav-group.collapsed .adm-nav-group-body { display: flex; }
+    html.adm-side-collapsed .adm-nav-group-body { align-items: center; width: 100%; }
 
     html.adm-side-collapsed .adm-nav::-webkit-scrollbar {
         width: 0;

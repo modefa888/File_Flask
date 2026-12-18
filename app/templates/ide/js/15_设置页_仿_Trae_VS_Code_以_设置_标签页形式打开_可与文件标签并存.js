@@ -1273,6 +1273,21 @@ const SETTINGS_PATH = "\u0000settings";   // 设置页虚拟路径（不与真�
   }
   applyKeybinds();
 
+  // 供「快捷键速查面板」读取真实命令（含用户自定义绑定），不重复维护第二份清单
+  window.__ideKeybinds = {
+    list: function () {
+      return KEY_COMMANDS.map(function (c) {
+        return { id: c.id, label: c.label, key: effBind(c), def: c.def,
+                 custom: Object.prototype.hasOwnProperty.call(kbCustom, c.id) };
+      });
+    },
+    run: function (id) {
+      const c = KEY_COMMANDS.find(function (x) { return x.id === id; });
+      if (c) { c.run(); return true; }
+      return false;
+    }
+  };
+
   applyIdeSettings();   // 启动时应用一次（新开编辑器读取 IDE_SETTINGS 默认值）
   applyActOrder();      // 活动栏图标顺序（设置 → 外观 可修改；插件注册的图标稍后由 20_ 补调）
   // 「跟随系统」：操作系统切换深浅时即时重刷界面主题与代码主题

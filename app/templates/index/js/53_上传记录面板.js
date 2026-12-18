@@ -396,6 +396,8 @@
             function open() {
                 build();
                 if (window.__dupCloseIfOpen) window.__dupCloseIfOpen();
+                if (window.__dcmpCloseIfOpen) window.__dcmpCloseIfOpen();
+                if (window.__verCloseIfOpen) window.__verCloseIfOpen();
                 _open = true;
                 $('upRecDrawer').classList.add('open');
                 const btn = $('uploadRecordsBtn');

@@ -622,6 +622,8 @@
 
             function open() {
                 build();
+                if (window.__dcmpCloseIfOpen) window.__dcmpCloseIfOpen();
+                if (window.__verCloseIfOpen) window.__verCloseIfOpen();
                 if (window.__upRecCloseIfOpen) window.__upRecCloseIfOpen();
                 _open = true;
                 $('dupDrawer').classList.add('open');

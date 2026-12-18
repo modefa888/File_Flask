@@ -106,7 +106,11 @@ _PUBLIC_PATHS = ("/login", "/register", "/static", "/share/", "/n/", "/ws/", "/a
                  "/api/scraper/preview/", "/api/scraper/mirror/",
                  # 桌面悬浮胶囊（独立的 tkinter 进程）轮询 / 操作接口：
                  # 不走登录会话，改用 data/v2ray/float.token + 仅本机 IP 自行鉴权
-                 "/api/v2ray/float/info", "/api/v2ray/float/action")
+                 "/api/v2ray/float/info", "/api/v2ray/float/action",
+                 # 入站 WebHook：外部系统无浏览器会话，靠 /hook/<token> 的 token + HMAC 签名鉴权
+                 "/hook/",
+                 # WebDAV：客户端（资源管理器 / 挂载工具）用 HTTP Basic 认证，不走浏览器会话
+                 "/dav", "/dav/")
 
 
 def _is_public_path(path: str) -> bool:

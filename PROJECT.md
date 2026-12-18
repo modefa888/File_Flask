@@ -452,3 +452,11 @@ Client ◀─响应─
 | 在线更新（检查 / 拉取 / 重启） | `app/routes/adm/update.py` + `services/adm/updater.py` + `templates/adm/js/17_在线更新.js`（配置存 store_meta 的 `update_cfg`） |
 | 打包脚本 | `FileManager.spec` |
 | 启动参数 | `run.py` 的 `argparse` |
+| API Token 开放接口 | `services/common/api_token.py` + `routes/common/auth.py` 的 Bearer 分支；后台 `adm/js/24_API令牌.js` |
+| 文件指纹缓存（去重 / 目录对比共用） | `services/common/store_db.py` 的 `file_hash` 表 + `services/common/dedup.py`（hash / 抽样复用 / 缓存淘汰） |
+| 文件去重抽屉 | `routes/common/dup.py` + `services/common/dedup.py`；前端 `index/js/57_文件去重抽屉.js` + `css/20_文件去重抽屉.css` |
+| 目录对比抽屉 | `routes/common/dircompare.py` + `services/common/dircompare.py`；前端 `index/js/58_目录对比抽屉.js` + `css/21_目录对比抽屉.css`（类型 / 进度 / API 说明见各文件顶部 docstring） |
+| 通用版本历史 | `services/common/file_versions.py`（内容寻址 blob + `file_versions` 表，由 `fileops.api_files_save` 保存前挂钩）+ `routes/common/versions.py`；前端 `index/js/59_版本历史抽屉.js` + `css/22_版本历史抽屉.css` |
+| 入站 WebHook | `services/common/webhooks.py`（token 只存摘要、HMAC 签名、IP 白名单、动作白名单；`_execute_action` 供公开触发与测试调用共用，`test_hook` 写 test_ 日志且不计 hits）+ `routes/common/webhooks.py` 公开端点 `/hook/<token>` 与 `/api/hooks/test`；后台页 `adm/js/25_入站WebHook.js`（每行「测试」弹窗 + 空状态一键测试 Hook） |
+| WebDAV | `routes/common/webdav.py`（`/dav/<path>`，Basic Auth 复用 `users.verify_user`，`_resolve()` realpath 防逃逸）；支持 PROPFIND/GET(Range)/PUT/MKCOL/DELETE/MOVE/COPY |
+| 快捷键速查面板 | `ide/js/64_快捷键速查面板.js` + `css/64_快捷键速查面板.css`；复用 `ide/js/15_设置页…js` 暴露的 `window.__ideKeybinds`（`?` / `Ctrl+/` 唤出，首页与 IDE 均已引入） |

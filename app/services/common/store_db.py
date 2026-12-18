@@ -790,6 +790,64 @@ CREATE TABLE IF NOT EXISTS file_hash (
 );
 CREATE INDEX IF NOT EXISTS idx_file_hash_hash ON file_hash(hash);
 CREATE INDEX IF NOT EXISTS idx_file_hash_size ON file_hash(size);
+
+-- 通用版本历史：一行一个文件快照（不依赖 git，任何可编辑文件都能留版本）
+-- ver：同一 abs_path 内自增的版本号；blob：内容寻址的快照文件（data/versions/<前2>/<sha>.bin），
+-- 相同内容只存一份、多行可共享，删版本时按引用计数决定是否删 blob。
+-- source：auto（保存前自动留的旧内容）/ manual（用户手动打点）/ restore（恢复前留的当前内容）
+CREATE TABLE IF NOT EXISTS file_versions (
+    id          TEXT PRIMARY KEY,
+    abs_path    TEXT NOT NULL,
+    ver         INTEGER NOT NULL DEFAULT 0,
+    size        INTEGER NOT NULL DEFAULT 0,
+    hash        TEXT NOT NULL DEFAULT '',
+    blob        TEXT NOT NULL DEFAULT '',
+    note        TEXT DEFAULT '',
+    source      TEXT DEFAULT 'auto',
+    user        TEXT DEFAULT '',
+    created_at  REAL NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_file_versions_path ON file_versions(abs_path, ver DESC);
+CREATE INDEX IF NOT EXISTS idx_file_versions_hash ON file_versions(hash);
+CREATE INDEX IF NOT EXISTS idx_file_versions_time ON file_versions(created_at);
+
+-- 入站 WebHook：一行一个 hook（对外地址 /hook/<token>，token 只存 sha256 摘要）
+-- action：cron（触发指定定时任务）/ notify（发一条通知）/ reindex（刷新文件索引）
+-- secret：HMAC-SHA256 签名密钥（secret.encrypt 加密存；空 = 不校验签名）
+-- allow_ips：逗号分隔的来源 IP / CIDR 白名单，空 = 不限制
+CREATE TABLE IF NOT EXISTS webhooks (
+    id          TEXT PRIMARY KEY,
+    name        TEXT NOT NULL DEFAULT '',
+    token_hash  TEXT NOT NULL,
+    token_prefix TEXT NOT NULL DEFAULT '',
+    action      TEXT NOT NULL DEFAULT 'cron',
+    enabled     INTEGER NOT NULL DEFAULT 1,
+    secret      TEXT DEFAULT '',            -- enc:v1: 密文 或 空
+    task_id     TEXT DEFAULT '',            -- action=cron 时的任务 id
+    notify_cfg  TEXT DEFAULT '{}',          -- action=notify：{channel, title, body}
+    allow_ips   TEXT DEFAULT '',
+    remark      TEXT DEFAULT '',
+    created_at  REAL NOT NULL DEFAULT 0,
+    updated_at  REAL NOT NULL DEFAULT 0,
+    last_at     REAL NOT NULL DEFAULT 0,
+    last_status TEXT DEFAULT '',
+    hits        INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_webhooks_hash ON webhooks(token_hash);
+
+-- WebHook 调用日志（保留最近 N 条，由服务层清理）
+CREATE TABLE IF NOT EXISTS webhook_logs (
+    id          TEXT PRIMARY KEY,
+    hook_id     TEXT NOT NULL,
+    status      TEXT DEFAULT 'ok',          -- ok / denied / fail / unknown
+    reason      TEXT DEFAULT '',
+    ip          TEXT DEFAULT '',
+    payload     TEXT DEFAULT '',            -- 截断的 body（最多 2000 字符）
+    action      TEXT DEFAULT '',
+    result      TEXT DEFAULT '',
+    created_at  REAL NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_webhook_logs_hook ON webhook_logs(hook_id, created_at DESC);
 """
 
 

@@ -535,6 +535,12 @@ def api_files_save():
         except Exception as e:
             backup = ""
             _log.info("共享前版本备份失败（忽略）：%s", e)
+        # 通用版本历史：覆盖前给旧内容留一份快照（内容未变/过大自动跳过，失败不影响保存）
+        try:
+            from ...services.common import file_versions
+            file_versions.auto_snapshot(full_path, user=(session.get("username") or ""))
+        except Exception as e:
+            _log.info("版本快照失败（忽略）：%s", e)
         with open(full_path, 'w', encoding='utf-8') as f:
             f.write(content)
         _invalidate_list_cache(parent_dir)

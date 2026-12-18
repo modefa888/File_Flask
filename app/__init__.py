@@ -91,6 +91,10 @@ def _register_blueprints(app: Flask) -> None:
     from .routes.common.fileops import bp as fileops_bp
     from .routes.common.index import bp as index_bp
     from .routes.common.dup import bp as dup_bp
+    from .routes.common.dircompare import bp as dircompare_bp
+    from .routes.common.versions import bp as versions_bp
+    from .routes.common.webhooks import bp as webhooks_bp
+    from .routes.common.webdav import bp as webdav_bp
     from .routes.common.progress_stream import bp as progress_stream_bp
     from .routes.ide.grep import bp as grep_bp
     from .routes.ide.git import bp as git_bp
@@ -126,7 +130,8 @@ def _register_blueprints(app: Flask) -> None:
     from .routes.adm.admin import bp as adm_bp
     from .routes.adm.update import bp as update_bp
     for bp in (auth_bp, pages_bp, browser_bp, zip_bp, delete_bp, vault_bp, archive_history_bp,
-               fileops_bp, index_bp, dup_bp, progress_stream_bp, grep_bp, git_bp, run_bp, port_bp,
+               fileops_bp, index_bp, dup_bp, dircompare_bp, versions_bp, webhooks_bp, webdav_bp,
+               progress_stream_bp, grep_bp, git_bp, run_bp, port_bp,
                term_bp, termai_bp, debug_bp, env_bp, proc_bp, shares_bp, ai_bp, agent_bp, chat_history_bp, pip_bp, npm_bp,
                plugins_bp, dbconn_bp, httpreq_bp, cron_bp, sshconn_bp, sshfile_bp, hints_bp, collab_bp,
                v2ray_bp, iptv_bp, downloads_bp, scraper_bp, workbuddy_bp, traecn_bp,

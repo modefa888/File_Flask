@@ -59,8 +59,7 @@ def _quote_ident(name):
     return '"' + str(name).replace('"', '""') + '"'
 
 
-def _tables(conn, schema="main"):
-    """返回 {表名: [列名...]}，排除 sqlite 内部表。"""
+def _sqlite_tables(conn, schema="main"):
     rows = conn.execute(
         "SELECT name FROM %s.sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%%'" % schema
     ).fetchall()
@@ -69,6 +68,122 @@ def _tables(conn, schema="main"):
         cols = conn.execute("PRAGMA %s.table_info(%s)" % (schema, _quote_ident(name))).fetchall()
         out[name] = [c[1] for c in cols]
     return out
+
+
+def _tables(conn, schema="main"):
+    """返回 {表名: [列名...]}；SQLite 用 sqlite_master + PRAGMA，MySQL 查 information_schema。"""
+    if store_db.IS_MYSQL:
+        rows = conn.execute(
+            "SELECT TABLE_NAME AS name FROM information_schema.TABLES "
+            "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE='BASE TABLE' ORDER BY TABLE_NAME"
+        ).fetchall()
+        out = {}
+        for r in rows:
+            name = r[0]
+            out[name] = store_db.table_columns(conn, name)
+        return out
+    return _sqlite_tables(conn, schema)
+
+
+def _open_sqlite_ro(path):
+    """只读打开 SQLite 来源/快照文件（不写、不锁源库）。"""
+    return sqlite3.connect("file:%s?mode=ro" % quote(path), uri=True, timeout=15)
+
+
+def _sqlite_type(decl):
+    t = str(decl or "").lower()
+    if any(x in t for x in ("int", "year", "bit")):
+        return "INTEGER"
+    if any(x in t for x in ("double", "float", "real", "decimal", "numeric")):
+        return "REAL"
+    if any(x in t for x in ("blob", "binary")):
+        return "BLOB"
+    return "TEXT"
+
+
+def _snapshot_mysql(target):
+    """把 MySQL 当前库导出成一份 SQLite .db 快照（沿用现有导出/备份/同步流程）。"""
+    for p in (target, target + "-wal", target + "-shm", target + "-journal"):
+        try:
+            if os.path.isfile(p):
+                os.remove(p)
+        except OSError:
+            pass
+    parent = os.path.dirname(target)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    src = store_db.store_conn()
+    dst = sqlite3.connect(target, timeout=30)
+    try:
+        names = sorted(_tables(src))
+        infos = {}
+        for name in names:
+            info = []
+            for r in src.execute("PRAGMA table_info(%s)" % _quote_ident(name)).fetchall():
+                info.append({
+                    "name": r["name"], "type": r["type"], "pk": int(r["pk"] or 0),
+                })
+            infos[name] = info
+            pk_cols = [c["name"] for c in info if c["pk"]]
+            defs = []
+            for c in info:
+                sqt = _sqlite_type(c["type"])
+                part = "%s %s" % (_quote_ident(c["name"]), sqt)
+                if len(pk_cols) == 1 and pk_cols[0] == c["name"] and sqt == "INTEGER":
+                    part += " PRIMARY KEY"
+                defs.append(part)
+            if len(pk_cols) > 1:
+                defs.append("PRIMARY KEY (%s)" % ", ".join(_quote_ident(c) for c in pk_cols))
+            dst.execute("CREATE TABLE %s (%s)" % (_quote_ident(name), ", ".join(defs)))
+        for name in names:
+            cols = [c["name"] for c in infos[name]]
+            if not cols:
+                continue
+            ph = ",".join(["?"] * len(cols))
+            ins = "INSERT INTO %s (%s) VALUES (%s)" % (
+                _quote_ident(name), ", ".join(_quote_ident(c) for c in cols), ph)
+            cur = src.execute("SELECT %s FROM %s" % (
+                ", ".join(_quote_ident(c) for c in cols), _quote_ident(name)))
+            while True:
+                chunk = cur.fetchmany(1000)
+                if not chunk:
+                    break
+                dst.executemany(ins, [tuple(r) for r in chunk])
+        # 重建普通索引 / 唯一索引（不重建主键索引），方便拿快照直接当 SQLite 库查看
+        for name in names:
+            try:
+                idx_rows = src.execute(
+                    "SELECT INDEX_NAME AS idx_name, NON_UNIQUE AS non_unique, "
+                    "COLUMN_NAME AS col_name FROM information_schema.STATISTICS "
+                    "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? "
+                    "ORDER BY INDEX_NAME, SEQ_IN_INDEX", (name,)).fetchall()
+            except Exception:                              # noqa: BLE001
+                idx_rows = []
+            grouped = {}
+            for r in idx_rows:
+                iname = str(r["idx_name"])
+                if iname == "PRIMARY":
+                    continue
+                grouped.setdefault(iname, {"unique": not int(r["non_unique"]), "cols": []})
+                grouped[iname]["cols"].append(str(r["col_name"]))
+            for iname, meta in grouped.items():
+                try:
+                    dst.execute("CREATE %sINDEX %s ON %s (%s)" % (
+                        "UNIQUE " if meta["unique"] else "",
+                        _quote_ident("%s__%s" % (name, iname)), _quote_ident(name),
+                        ", ".join(_quote_ident(c) for c in meta["cols"])))
+                except Exception:                          # noqa: BLE001
+                    pass
+        dst.commit()
+    finally:
+        try:
+            dst.close()
+        except Exception:                                  # noqa: BLE001
+            pass
+        try:
+            src.close()
+        except Exception:                                  # noqa: BLE001
+            pass
 
 
 def _expected_tables():
@@ -88,7 +203,10 @@ def _valid_tables(value):
 
 # --------------------------------------------------------------------------- 快照 / 备份
 def snapshot(target):
-    """生成 store.db 的一致性快照（含 WAL 里的数据）。"""
+    """生成当前 store 后端的一致性快照（SQLite 文件；MySQL 导出为 SQLite .db 快照）。"""
+    if store_db.IS_MYSQL:
+        _snapshot_mysql(target)
+        return
     src = store_db.store_conn()
     dst = None
     try:
@@ -224,7 +342,7 @@ def upgrade_schema():
             conn.close()
 
     before_t, before_c = snap()
-    store_db.init_store_db()
+    store_db.ensure_all_schemas()
     after_t, after_c = snap()
     return {
         "tables": sorted(after_t - before_t),
@@ -233,17 +351,27 @@ def upgrade_schema():
 
 
 def status():
-    """本地 store.db 概览 + 快照列表，供页面初始化。"""
+    """本地 store 概览 + 快照列表，供页面初始化（SQLite / MySQL 均可用）。"""
     conn = store_db.store_conn()
+    size = 0
+    mtime = 0
     try:
         tables = _tables(conn)
         rows = 0
         for name in tables:
             try:
                 rows += conn.execute("SELECT COUNT(*) FROM %s" % _quote_ident(name)).fetchone()[0]
-            except sqlite3.Error:
+            except Exception:                          # noqa: BLE001
                 pass
         missing = sorted(_expected_tables() - set(tables))
+        if store_db.IS_MYSQL:
+            try:
+                size = int(conn.execute(
+                    "SELECT COALESCE(SUM(data_length + index_length), 0) AS s "
+                    "FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()"
+                ).fetchone()[0] or 0)
+            except Exception:                          # noqa: BLE001
+                size = 0
     finally:
         conn.close()
 
@@ -253,18 +381,30 @@ def status():
         except OSError:
             return 0
 
-    def mtime(path):
+    def mtime_of(path):
         try:
             return os.path.getmtime(path)
         except OSError:
             return 0
 
+    if store_db.IS_MYSQL:
+        info = store_db.backend_info()
+        path = "mysql://%s:%s/%s" % (info.get("host"), info.get("port"), info.get("database"))
+        wal_size = 0
+    else:
+        path = _STORE_DB
+        size = fsize(_STORE_DB)
+        mtime = mtime_of(_STORE_DB)
+        wal_size = fsize(_STORE_DB + "-wal")
+
     return {
         "ok": True,
-        "path": _STORE_DB,
-        "size": fsize(_STORE_DB),
-        "mtime": mtime(_STORE_DB),
-        "wal_size": fsize(_STORE_DB + "-wal"),
+        "backend": store_db.STORE_BACKEND,
+        "backend_info": store_db.backend_info(),
+        "path": path,
+        "size": size,
+        "mtime": mtime,
+        "wal_size": wal_size,
         "table_count": len(tables),
         "row_count": rows,
         "missing_tables": missing,
@@ -358,7 +498,7 @@ def _source_tables(path):
             raise RuntimeError("来源不是 SQLite 数据库（请使用「下载快照」导出的 .db 文件）")
     conn = sqlite3.connect("file:%s?mode=ro" % quote(path), uri=True, timeout=15)
     try:
-        tables = _tables(conn)
+        tables = _sqlite_tables(conn)
     finally:
         conn.close()
     if not tables:
@@ -414,10 +554,120 @@ def _count(conn, schema, table):
                         (schema, _quote_ident(table))).fetchone()[0]
 
 
+def _inspect_mysql(src, src_tables, params, source_name, mode, skip_cache, selected):
+    """MySQL 后端：逐表对比本地库与 SQLite 来源快照（无 ATTACH，纯查询 + Python 比对）。"""
+    conn = store_db.store_conn()
+    legacy = _open_sqlite_ro(src)
+    try:
+        local = _tables(conn)
+        tables = []
+        for name in sorted(set(src_tables) | set(local)):
+            lc, sc = local.get(name, []), src_tables.get(name, [])
+            common = [c for c in sc if c in lc]
+            src_only_cols = [c for c in sc if c not in lc]
+            local_only_cols = [c for c in lc if c not in sc]
+            qt = _quote_ident(name)
+            lrows = 0
+            srows = 0
+            if name in local:
+                lrows = int(conn.execute("SELECT COUNT(*) FROM %s" % qt).fetchone()[0] or 0)
+            if name in src_tables:
+                srows = int(legacy.execute("SELECT COUNT(*) FROM %s" % qt).fetchone()[0] or 0)
+
+            src_diff = local_diff = -1
+            if (name in local and name in src_tables and common
+                    and lrows + srows <= _DIFF_MAX_ROWS):
+                cols = ", ".join(_quote_ident(c) for c in common)
+                try:
+                    sset = {tuple(r) for r in legacy.execute(
+                        "SELECT %s FROM %s" % (cols, qt)).fetchall()}
+                    lset = {tuple(r) for r in conn.execute(
+                        "SELECT %s FROM %s" % (cols, qt)).fetchall()}
+                    src_diff = len(sset - lset)
+                    local_diff = len(lset - sset)
+                except Exception:                      # noqa: BLE001
+                    src_diff = local_diff = -1
+
+            if name not in local:
+                status = "src_only"
+            elif name not in src_tables:
+                status = "local_only"
+            elif src_only_cols or local_only_cols:
+                status = "schema"
+            elif src_diff < 0:
+                status = "large"
+            elif src_diff == 0 and local_diff == 0:
+                status = "same"
+            else:
+                status = "diff"
+
+            reason = ""
+            if selected and name not in selected:
+                reason = "不在指定表范围"
+            elif skip_cache and name.lower() in _CACHE_TABLES:
+                reason = "缓存 / 日志表"
+            elif name not in local:
+                reason = "本机无此表"
+            elif name not in src_tables:
+                reason = "来源无此表"
+            elif not common:
+                reason = "无共有列"
+
+            if reason:
+                change = 0
+            elif mode == "overwrite":
+                change = lrows + srows
+            elif src_diff >= 0:
+                change = src_diff
+            else:
+                change = max(srows - lrows, 0)
+
+            tables.append({
+                "name": name, "status": status,
+                "local_rows": lrows, "src_rows": srows,
+                "src_diff": src_diff, "local_diff": local_diff,
+                "common_cols": len(common),
+                "src_only_cols": src_only_cols[:8],
+                "local_only_cols": local_only_cols[:8],
+                "skip": bool(reason), "skip_reason": reason, "change": change,
+            })
+    finally:
+        legacy.close()
+        conn.close()
+
+    def count(pred):
+        return sum(1 for t in tables if pred(t))
+
+    summary = {
+        "src_tables": len(src_tables),
+        "local_tables": len(local),
+        "common": count(lambda t: t["status"] not in ("src_only", "local_only")),
+        "diff": count(lambda t: t["status"] in ("diff", "large")),
+        "schema": count(lambda t: t["status"] == "schema"),
+        "src_only": count(lambda t: t["status"] == "src_only"),
+        "local_only": count(lambda t: t["status"] == "local_only"),
+        "same": count(lambda t: t["status"] == "same"),
+        "skipped": count(lambda t: t["skip"]),
+        "syncable": count(lambda t: not t["skip"]),
+        "change": sum(t["change"] for t in tables if not t["skip"]),
+        "estimated": count(lambda t: t["src_diff"] < 0 and
+                           t["status"] not in ("src_only", "local_only")),
+    }
+    return {
+        "ok": True,
+        "source": {"name": source_name or os.path.basename(src),
+                   "size": os.path.getsize(src), "tables": len(src_tables)},
+        "local": {"tables": len(local)},
+        "mode": mode, "skip_cache": skip_cache,
+        "tables_filter": sorted(selected),
+        "summary": summary, "tables": tables,
+    }
+
+
 def inspect(src, params, source_name=""):
     """校验来源库并逐表对比本地库，返回可视化差异报告（全程只读）。
 
-    差异行数用「共有列上的 EXCEPT」计算：能看出来源比本地多了哪些内容、
+    差异行数用「共有列上的集合差」计算：能看出来源比本地多了哪些内容、
     本地比来源多了哪些内容，而不只是笼统地比较总行数。
     """
     src_tables = _source_tables(src)
@@ -426,6 +676,8 @@ def inspect(src, params, source_name=""):
         raise RuntimeError("未知的同步模式：%s" % mode)
     skip_cache = bool(params.get("skip_cache", True))
     selected = set(params.get("tables") or [])
+    if store_db.IS_MYSQL:
+        return _inspect_mysql(src, src_tables, params, source_name, mode, skip_cache, selected)
 
     conn = store_db.store_conn()
     try:
@@ -538,60 +790,97 @@ def inspect(src, params, source_name=""):
     }
 
 
-def _merge(src, params, task, src_tables):
-    """ATTACH 来源库，逐表把数据同步进本地 store.db。"""
+def _merge(src, params, task, src_tables, progress=None):
+    """把来源 SQLite 快照里的表逐表搬运进当前 store 后端（SQLite / MySQL 通用）。
+
+    progress: 可选回调 callback(dict)，在表开始 / 分块复制 / 表完成时上报进度。
+    """
     mode = params.get("mode") or "merge"
     if mode not in ("merge", "replace", "overwrite"):
         raise RuntimeError("未知的同步模式：%s" % mode)
     selected = set(params.get("tables") or [])
     skip_cache = bool(params.get("skip_cache", True))
+    verb = {"merge": "INSERT OR IGNORE", "replace": "INSERT OR REPLACE",
+            "overwrite": "INSERT"}[mode]
 
-    conn = store_db.store_conn()
-    try:
-        conn.execute("ATTACH DATABASE ? AS src", (src,))
-        conn.execute("PRAGMA busy_timeout=30000")
-        local = _tables(conn, "main")
-        conn.execute("BEGIN")
-        changed = 0
-        done = 0
-        skipped = 0
-        for name in sorted(src_tables):
-            if selected and name not in selected:
-                continue
-            if skip_cache and name.lower() in _CACHE_TABLES:
-                skipped += 1
-                continue
-            if name not in local:
-                _emit(task, "跳过 %s：本机没有这张表" % name, level="warn")
-                continue
-            cols = [c for c in src_tables[name] if c in local[name]]
-            if not cols:
-                continue
-            qlist = ", ".join(_quote_ident(c) for c in cols)
-            qt = _quote_ident(name)
-            before = conn.total_changes
-            if mode == "overwrite":
-                conn.execute("DELETE FROM main.%s" % qt)
-            verb = {"merge": "INSERT OR IGNORE", "replace": "INSERT OR REPLACE",
-                    "overwrite": "INSERT"}[mode]
-            conn.execute("%s INTO main.%s (%s) SELECT %s FROM src.%s" % (verb, qt, qlist, qlist, qt))
-            delta = conn.total_changes - before
-            changed += delta
-            done += 1
-            if delta:
-                _emit(task, "%s：%d 行" % (name, delta), level="dim")
-        conn.commit()
-        if skipped:
-            _emit(task, "按选项跳过 %d 张缓存 / 日志表" % skipped, level="dim")
-        return {"mode": mode, "tables": done, "rows": changed, "skipped": skipped}
-    except Exception:
+    def _report(**payload):
+        if progress is None:
+            return
         try:
-            conn.rollback()
-        except sqlite3.Error:
+            progress(payload)
+        except Exception:                              # noqa: BLE001
             pass
-        raise
+
+    legacy = _open_sqlite_ro(src)
+    try:
+        with store_db.store_tx() as conn:
+            local = _tables(conn)
+            changed = 0
+            done = 0
+            skipped = 0
+            rows_read = 0
+            todo = []
+            for name in sorted(src_tables):
+                if selected and name not in selected:
+                    continue
+                if skip_cache and name.lower() in _CACHE_TABLES:
+                    skipped += 1
+                    continue
+                if name not in local:
+                    _emit(task, "跳过 %s：本机没有这张表" % name, level="warn")
+                    _report(kind="skip", table=name, reason="本机没有这张表",
+                            rows=rows_read, rows_changed=changed)
+                    continue
+                cols = [c for c in src_tables[name] if c in local[name]]
+                if not cols:
+                    continue
+                todo.append((name, cols))
+            if skipped:
+                _emit(task, "按选项跳过 %d 张缓存 / 日志表" % skipped, level="dim")
+            tables_total = len(todo)
+            for seq, (name, cols) in enumerate(todo, 1):
+                qlist = ", ".join(_quote_ident(c) for c in cols)
+                qt = _quote_ident(name)
+                try:
+                    table_total = int(legacy.execute(
+                        "SELECT COUNT(*) FROM %s" % qt).fetchone()[0] or 0)
+                except Exception:                      # noqa: BLE001
+                    table_total = 0
+                _report(kind="table_start", table=name, table_index=seq,
+                        tables_total=tables_total, tables_done=seq - 1,
+                        table_rows=0, table_rows_total=table_total,
+                        rows=rows_read, rows_changed=changed)
+                before = conn.total_changes
+                if mode == "overwrite":
+                    conn.execute("DELETE FROM %s" % qt)
+                insert_sql = "%s INTO %s (%s) VALUES (%s)" % (
+                    verb, qt, qlist, ",".join(["?"] * len(cols)))
+                cur = legacy.execute("SELECT %s FROM %s" % (qlist, qt))
+                table_rows = 0
+                while True:
+                    chunk = cur.fetchmany(1000)
+                    if not chunk:
+                        break
+                    conn.executemany(insert_sql, chunk)
+                    table_rows += len(chunk)
+                    rows_read += len(chunk)
+                    _report(kind="table_progress", table=name, table_index=seq,
+                            tables_total=tables_total, tables_done=seq - 1,
+                            table_rows=table_rows, table_rows_total=table_total,
+                            rows=rows_read,
+                            rows_changed=changed + (conn.total_changes - before))
+                delta = conn.total_changes - before
+                changed += delta
+                done += 1
+                if delta:
+                    _emit(task, "%s：%d 行" % (name, delta), level="dim")
+                _report(kind="table_done", table=name, table_index=seq,
+                        tables_total=tables_total, tables_done=done,
+                        table_rows=table_rows, table_rows_total=table_total,
+                        rows=rows_read, rows_changed=changed, table_changed=delta)
     finally:
-        conn.close()
+        legacy.close()
+    return {"mode": mode, "tables": done, "rows": changed, "skipped": skipped}
 
 
 def _do_sync(task, params):

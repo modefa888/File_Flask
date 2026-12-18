@@ -410,6 +410,16 @@ Client ◀─响应─
 - **系统关键目录**：`/etc` `/usr` `/boot` 等，删除/改权限直接拒绝
 - **请求体上限**：32MB（`MAX_CONTENT_LENGTH`）
 - **缓存/索引/日志路径**：均指向 `data/`、`logs/`
+- **统一存储后端**：`STORE_BACKEND` 选择 `sqlite`（默认，`data/storage/store.db`）或
+  `mysql`（`STORE_MYSQL_HOST/PORT/USER/PASSWORD/DB/CHARSET/UNIX_SOCKET/AUTO_CREATE_DB`）；
+  SQLite / MySQL 两套实现共存，业务只依赖 `store_db` 接口；
+  `services/common/store_db_mysql.py` 负责 SQLite 方言到 MySQL 的连接包装、SQL/DDL 转换与游标兼容，
+  `services/adm/store_sync.py` 的快照导出 / 同步在 MySQL 下同样可用（快照仍为 SQLite `.db`）
+- **数据源切换**：`services/adm/store_datasource.py` + `routes/adm/datasource.py`
+  （`/api/adm/datasource` 状态、`/test` 连通性探测、`/switch` 运行期切换）；
+  `store_db.activate_backend()` 原子切换后端并触发各模块建表钩子，可选把旧数据源快照
+  迁移到新库（复用 `store_sync`），`persist=true` 时写回项目根 `.env`（`config.ENV_FILE`）；
+  失败自动回滚到原后端与配置
 
 `services/safety.py::check_command()` 是所有命令执行（终端、Agent、AI 相关）的统一入口。
 

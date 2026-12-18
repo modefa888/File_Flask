@@ -1,0 +1,815 @@
+/* 后台管理：数据源切换（SQLite / MySQL 后端切换与数据迁移）。 */
+
+.ds-card {
+    margin-bottom: 12px;
+}
+
+.ds-card-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+}
+
+.ds-card-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 13.5px;
+    font-weight: 650;
+    color: var(--adm-text);
+}
+
+.ds-card-title i {
+    color: var(--adm-brand);
+}
+
+.ds-card-sub {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12px;
+    color: var(--adm-text-mute);
+}
+
+.ds-target-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+}
+
+.ds-target {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 13px 14px;
+    border: 1px solid var(--adm-border);
+    border-radius: 12px;
+    background: rgba(13, 19, 36, 0.35);
+    cursor: pointer;
+    transition: border-color .15s, background .15s, box-shadow .15s;
+}
+
+.ds-target:hover {
+    border-color: rgba(91, 140, 255, 0.55);
+}
+
+.ds-target.active {
+    border-color: var(--adm-brand);
+    background: linear-gradient(135deg, rgba(91, 140, 255, 0.16), rgba(124, 92, 255, 0.1));
+    box-shadow: 0 0 0 1px rgba(91, 140, 255, 0.22) inset;
+}
+
+.ds-target input[type="radio"] {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+}
+
+.ds-target-ic {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    font-size: 17px;
+    color: var(--adm-brand);
+    background: rgba(91, 140, 255, 0.14);
+}
+
+.ds-target.active .ds-target-ic {
+    color: #fff;
+    background: linear-gradient(135deg, var(--adm-brand), var(--adm-brand-2));
+}
+
+.ds-target-main {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+
+.ds-target-name {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-wrap: wrap;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--adm-text);
+}
+
+.ds-target-desc {
+    font-size: 11.5px;
+    color: var(--adm-text-mute);
+    line-height: 1.45;
+}
+
+.ds-target-check {
+    margin-left: auto;
+    flex: none;
+    font-size: 17px;
+    color: var(--adm-text-mute);
+    opacity: 0.35;
+}
+
+.ds-target.active .ds-target-check {
+    color: var(--adm-brand);
+    opacity: 1;
+}
+
+.ds-note {
+    margin-top: 10px;
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--adm-text-mute);
+}
+
+.ds-form-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 14px;
+}
+
+.ds-field {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
+}
+
+.ds-field.wide {
+    grid-column: 1 / -1;
+}
+
+.ds-field .ds-label {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-wrap: wrap;
+    font-size: 12px;
+    color: var(--adm-text-dim);
+}
+
+.ds-field .adm-input,
+.ds-field .adm-select {
+    width: 100%;
+    height: 34px;
+    padding: 0 10px;
+}
+
+.ds-field .adm-input.mono {
+    font-family: "SF Mono", Menlo, Consolas, monospace;
+    font-size: 12.5px;
+}
+
+.ds-checkline {
+    display: flex;
+    flex-direction: row;
+    align-items: flex-start;
+    gap: 8px;
+    font-size: 12.5px;
+    line-height: 1.55;
+    color: var(--adm-text-dim);
+    cursor: pointer;
+}
+
+.ds-checkline input[type="checkbox"] {
+    margin-top: 2px;
+    width: 15px;
+    height: 15px;
+    flex: none;
+    accent-color: var(--adm-brand);
+}
+
+.ds-checkline b {
+    color: var(--adm-text);
+    font-weight: 600;
+}
+
+.ds-subgrid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 14px;
+    margin-top: 10px;
+    padding: 11px 12px;
+    border: 1px solid var(--adm-border-soft);
+    border-radius: 10px;
+    background: rgba(13, 19, 36, 0.28);
+}
+
+.ds-subgrid[hidden] {
+    display: none;
+}
+
+.ds-tip {
+    font-size: 11.5px;
+    line-height: 1.55;
+    color: var(--adm-text-mute);
+}
+
+.ds-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-top: 12px;
+}
+
+.ds-probe {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--adm-border);
+    border-radius: 10px;
+    background: rgba(13, 19, 36, 0.35);
+    font-size: 12.5px;
+    line-height: 1.6;
+    color: var(--adm-text-dim);
+}
+
+.ds-probe[hidden] {
+    display: none;
+}
+
+.ds-probe.ok {
+    border-color: rgba(52, 211, 153, 0.45);
+    background: rgba(52, 211, 153, 0.08);
+    color: var(--adm-ok);
+}
+
+.ds-probe.err {
+    border-color: rgba(248, 113, 113, 0.45);
+    background: rgba(248, 113, 113, 0.08);
+    color: var(--adm-bad);
+}
+
+.ds-notice {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    margin-bottom: 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--adm-border);
+    border-radius: 10px;
+    background: rgba(13, 19, 36, 0.35);
+    font-size: 12.5px;
+    line-height: 1.6;
+    color: var(--adm-text-dim);
+}
+
+.ds-notice i {
+    margin-top: 2px;
+    flex: none;
+    font-size: 15px;
+}
+
+.ds-notice.ok {
+    border-color: rgba(52, 211, 153, 0.45);
+    background: rgba(52, 211, 153, 0.08);
+}
+
+.ds-notice.ok i {
+    color: var(--adm-ok);
+}
+
+.ds-notice.err {
+    border-color: rgba(248, 113, 113, 0.45);
+    background: rgba(248, 113, 113, 0.08);
+    color: var(--adm-bad);
+}
+
+.ds-notice.info {
+    border-color: rgba(91, 140, 255, 0.4);
+    background: rgba(91, 140, 255, 0.08);
+}
+
+.ds-notice.info i {
+    color: var(--adm-brand);
+}
+
+.ds-notice.warn {
+    border-color: rgba(251, 191, 36, 0.4);
+    background: rgba(251, 191, 36, 0.08);
+}
+.ds-notice.warn i {
+    color: var(--adm-warn);
+}
+
+.ds-notice-sub {
+    margin-top: 3px;
+    font-size: 11.5px;
+    color: var(--adm-text-mute);
+}
+
+/* 两个数据源的表数据与行数对比模块 */
+.ds-tables-loading {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 16px 4px;
+    font-size: 12.5px;
+    color: var(--adm-text-mute);
+}
+
+.ds-tables-loading i {
+    color: var(--adm-brand);
+    font-size: 15px;
+}
+
+.ds-tbl-source-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    margin-bottom: 12px;
+}
+
+.ds-tbl-source {
+    min-width: 0;
+    padding: 11px 12px;
+    border: 1px solid var(--adm-border-soft);
+    border-radius: 11px;
+    background: rgba(13, 19, 36, 0.3);
+}
+
+.ds-tbl-source.active {
+    border-color: rgba(91, 140, 255, 0.55);
+    background: linear-gradient(135deg, rgba(91, 140, 255, 0.13), rgba(124, 92, 255, 0.06));
+}
+
+.ds-tbl-source.bad {
+    border-color: rgba(248, 113, 113, 0.35);
+}
+
+.ds-tbl-source-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.ds-tbl-source-name {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 13px;
+    font-weight: 650;
+    color: var(--adm-text);
+}
+
+.ds-tbl-source-name i {
+    color: var(--adm-brand);
+}
+
+.ds-tbl-source-badges {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+}
+
+.ds-tbl-source-path {
+    margin: 6px 0 10px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: "SF Mono", Menlo, Consolas, monospace;
+    font-size: 11.5px;
+    color: var(--adm-text-mute);
+}
+
+.ds-tbl-source-stats {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 7px;
+}
+
+.ds-tbl-source-stats > div {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+    padding: 7px 8px;
+    border: 1px solid var(--adm-border-soft);
+    border-radius: 8px;
+    background: rgba(13, 19, 36, 0.28);
+}
+
+.ds-tbl-source-stats span {
+    font-size: 11px;
+    color: var(--adm-text-mute);
+}
+
+.ds-tbl-source-stats b {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--adm-text);
+    word-break: break-all;
+}
+
+.ds-tbl-source-err {
+    margin-top: 8px;
+    font-size: 11.5px;
+    line-height: 1.5;
+    color: var(--adm-bad);
+    word-break: break-word;
+}
+
+.ds-tbl-source-err i {
+    margin-right: 4px;
+}
+
+.ds-tbl-chipbar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin: 10px 0;
+}
+
+.ds-tbl-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 8px;
+    border: 1px solid var(--adm-border-soft);
+    border-radius: 999px;
+    background: rgba(127, 127, 127, 0.07);
+    font-family: inherit;
+    font-size: 11.5px;
+    line-height: 1.45;
+    color: var(--adm-text-dim);
+    cursor: pointer;
+    appearance: none;
+    transition: border-color .15s, background .15s, color .15s;
+}
+
+.ds-tbl-chip:hover {
+    border-color: rgba(91, 140, 255, 0.55);
+    background: rgba(91, 140, 255, 0.12);
+    color: var(--adm-text);
+}
+
+.ds-tbl-chip.active {
+    border-color: var(--adm-brand);
+    background: rgba(91, 140, 255, 0.2);
+    color: var(--adm-text);
+    box-shadow: 0 0 0 1px rgba(91, 140, 255, 0.22) inset;
+}
+
+.ds-tbl-chip b {
+    font-weight: 650;
+    color: var(--adm-text);
+}
+
+.ds-tbl-chip.ok b {
+    color: var(--adm-ok);
+}
+
+.ds-tbl-chip.warn b {
+    color: var(--adm-warn);
+}
+
+.ds-tbl-updated {
+    margin-left: auto;
+    font-size: 11.5px;
+    color: var(--adm-text-mute);
+}
+
+.ds-tbl-filter-note {
+    margin: 0 0 8px;
+    font-size: 11.5px;
+    color: var(--adm-text-mute);
+}
+
+.ds-tbl-filter-note b {
+    color: var(--adm-text);
+    font-weight: 600;
+}
+
+.ds-tbl-scroll {
+    max-height: 430px;
+    overflow: auto;
+    border: 1px solid var(--adm-border-soft);
+    border-radius: 10px;
+    background: rgba(13, 19, 36, 0.25);
+}
+
+.ds-tbl-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+}
+
+.ds-tbl-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding: 9px 12px;
+    text-align: left;
+    white-space: nowrap;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--adm-text-dim);
+    background: #18223c;
+    border-bottom: 1px solid var(--adm-border);
+}
+
+.ds-tbl-table th.num,
+.ds-tbl-table td.num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.ds-tbl-table tbody td {
+    padding: 8px 12px;
+    color: var(--adm-text-dim);
+    border-bottom: 1px solid var(--adm-border-soft);
+}
+
+.ds-tbl-table tbody tr:last-child td {
+    border-bottom: none;
+}
+
+.ds-tbl-table tbody tr:hover {
+    background: rgba(91, 140, 255, 0.06);
+}
+
+.ds-tbl-table tbody tr.is-diff td.num:nth-child(4) {
+    color: var(--adm-warn);
+}
+
+.ds-tbl-name {
+    font-family: "SF Mono", Menlo, Consolas, monospace;
+    font-size: 12px;
+    color: var(--adm-text);
+    word-break: break-all;
+}
+
+.ds-tbl-miss {
+    color: var(--adm-text-mute);
+}
+
+.ds-tbl-diff-pos {
+    color: var(--adm-ok);
+}
+
+.ds-tbl-diff-neg {
+    color: var(--adm-bad);
+}
+
+.ds-tbl-empty {
+    padding: 18px 4px;
+    text-align: center;
+    font-size: 12.5px;
+    color: var(--adm-text-mute);
+}
+
+html[data-theme="light"] .ds-tbl-source,
+html[data-theme="light"] .ds-tbl-source-stats > div,
+html[data-theme="light"] .ds-tbl-scroll {
+    background: #f8fafc;
+}
+
+html[data-theme="light"] .ds-tbl-source.active {
+    background: linear-gradient(135deg, rgba(91, 140, 255, 0.1), rgba(124, 92, 255, 0.05));
+}
+
+html[data-theme="light"] .ds-tbl-chip.active {
+    background: rgba(91, 140, 255, 0.12);
+}
+
+html[data-theme="light"] .ds-tbl-table thead th {
+    background: #eef2f8;
+}
+
+/* 切换进度弹窗：任务执行期间不可关闭，全部完成后才允许进入下一步 */
+.ds-progress-mask {
+    align-items: center;
+    padding: 18px;
+    overflow-y: auto;
+}
+
+.ds-progress-box {
+    max-width: 660px;
+}
+
+.ds-progress-box.done .adm-modal-head i {
+    color: var(--adm-ok);
+}
+
+.ds-progress-box.error .adm-modal-head i {
+    color: var(--adm-bad);
+}
+
+.ds-prog-spin {
+    display: inline-block;
+    animation: ds-prog-spin 1s linear infinite;
+}
+
+@keyframes ds-prog-spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+.ds-prog-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 13px;
+    line-height: 1.55;
+    color: var(--adm-text);
+}
+
+.ds-prog-top b {
+    flex: none;
+    font-size: 14px;
+    color: var(--adm-brand);
+}
+
+.ds-progress-box.done .ds-prog-top b {
+    color: var(--adm-ok);
+}
+
+.ds-progress-box.error .ds-prog-top b {
+    color: var(--adm-bad);
+}
+
+.ds-prog-bar {
+    height: 10px;
+    margin: 10px 0 14px;
+    border: 1px solid var(--adm-border-soft);
+    border-radius: 999px;
+    background: rgba(91, 140, 255, 0.1);
+    overflow: hidden;
+}
+
+.ds-prog-fill {
+    width: 0;
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, var(--adm-brand), var(--adm-brand-2));
+    transition: width .22s ease;
+}
+
+.ds-prog-fill.done {
+    background: linear-gradient(90deg, #10b981, #22c55e);
+}
+
+.ds-prog-fill.err {
+    background: linear-gradient(90deg, #ef4444, #f97316);
+}
+
+.ds-prog-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 12px;
+    margin-bottom: 12px;
+}
+
+.ds-prog-item {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+    padding: 8px 10px;
+    border: 1px solid var(--adm-border-soft);
+    border-radius: 9px;
+    background: rgba(13, 19, 36, 0.3);
+}
+
+.ds-prog-item span {
+    font-size: 11px;
+    color: var(--adm-text-mute);
+}
+
+.ds-prog-item b {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--adm-text);
+    line-height: 1.45;
+    word-break: break-all;
+}
+
+.ds-prog-log {
+    max-height: 150px;
+    overflow: auto;
+    padding: 8px 10px;
+    border: 1px solid var(--adm-border-soft);
+    border-radius: 9px;
+    background: rgba(8, 12, 24, 0.55);
+    font-family: "SF Mono", Menlo, Consolas, monospace;
+    font-size: 11.5px;
+    line-height: 1.6;
+}
+
+.ds-prog-logline {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    color: var(--adm-text-dim);
+}
+
+.ds-prog-logline time {
+    flex: none;
+    color: var(--adm-text-mute);
+}
+
+.ds-prog-logline.ok {
+    color: var(--adm-ok);
+}
+
+.ds-prog-logline.warn {
+    color: var(--adm-warn);
+}
+
+.ds-prog-logline.err {
+    color: var(--adm-bad);
+}
+
+.ds-prog-foot {
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.ds-prog-foot .adm-hint {
+    flex: 1;
+    min-width: 0;
+    line-height: 1.5;
+}
+
+html[data-theme="light"] .ds-prog-item {
+    background: #f8fafc;
+}
+
+html[data-theme="light"] .ds-prog-log {
+    background: #f1f5f9;
+    color: #334155;
+}
+
+html[data-theme="light"] .ds-prog-bar {
+    background: rgba(91, 140, 255, 0.12);
+}
+
+html[data-theme="light"] .ds-target,
+html[data-theme="light"] .ds-subgrid,
+html[data-theme="light"] .ds-probe,
+html[data-theme="light"] .ds-notice {
+    background: #f8fafc;
+}
+
+html[data-theme="light"] .ds-target.active {
+    background: linear-gradient(135deg, rgba(91, 140, 255, 0.12), rgba(124, 92, 255, 0.08));
+}
+
+html[data-theme="light"] .ds-probe.ok,
+html[data-theme="light"] .ds-notice.ok {
+    background: rgba(16, 185, 129, 0.08);
+}
+
+html[data-theme="light"] .ds-probe.err,
+html[data-theme="light"] .ds-notice.err {
+    background: rgba(239, 68, 68, 0.08);
+}
+
+html[data-theme="light"] .ds-notice.info {
+    background: rgba(91, 140, 255, 0.08);
+}
+
+@media (max-width: 760px) {
+    .ds-target-grid,
+    .ds-form-grid,
+    .ds-subgrid,
+    .ds-prog-grid,
+    .ds-tbl-source-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .ds-card-sub {
+        margin-left: 0;
+    }
+
+    .ds-prog-foot {
+        flex-wrap: wrap;
+    }
+
+    .ds-tbl-updated {
+        margin-left: 0;
+    }
+
+    .ds-tbl-table {
+        min-width: 560px;
+    }
+}

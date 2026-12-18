@@ -16,7 +16,7 @@ import uuid
 
 from ... import config
 from ...log import get_logger
-from ..common.store_db import store_conn, store_tx
+from ..common.store_db import store_conn, store_tx, register_backend_switch_hook
 
 _log = get_logger()
 
@@ -721,3 +721,4 @@ def delete_local_server(sid) -> int:
 
 
 init_db()
+register_backend_switch_hook(init_db)

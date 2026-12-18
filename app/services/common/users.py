@@ -20,7 +20,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 from ... import config
 from ...log import get_logger
-from .store_db import store_conn, store_tx
+from .store_db import store_conn, store_tx, register_backend_switch_hook
 
 _log = get_logger()
 
@@ -539,3 +539,14 @@ def touch_api(username: str, api: str):
                 (api[:200], now, username))
     except Exception as e:
         _log.warning("记录接口使用情况失败：%s", e)
+
+
+def _reset_for_backend_switch():
+    """运行期切换数据源后在新库重新建 users 表（管理员播种由切换流程随后补齐）。"""
+    global _table_ready
+    with _lock:
+        _table_ready = False
+    _ensure_table()
+
+
+register_backend_switch_hook(_reset_for_backend_switch)

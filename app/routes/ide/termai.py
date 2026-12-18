@@ -429,7 +429,8 @@ def api_term_ai_history_save():
             n = conn.execute("SELECT COUNT(*) AS n FROM term_ai_history").fetchone()["n"]
             if n > _HIST_KEEP:                              # 只留最近 N 条
                 conn.execute("DELETE FROM term_ai_history WHERE id IN "
-                             "(SELECT id FROM term_ai_history ORDER BY id ASC LIMIT ?)",
+                             "(SELECT id FROM "
+                             "(SELECT id FROM term_ai_history ORDER BY id ASC LIMIT ?) AS _old)",
                              (n - _HIST_KEEP,))
     except Exception as e:                                  # noqa: BLE001
         _log.warning("保存终端 AI 历史失败：%s", e)

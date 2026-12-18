@@ -243,7 +243,8 @@ def record(module, action, target="", detail="", result="ok", user="", ip="",
             if n > KEEP:
                 conn.execute(
                     "DELETE FROM op_log WHERE id IN "
-                    "(SELECT id FROM op_log ORDER BY id ASC LIMIT ?)", (n - KEEP,))
+                    "(SELECT id FROM (SELECT id FROM op_log ORDER BY id ASC LIMIT ?) AS _old)",
+                    (n - KEEP,))
     except Exception as e:
         _log.warning("写操作日志失败：%s", e)
 

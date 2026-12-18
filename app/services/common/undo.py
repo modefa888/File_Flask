@@ -93,7 +93,8 @@ def _trim(conn):
                  (time.time() - _MAX_AGE_DAYS * 86400,))
     conn.execute(
         "DELETE FROM ai_undo_snapshots WHERE cid NOT IN "
-        "(SELECT cid FROM ai_undo_snapshots ORDER BY created_at DESC LIMIT ?)",
+        "(SELECT cid FROM (SELECT cid FROM ai_undo_snapshots "
+        "ORDER BY created_at DESC LIMIT ?) AS _keep)",
         (_MAX_ITEMS,))
     total = conn.execute("SELECT COALESCE(SUM(data_len), 0) FROM ai_undo_snapshots").fetchone()[0] or 0
     while total > _MAX_TOTAL_BYTES:

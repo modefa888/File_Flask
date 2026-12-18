@@ -73,7 +73,7 @@
         { id: 'g_ai', name: 'AI 与模型', icon: 'bi-cpu', ids: ['aiusage', 'aimodels', 'websearch'] },
         { id: 'g_points', name: '积分签到', icon: 'bi-coin', ids: ['workbuddy', 'traecn', 'codearts'] },
         { id: 'g_dev', name: '开发者工具', icon: 'bi-code-slash', ids: ['http', 'apis', 'icons'] },
-        { id: 'g_sys', name: '系统维护', icon: 'bi-gear', ids: ['plugins', 'config', 'update'] },
+        { id: 'g_sys', name: '系统维护', icon: 'bi-gear', ids: ['plugins', 'datasource', 'config', 'update'] },
     ];
     var GROUP_KEY = 'adm_nav_groups';
     var collapsed = {};

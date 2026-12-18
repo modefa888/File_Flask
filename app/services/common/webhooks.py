@@ -191,7 +191,8 @@ def _log_call(hid: str, status: str, reason: str, ip: str, payload: bytes, actio
         )
         conn.execute(
             "DELETE FROM webhook_logs WHERE hook_id=? AND id NOT IN "
-            "(SELECT id FROM webhook_logs WHERE hook_id=? ORDER BY created_at DESC LIMIT ?)",
+            "(SELECT id FROM (SELECT id FROM webhook_logs WHERE hook_id=? "
+            "ORDER BY created_at DESC LIMIT ?) AS _keep)",
             (hid, hid, _LOG_MAX),
         )
 

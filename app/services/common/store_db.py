@@ -1,4 +1,10 @@
-"""统一存储层（SQLite，data/storage/store.db）。
+"""统一存储层（默认 SQLite，data/storage/store.db；可切换 MySQL 版本）。
+
+通过环境变量 STORE_BACKEND 选择后端（两套实现共存，一次只用其一）：
+  STORE_BACKEND=sqlite（默认）  使用 data/storage/store.db（SQLite，WAL）
+  STORE_BACKEND=mysql           使用 STORE_MYSQL_* 配置的 MySQL / MariaDB
+业务模块只依赖本文件暴露的 store_conn() / store_tx() 等接口，无需感知底层实现；
+MySQL 方言转换与连接包装见 services/common/store_db_mysql.py。
 
 把原先散落在 data/storage/*.json 的「高频增删改查」数据集中到一个库、按业务分表：
 
@@ -26,18 +32,87 @@
     导入标记写进 store_meta，不会重复执行。
 """
 import contextlib
+import importlib
 import json
 import os
 import sqlite3
+import sys
 import threading
+import urllib.parse
 
+from ... import config
 from ...config import _STORE_DB_FILE, AI_CHAT_LEGACY_DB, AI_UNDO_LEGACY_DB
 from ...log import get_logger
 
 _log = get_logger()
 
+# 存储后端：sqlite（默认，data/storage/store.db）/ mysql（STORE_MYSQL_*）。
+# 两个实现共用本模块对外接口，业务代码无需区分；不清楚的取值回退 sqlite。
+STORE_BACKEND = str(getattr(config, "STORE_BACKEND", "sqlite") or "sqlite").strip().lower()
+if STORE_BACKEND not in ("sqlite", "mysql"):
+    _log.warning("未知 STORE_BACKEND=%r，已回退 sqlite", STORE_BACKEND)
+    STORE_BACKEND = "sqlite"
+IS_MYSQL = STORE_BACKEND == "mysql"
+
+try:
+    from .store_db_mysql import StoreError
+except Exception:                                       # noqa: BLE001
+    class StoreError(Exception):
+        pass
+
+# 统一捕获的数据库异常（SQLite 的 sqlite3.Error + MySQL 包装错误）
+STORE_ERRORS = (sqlite3.Error, StoreError)
+
 # 全局写锁：sqlite 自身能串行化单条语句，但「读-改-写」组合逻辑需要互斥
 _lock = threading.RLock()
+
+# 运行期切换后端：每次切换递增，供 reuse_conn() 判断共享连接是否已过期
+_backend_generation = 0
+
+# 后端切换后需要重新建表 / 重置缓存状态的业务模块钩子（在模块导入时注册）
+_switch_hooks = []
+
+# 允许后台切换时同步写入的配置项（与 app.config 的 MySQL 配置对应）
+_MYSQL_CONFIG_ATTRS = (
+    "STORE_MYSQL_HOST", "STORE_MYSQL_PORT", "STORE_MYSQL_USER", "STORE_MYSQL_PASSWORD",
+    "STORE_MYSQL_DB", "STORE_MYSQL_CHARSET", "STORE_MYSQL_UNIX_SOCKET",
+    "STORE_MYSQL_AUTO_CREATE_DB",
+)
+
+
+_SCHEMA_MODULES = (
+    "app.services.common.users",
+    "app.services.ide.envhist",
+    "app.services.ide.collab",
+    "app.services.ide.v2raydb",
+    "app.routes.common.vault",
+    "app.routes.ide.sshconn",
+)
+
+
+def ensure_schema_modules_loaded():
+    """加载带私有表建表钩子的业务模块（未加载时先导入，钩子随模块注册）。"""
+    for mod in _SCHEMA_MODULES:
+        try:
+            if mod not in sys.modules:
+                importlib.import_module(mod)
+        except Exception as e:                         # noqa: BLE001
+            _log.warning("加载业务表模块 %s 失败：%s", mod, e)
+
+
+def register_backend_switch_hook(fn):
+    """注册运行期切换数据源后的幂等建表 / 状态重置钩子（模块导入时调用）。"""
+    if callable(fn) and fn not in _switch_hooks:
+        _switch_hooks.append(fn)
+
+
+def _run_backend_switch_hooks():
+    for fn in list(_switch_hooks):
+        try:
+            fn()
+        except Exception as e:                         # noqa: BLE001
+            _log.warning("数据源切换后初始化业务表失败（%s）：%s",
+                         getattr(fn, "__name__", fn), e)
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS store_meta (
@@ -907,6 +982,9 @@ _req_local = threading.local()
 
 def _store_conn_raw():
     """真正打开一条新连接（调用方负责关闭）。"""
+    if IS_MYSQL:
+        from . import store_db_mysql
+        return store_db_mysql.connect()
     conn = sqlite3.connect(_STORE_DB_FILE, timeout=30)
     conn.row_factory = sqlite3.Row
     if _JOURNAL["mode"] in ("delete", "wal"):
@@ -966,10 +1044,12 @@ def reuse_conn():
         return
     real = _store_conn_raw()
     _req_local.conn = real
+    _req_local.gen = _backend_generation
     try:
         yield
     finally:
         _req_local.conn = None
+        _req_local.gen = None
         try:
             real.close()
         except Exception:
@@ -987,7 +1067,7 @@ def store_conn():
     宁可并发差一点，也不让整个服务起不来。
     """
     shared = getattr(_req_local, "conn", None)
-    if shared is not None:
+    if shared is not None and getattr(_req_local, "gen", None) == _backend_generation:
         return _ScopedConn(shared)
     return _store_conn_raw()
 
@@ -1124,8 +1204,10 @@ _keepalive_conn = None
 
 
 def hold_wal_files():
-    """建立常驻连接以稳定 -wal / -shm（重复调用无副作用）。"""
+    """建立常驻连接以稳定 -wal / -shm（重复调用无副作用）。MySQL 后端无 WAL 文件，不常驻连接。"""
     global _keepalive_conn
+    if IS_MYSQL:
+        return
     if _keepalive_conn is not None:
         return
     try:
@@ -1134,6 +1216,93 @@ def hold_wal_files():
         _keepalive_conn = conn
     except Exception:
         _keepalive_conn = None
+
+
+def normalize_backend(value) -> str:
+    """规范化存储后端口径：仅 sqlite / mysql，其余回退 sqlite（与模块启动判定一致）。"""
+    b = str(value or "sqlite").strip().lower()
+    if b not in ("sqlite", "mysql"):
+        _log.warning("未知 STORE_BACKEND=%r，已回退 sqlite", value)
+        return "sqlite"
+    return b
+
+
+def ensure_all_schemas():
+    """建好统一存储库表结构，并调用各业务模块的建表 / 补列钩子（SQLite / MySQL 通用）。"""
+    ensure_schema_modules_loaded()
+    init_store_db()
+    _run_backend_switch_hooks()
+
+
+def activate_backend(backend, settings=None):
+    """运行期切换存储后端（原子切换配置、全局标识并初始化目标库表结构）。
+
+    settings: 可选 dict，仅允许 STORE_MYSQL_* 配置项，和目标后端一并生效；
+    初始化失败时自动回滚到原后端 / 原配置。
+    """
+    global STORE_BACKEND, IS_MYSQL, _backend_generation, _keepalive_conn
+    ensure_schema_modules_loaded()
+    target = normalize_backend(backend)
+    if settings:
+        bad = [k for k in settings if k not in _MYSQL_CONFIG_ATTRS]
+        if bad:
+            raise ValueError("不允许切换的配置项：%s" % "、".join(bad))
+
+    old_backend = STORE_BACKEND
+    old_cfg = {name: getattr(config, name, None) for name in _MYSQL_CONFIG_ATTRS}
+
+    def _reset_mysql_state():
+        try:
+            from . import store_db_mysql
+            store_db_mysql.reset_state()
+        except Exception:                              # noqa: BLE001
+            pass
+
+    with _lock:
+        try:
+            for name, value in (settings or {}).items():
+                setattr(config, name, value)
+            config.STORE_BACKEND = target
+            if _keepalive_conn is not None:
+                try:
+                    _keepalive_conn.close()
+                except Exception:                      # noqa: BLE001
+                    pass
+                _keepalive_conn = None
+            STORE_BACKEND = target
+            IS_MYSQL = target == "mysql"
+            _backend_generation += 1
+            _JOURNAL["mode"] = None
+            _reset_mysql_state()
+            init_store_db()
+            if not IS_MYSQL:
+                hold_wal_files()
+        except Exception:
+            # 回滚到切换前的后端与配置
+            for name, value in old_cfg.items():
+                setattr(config, name, value)
+            config.STORE_BACKEND = old_backend
+            if _keepalive_conn is not None:
+                try:
+                    _keepalive_conn.close()
+                except Exception:                      # noqa: BLE001
+                    pass
+                _keepalive_conn = None
+            STORE_BACKEND = old_backend
+            IS_MYSQL = old_backend == "mysql"
+            _backend_generation += 1
+            _JOURNAL["mode"] = None
+            _reset_mysql_state()
+            if old_backend == "sqlite":
+                try:
+                    hold_wal_files()
+                except Exception:                      # noqa: BLE001
+                    pass
+            raise
+
+    # 业务模块自带表在锁外初始化，避免与模块内部锁交叉造成死锁
+    _run_backend_switch_hooks()
+    return {"backend": target, "from": old_backend, "changed": old_backend != target}
 
 
 
@@ -1162,7 +1331,7 @@ def kv_get(key, default=None):
                 row = conn.execute("SELECT value FROM kv_store WHERE key=?", (key,)).fetchone()
             finally:
                 conn.close()
-    except sqlite3.Error:
+    except STORE_ERRORS:
         return default
     if row is None:
         return default
@@ -1177,7 +1346,7 @@ def kv_delete(key):
     try:
         with store_tx() as conn:
             conn.execute("DELETE FROM kv_store WHERE key=?", (key,))
-    except sqlite3.Error:
+    except STORE_ERRORS:
         pass
 
 
@@ -1232,7 +1401,7 @@ def finalize_kv_migration():
             n = conn.execute("SELECT COUNT(*) FROM kv_store").fetchone()[0]
             if n == 0:
                 conn.execute("DROP TABLE kv_store")
-    except sqlite3.Error:
+    except STORE_ERRORS:
         pass
 
 
@@ -1306,38 +1475,77 @@ def migrate_json_once(marker, json_path, handler):
         _log.warning("迁移 %s 失败：%s", marker, e)
 
 
-def migrate_sqlite_once(marker, db_path, tables, delete_after=True):
-    """把旧的独立 SQLite 库里的表一次性并入 store.db。
+def _dq(name):
+    return '"' + str(name).replace('"', '""') + '"'
 
-    两边表结构一致，用 ATTACH + INSERT OR IGNORE 搬运（重复执行也不会产生重复数据），
-    成功后写标记；delete_after=True 时连同 -wal/-shm 一起删掉旧库文件。
+
+def table_columns(conn, table):
+    """取表列名（SQLite 走 PRAGMA，MySQL 包装器会把 PRAGMA 转成 information_schema 查询）。"""
+    try:
+        return [str(r[1]) for r in conn.execute("PRAGMA table_info(%s)" % _dq(table)).fetchall()]
+    except Exception:                                  # noqa: BLE001
+        return []
+
+
+def table_exists(conn, table):
+    return bool(table_columns(conn, table))
+
+
+def backend_info():
+    """当前存储后端信息（后台状态 / 文档展示用，不含密码）。"""
+    if IS_MYSQL:
+        from . import store_db_mysql
+        try:
+            info = store_db_mysql.server_info()
+        except Exception as e:                         # noqa: BLE001
+            info = {"error": str(e)}
+        info.update({"backend": "mysql", "label": "MySQL"})
+        return info
+    return {"backend": "sqlite", "label": "SQLite", "path": _STORE_DB_FILE}
+
+
+def migrate_sqlite_once(marker, db_path, tables, delete_after=True):
+    """把旧的独立 SQLite 库里的表一次性并入当前 store 后端（SQLite / MySQL 均可用）。
+
+    用独立 sqlite3 只读打开旧库（不再依赖 SQLite ATTACH），按「两边共有的列」逐表
+    INSERT OR IGNORE 搬运；成功后写标记，delete_after=True 时连同 -wal/-shm 删掉旧文件。
     """
     if get_meta(marker):
         return
     if not db_path or not os.path.isfile(db_path):
         return
+    legacy = None
     try:
+        legacy = sqlite3.connect("file:%s?mode=ro" % urllib.parse.quote(db_path),
+                                 uri=True, timeout=15)
+        ltables = {str(r[0]) for r in legacy.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+        ).fetchall()}
         with _lock:
-            conn = store_conn()
-            try:
-                conn.execute("ATTACH DATABASE ? AS legacy", (db_path,))
+            with store_tx() as conn:
                 for t in tables:
-                    if not conn.execute("SELECT 1 FROM legacy.sqlite_master "
-                                        "WHERE type='table' AND name=?", (t,)).fetchone():
+                    if t not in ltables:
                         continue                       # 旧库里没有这张表：跳过
-                    main_cols = [r["name"] for r in conn.execute(f"PRAGMA main.table_info({t})")]
-                    old_cols = [r["name"] for r in conn.execute(f"PRAGMA legacy.table_info({t})")]
+                    main_cols = table_columns(conn, t)
+                    if not main_cols:
+                        continue                       # 新库没有这张表：跳过
+                    old_cols = [str(r[1]) for r in legacy.execute(
+                        "PRAGMA table_info(%s)" % _dq(t)).fetchall()]
                     use = [c for c in old_cols if c in main_cols]     # 只搬两边都有的列
                     if not use:
                         continue
-                    cols = ", ".join('"' + c + '"' for c in use)
-                    conn.execute(f"INSERT OR IGNORE INTO main.{t} ({cols}) "
-                                 f"SELECT {cols} FROM legacy.{t}")
-                conn.execute("INSERT OR REPLACE INTO store_meta (key, value) VALUES (?, '1')", (marker,))
-                conn.commit()
-            finally:
-                conn.close()                       # 关闭连接即自动 DETACH
-        _log.info("已迁移旧数据库到 store.db：%s（%s）", marker, "、".join(tables))
+                    cols = ", ".join(_dq(c) for c in use)
+                    rows = legacy.execute(
+                        "SELECT %s FROM %s" % (cols, _dq(t))).fetchall()
+                    if rows:
+                        ph = ",".join(["?"] * len(use))
+                        conn.executemany(
+                            "INSERT OR IGNORE INTO %s (%s) VALUES (%s)" % (_dq(t), cols, ph),
+                            rows)
+                conn.execute("INSERT OR REPLACE INTO store_meta (key, value) VALUES (?, '1')",
+                             (marker,))
+        _log.info("已迁移旧数据库到 %s：%s（%s）",
+                  "MySQL" if IS_MYSQL else "store.db", marker, "、".join(tables))
         if delete_after:
             for p in (db_path, db_path + "-wal", db_path + "-shm"):
                 try:
@@ -1347,6 +1555,12 @@ def migrate_sqlite_once(marker, db_path, tables, delete_after=True):
                     _log.warning("删除旧库文件失败 %s：%s", p, e)
     except Exception as e:            # 迁移失败不能影响启动
         _log.warning("迁移 %s 失败：%s", marker, e)
+    finally:
+        if legacy is not None:
+            try:
+                legacy.close()
+            except Exception:                          # noqa: BLE001
+                pass
 
 
 init_store_db()

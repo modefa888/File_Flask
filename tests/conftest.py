@@ -47,9 +47,40 @@ config._COVER_DIR = str(_TMP / "covers")
 config._PLAYBACK_CACHE_DIR = str(_TMP / "playback")
 config.AI_CHAT_LEGACY_DB = str(_TMP / "ai_chat_legacy.db")
 config.AI_UNDO_LEGACY_DB = str(_TMP / "ai_undo_legacy.db")
+# 数据源切换模块写回的 .env 也重定向到临时文件，测试绝不改动项目根 .env
+config.ENV_FILE = str(_TMP / ".env")
 
 # 测试需要确定性的开关：命令安全强制开启、注册开放
 config.EXEC_ENFORCE_SAFETY = True
 config.ALLOW_REGISTER = True
+
+# 若显式以 MySQL 后端跑测试（STORE_BACKEND=mysql），强制切到独立测试库并每次重建，
+# 绝不连接 .env 里配置的业务库；可用 STORE_TEST_MYSQL_DB 指定测试库名。
+if str(getattr(config, "STORE_BACKEND", "sqlite")).strip().lower() == "mysql":
+    _test_db = os.environ.get("STORE_TEST_MYSQL_DB") or "file_flask_pytest"
+    config.STORE_MYSQL_DB = _test_db
+    config.STORE_MYSQL_AUTO_CREATE_DB = True
+    try:
+        import pymysql
+        _kw = {
+            "user": config.STORE_MYSQL_USER,
+            "password": config.STORE_MYSQL_PASSWORD,
+            "charset": "utf8mb4",
+            "connect_timeout": 5,
+            "autocommit": True,
+        }
+        if getattr(config, "STORE_MYSQL_UNIX_SOCKET", ""):
+            _kw["unix_socket"] = config.STORE_MYSQL_UNIX_SOCKET
+        else:
+            _kw["host"] = config.STORE_MYSQL_HOST
+            _kw["port"] = int(config.STORE_MYSQL_PORT)
+        _c = pymysql.connect(**_kw)
+        try:
+            with _c.cursor() as _cur:
+                _cur.execute("DROP DATABASE IF EXISTS `%s`" % _test_db.replace("`", "``"))
+        finally:
+            _c.close()
+    except Exception:
+        pass                # 连接失败时交给后续导入报明确错误（或 skip）
 
 # 第三步：此后再导入业务模块，按值捕获的就是上面的临时路径

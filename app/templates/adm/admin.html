@@ -37,6 +37,8 @@
     <style>{% include "adm/css/07_WorkBuddy.css" %}</style>
     {# 自定义下拉框：适配后台深色 / 浅色主题 #}
     <style>{% include "adm/css/08_自定义下拉框.css" %}</style>
+    {# 数据源切换：SQLite / MySQL 后端切换与数据迁移 #}
+    <style>{% include "adm/css/09_数据源切换.css" %}</style>
 </head>
 
 <body class="adm">
@@ -152,6 +154,8 @@
         {% include "adm/js/26_其他模块历史.js" %}
         {# 联网搜索：默认引擎 / 条数 / 超时 / 开关设置与测试，走独立 /api/web_search* #}
         {% include "adm/js/27_联网搜索.js" %}
+        {# 数据源切换：SQLite / MySQL 切换、测试连接与数据迁移 #}
+        {% include "adm/js/28_数据源切换.js" %}
         {% include "adm/js/99_初始化.js" %}
     </script>
     <script src="/static/js/custom-select.js"></script>

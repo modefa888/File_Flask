@@ -30,7 +30,8 @@ def add_record(name="", rel="", target_dir="", path="", size=0,
             # 裁剪：只留最近 N 条，避免库无限增长
             conn.execute(
                 "DELETE FROM upload_history WHERE id <= "
-                "(SELECT MAX(id) FROM upload_history) - ?", (_MAX_ROWS,))
+                "(SELECT m FROM (SELECT MAX(id) AS m FROM upload_history) AS _mx) - ?",
+                (_MAX_ROWS,))
     except Exception as e:
         _log.warning("写入上传记录失败: %s", e)
 

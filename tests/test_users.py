@@ -50,18 +50,17 @@ class TestVerifyUser:
         assert users.verify_user("nobody", "whatever") is None
 
     def test_no_plaintext_hash(self, fresh_user_db):
-        """密码必须以哈希落库，不能出现明文。"""
+        """密码必须以哈希落库，不能出现明文（SQLite / MySQL 后端通用）。"""
+        from app.services.common.store_db import store_conn
         users.create_user("hashchk", "plaintext-pw")
-        import sqlite3
-        from app.services.common.store_db import _STORE_DB_FILE
-        conn = sqlite3.connect(_STORE_DB_FILE)
+        conn = store_conn()
         try:
             row = conn.execute(
                 "SELECT pw_hash FROM users WHERE username='hashchk'").fetchone()
         finally:
             conn.close()
-        assert row and "plaintext-pw" not in row[0]
-        assert row[0].startswith(("pbkdf2:", "scrypt:"))
+        assert row and "plaintext-pw" not in row["pw_hash"]
+        assert row["pw_hash"].startswith(("pbkdf2:", "scrypt:"))
 
 
 class TestBan:

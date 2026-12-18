@@ -22,7 +22,9 @@ from bisect import bisect_left
 
 from ...log import get_logger
 from ...services.common import store_db
-from ...services.common.store_db import store_conn, store_tx, migrate_json_once, get_meta
+from ...services.common.store_db import (
+    store_conn, store_tx, migrate_json_once, get_meta, register_backend_switch_hook,
+)
 
 _log = get_logger()
 
@@ -147,7 +149,7 @@ def record_preshare(path, text, token=None, created=None):
                 excess = n - _PRESHARE_MAX
                 old = conn.execute(
                     "SELECT path FROM collab_preshare "
-                    "ORDER BY CAST(json_extract(data, '$.created') AS INTEGER) ASC LIMIT ?",
+                    "ORDER BY CAST(json_extract(data, '$.created') AS SIGNED) ASC LIMIT ?",
                     (excess,)).fetchall()
                 old_paths = [r["path"] for r in old]
                 for p in old_paths:
@@ -611,3 +613,6 @@ def author_runs(room):
         return [m.get("name") or "协作者", m.get("color") or "#6cb6ff"]
 
     return [c + meta(c[2]) for c in chars], [l + meta(l[2]) for l in lines]
+
+
+register_backend_switch_hook(init_db)

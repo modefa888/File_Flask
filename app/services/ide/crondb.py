@@ -265,7 +265,7 @@ def prune_runs(task_id, keep=50):
     """只保留某任务最近 keep 条执行记录，返回被删记录（供上层清理日志文件）。"""
     keep = max(1, int(keep or 50))
     rows = _query("SELECT id, log_path FROM cron_runs WHERE task_id=?"
-                  " ORDER BY started_at DESC LIMIT -1 OFFSET ?", (str(task_id), keep))
+                  " ORDER BY started_at DESC LIMIT 18446744073709551615 OFFSET ?", (str(task_id), keep))
     dropped = [{"id": r["id"], "log_path": r["log_path"]} for r in rows]
     if dropped:
         with store_tx() as conn:

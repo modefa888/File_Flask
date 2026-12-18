@@ -340,7 +340,8 @@ def _log_ai_call(module: str, ok: bool, ms: int = 0, error: str = "",
             n = conn.execute("SELECT COUNT(*) AS n FROM ai_calls").fetchone()["n"]
             if n > _AI_CALLS_KEEP:
                 conn.execute("DELETE FROM ai_calls WHERE id IN "
-                             "(SELECT id FROM ai_calls ORDER BY id ASC LIMIT ?)", (n - _AI_CALLS_KEEP,))
+                             "(SELECT id FROM (SELECT id FROM ai_calls ORDER BY id ASC LIMIT ?) AS _old)",
+                             (n - _AI_CALLS_KEEP,))
     except Exception as e:
         _log.warning("记录 AI 调用次数失败：%s", e)      # 统计出问题不能影响主流程
 

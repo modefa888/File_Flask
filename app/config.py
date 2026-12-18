@@ -5,10 +5,11 @@ import sys
 
 # ===== 从 .env 加载环境变量（账号密码等系统参数集中存放于项目根 .env）=====
 # load_dotenv() 无参会从 dotenv 包目录向上查找，找不到项目根，故显式指定路径。
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ENV_FILE = os.path.join(PROJECT_ROOT, ".env")
 try:
     from dotenv import load_dotenv
-    _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    load_dotenv(os.path.join(_PROJECT_ROOT, ".env"))
+    load_dotenv(ENV_FILE)
 except Exception:
     # 未安装 python-dotenv 时退化为纯环境变量，不影响既有运行
     pass
@@ -270,6 +271,21 @@ _SHARE_DB_FILE = os.path.join(_STORAGE_DIR, "shares.db")
 # 通用存储数据库（SQLite）：原本散落的多个 JSON 存储集中到此库按业务分表
 # （视频封面索引 / 目录缓存 / 删除历史 / 压缩历史 / 插件登记簿 / 通知历史）
 _STORE_DB_FILE = os.path.join(_STORAGE_DIR, "store.db")
+
+# ===== 统一存储库后端（SQLite / MySQL 两个版本共存，由 STORE_BACKEND 择一启用）=====
+# sqlite（默认）：data/storage/store.db；mysql：连接下面 STORE_MYSQL_* 指定的 MySQL / MariaDB。
+# 两个后端的数据各自独立存放、互不影响；切回 sqlite 即可继续使用原 store.db。
+STORE_BACKEND = _env_str("STORE_BACKEND", "sqlite").strip().lower()
+STORE_MYSQL_HOST = _env_str("STORE_MYSQL_HOST", "127.0.0.1")
+STORE_MYSQL_PORT = _env_int("STORE_MYSQL_PORT", 3306)
+STORE_MYSQL_USER = _env_str("STORE_MYSQL_USER", "root")
+STORE_MYSQL_PASSWORD = _env_str("STORE_MYSQL_PASSWORD", "")
+STORE_MYSQL_DB = _env_str("STORE_MYSQL_DB", "file_flask")
+STORE_MYSQL_CHARSET = _env_str("STORE_MYSQL_CHARSET", "utf8mb4")
+# 可选：Unix Socket 路径（留空则用 HOST:PORT 连接）
+STORE_MYSQL_UNIX_SOCKET = _env_str("STORE_MYSQL_UNIX_SOCKET", "")
+# 首次连接时库不存在是否自动 CREATE DATABASE（需要建库权限）
+STORE_MYSQL_AUTO_CREATE_DB = _env_bool("STORE_MYSQL_AUTO_CREATE_DB", True)
 
 # 旧的独立 SQLite 库：已并入 store.db
 # （表：ai_conversations / ai_messages / ai_prefs / ai_undo_snapshots）

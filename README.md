@@ -14,6 +14,39 @@ python run.py --debug             # 调试模式（代码改动自动重载）
 
 默认账号：`admin / admin123`（见 `app/config.py`）
 
+### 存储后端（SQLite / MySQL）
+
+统一存储库支持两套后端共存，通过环境变量或 `.env` 择一启用，默认 SQLite：
+
+- `STORE_BACKEND=sqlite`（默认）：使用 `data/storage/store.db`（WAL 模式，无需额外服务）
+- `STORE_BACKEND=mysql`：使用 MySQL / MariaDB；需 `pip install pymysql` 并配置：
+
+```env
+STORE_BACKEND=mysql
+STORE_MYSQL_HOST=127.0.0.1
+STORE_MYSQL_PORT=3306
+STORE_MYSQL_USER=root
+STORE_MYSQL_PASSWORD=你的密码
+STORE_MYSQL_DB=file_flask
+STORE_MYSQL_CHARSET=utf8mb4
+STORE_MYSQL_AUTO_CREATE_DB=1     # 首次连接时自动建库（库不存在时）
+# 走 Unix Socket 时可改填：STORE_MYSQL_UNIX_SOCKET=/var/run/mysqld/mysqld.sock
+```
+
+业务模块统一走 `app/services/common/store_db.py` 接口，切换后端无需改业务代码；
+后台「在线更新」页的 store.db 快照导出 / 同步 / 备份在两种后端下均可用
+（MySQL 下导出的是 SQLite `.db` 快照，同步时逐表写回 MySQL）。
+
+后台「系统维护 → 数据源切换」页面提供可视化操作：选择目标 SQLite / MySQL、填写并测试
+MySQL 连接、切换数据源，以及切换时勾选数据迁移（合并补齐 / 覆盖更新 / 整库替换）。
+对应管理接口（仅管理员，切换立即生效并写回 `.env`）：
+
+- `GET /api/adm/datasource`：当前后端、SQLite 文件与 MySQL 配置（密码只返回是否已设置）
+- `POST /api/adm/datasource/test`：测试目标连通性 `{backend, mysql?}`
+- `POST /api/adm/datasource/switch`：切换数据源
+  `{backend: "sqlite"|"mysql", mysql?: {...}, migrate?: false, mode?: "merge", skip_cache?: false, persist?: true}`
+  `migrate=true` 会先把当前数据导出快照并逐表写入目标库；失败自动回滚到原数据源。
+
 ## 功能总览
 
 ### 文件管理

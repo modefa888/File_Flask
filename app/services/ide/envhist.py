@@ -9,7 +9,7 @@
 import time
 
 from ...log import get_logger
-from ..common.store_db import store_conn, store_tx
+from ..common.store_db import store_conn, store_tx, register_backend_switch_hook
 
 _log = get_logger()
 
@@ -135,7 +135,8 @@ def _prune(conn) -> None:
     try:
         conn.execute(
             "DELETE FROM env_install_history WHERE seq NOT IN "
-            "(SELECT seq FROM env_install_history ORDER BY started_at DESC LIMIT %d)" % _KEEP_ROWS
+            "(SELECT seq FROM (SELECT seq FROM env_install_history "
+            "ORDER BY started_at DESC LIMIT %d) AS _keep)" % _KEEP_ROWS
         )
     except Exception:
         pass
@@ -184,3 +185,12 @@ def clear() -> dict:
     with store_tx() as conn:
         n = conn.execute("DELETE FROM env_install_history").rowcount
     return {"ok": True, "deleted": int(n or 0)}
+
+
+def _reset_for_backend_switch():
+    global _ready
+    _ready = False
+    init_db()
+
+
+register_backend_switch_hook(_reset_for_backend_switch)

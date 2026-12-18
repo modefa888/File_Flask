@@ -1776,7 +1776,7 @@ def credits_summary() -> dict:
     conn = store_db.store_conn()
     try:
         rows = [dict(r) for r in conn.execute(
-            "SELECT * FROM workbuddy_packages ORDER BY uid, CAST(pid AS INTEGER)")]
+            "SELECT * FROM workbuddy_packages ORDER BY uid, CAST(pid AS SIGNED)")]
     finally:
         conn.close()
     now = time.time()

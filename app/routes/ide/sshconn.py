@@ -30,7 +30,9 @@ from flask import Blueprint, request, jsonify, Response
 from ... import config
 from ...log import get_logger
 from ...services.common import secret, transport
-from ...services.common.store_db import store_conn, store_tx, migrate_json_once, get_meta
+from ...services.common.store_db import (
+    store_conn, store_tx, migrate_json_once, get_meta, register_backend_switch_hook,
+)
 
 
 _log = get_logger()
@@ -561,3 +563,4 @@ if get_meta("json_migrated:ssh_conns") and os.path.isfile(_CONN_FILE):
         os.remove(_CONN_FILE)
     except OSError:
         pass
+register_backend_switch_hook(init_db)

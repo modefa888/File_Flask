@@ -187,7 +187,7 @@ ADM.modules.push({
         var DB_PANEL = `
     <section class="adm-card">
         <div class="adm-section-head">
-            <h3><i class="bi bi-database"></i> 本地 store.db</h3>
+            <h3><i class="bi bi-database"></i> 本地存储（SQLite / MySQL）</h3>
             <span class="adm-spacer"></span>
             <span class="adm-hint upd-bk-dir" id="uDbPath"></span>
             <button class="adm-btn ghost sm" id="uBtnDbRefresh" type="button" style="margin-left:8px">
@@ -260,7 +260,7 @@ ADM.modules.push({
                 <span class="adm-hint">选好文件会自动校验；也可填远程 URL 后点此校验。确认差异后再同步。</span>
             </div>
         </div>
-        <div class="upd-tip upd-bk-tip">通过 SQLite ATTACH 按「两边共有的表 + 共有的列」逐表搬运，不会替换 store.db 文件本身；每次同步前都会把当前库快照存到 <code>data/update_backup/</code>。</div>
+        <div class="upd-tip upd-bk-tip">按「两边共有的表 + 共有的列」逐表比对并搬运（SQLite / MySQL 后端均可用），不会替换当前库；每次同步前都会把当前库快照存到 <code>data/update_backup/</code>。</div>
     </section>
     <section class="adm-card upd-db-diff" id="uDbDiffCard" style="display:none">
         <div class="adm-section-head">
@@ -1424,7 +1424,9 @@ ADM.modules.push({
         }
 
         function renderStoreStatus(st) {
-            q('uDbPath').textContent = '文件 ' + (st.path || '');
+            var isMysql = st.backend === 'mysql';
+            var bInfo = st.backend_info || {};
+            q('uDbPath').textContent = (isMysql ? '' : '文件 ') + (st.path || '');
             q('uDbPath').title = st.path || '';
             q('uDbBkDir').textContent = st.backup_dir ? '目录 ' + st.backup_dir : '';
             q('uDbBkDir').title = st.backup_dir || '';
@@ -1432,12 +1434,19 @@ ADM.modules.push({
             var health = missing.length
                 ? '<span class="adm-badge warn">缺 ' + missing.length + ' 张表</span>'
                 : '<span class="adm-badge ok">表结构完整</span>';
+            var backendLabel = isMysql
+                ? ('MySQL' + (bInfo.version ? ' ' + bInfo.version : '') +
+                   (bInfo.database ? ' · ' + bInfo.database : ''))
+                : 'SQLite';
             var cells = [
-                ['文件大小', ADM.esc(fmtSize(st.size || 0))],
+                ['存储后端', ADM.esc(backendLabel)],
+                [isMysql ? '占用空间' : '文件大小', ADM.esc(fmtSize(st.size || 0))],
                 ['表数量', ADM.esc(String(st.table_count || 0)) + ' 张'],
                 ['总行数', (st.row_count || 0).toLocaleString() + ' 行'],
-                ['WAL 大小', ADM.esc(fmtSize(st.wal_size || 0))],
-                ['最后修改', ADM.esc(fmtDate(st.mtime) || '—')],
+                isMysql ? ['数据库', ADM.esc(bInfo.database || '—')]
+                        : ['WAL 大小', ADM.esc(fmtSize(st.wal_size || 0))],
+                isMysql ? ['服务器', ADM.esc((bInfo.host || '') + ':' + (bInfo.port || ''))]
+                        : ['最后修改', ADM.esc(fmtDate(st.mtime) || '—')],
                 ['结构检查', health]
             ];
             q('uDbStats').innerHTML = cells.map(function (c) {

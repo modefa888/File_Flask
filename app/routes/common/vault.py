@@ -28,7 +28,9 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 from ... import config
 from ...log import get_logger
-from ...services.common.store_db import get_meta, set_meta, store_conn, store_tx
+from ...services.common.store_db import (
+    get_meta, set_meta, store_conn, store_tx, register_backend_switch_hook,
+)
 
 _log = get_logger()
 bp = Blueprint("vault", __name__)
@@ -566,3 +568,16 @@ def api_vault_passwd():
     _clear_fails()
     _log.info("保险箱密码已修改")
     return jsonify({"ok": True})
+
+
+def _reset_for_backend_switch():
+    """切换数据源后重建 vault_items，并清掉旧库的解锁 / 失败计数状态。"""
+    global _table_ready
+    with _lock:
+        _table_ready = False
+        _unlocked.clear()
+        _fails.clear()
+    _ensure_table()
+
+
+register_backend_switch_hook(_reset_for_backend_switch)

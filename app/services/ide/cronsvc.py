@@ -29,6 +29,7 @@ from datetime import datetime
 from ... import config
 from ...log import get_logger
 from ..common.safety import check_command
+from ..common.store_db import STORE_ERRORS
 from . import crondb
 from . import cronai
 from . import cronnotify
@@ -1210,8 +1211,8 @@ def _loop():
         try:
             _tick()
             db_err_reported = False
-        except sqlite3.Error as e:
-            # 挂载盘断开 / store.db 暂时不可打开：不要每秒刷一条告警，退避等待恢复
+        except STORE_ERRORS as e:
+            # 挂载盘断开 / store 后端暂时不可用：不要每秒刷一条告警，退避等待恢复
             if not db_err_reported:
                 _log.warning("定时调度数据库不可用：%s（每 30 秒重试一次，请检查存储挂载）", e)
                 db_err_reported = True

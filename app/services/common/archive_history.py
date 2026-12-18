@@ -77,5 +77,5 @@ def add_record(kind, name, path, detail=""):
             # 只保留最近 _MAX_RECORDS 条
             conn.execute(
                 "DELETE FROM archive_history WHERE seq NOT IN "
-                "(SELECT seq FROM archive_history ORDER BY seq DESC LIMIT ?)",
+                "(SELECT seq FROM (SELECT seq FROM archive_history ORDER BY seq DESC LIMIT ?) AS _keep)",
                 (_MAX_RECORDS,))

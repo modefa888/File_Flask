@@ -162,7 +162,7 @@ def cache_stats() -> dict:
         total = conn.execute("SELECT COUNT(*) FROM file_hash").fetchone()[0]
         dup_rows = conn.execute(
             "SELECT COUNT(*) FROM (SELECT hash FROM file_hash WHERE hash<>'' "
-            "GROUP BY hash HAVING COUNT(*)>1)"
+            "GROUP BY hash HAVING COUNT(*)>1) AS _dups"
         ).fetchone()[0]
     finally:
         conn.close()
@@ -192,7 +192,8 @@ def _trim_cache():
     with store_tx() as conn:
         conn.execute(
             "DELETE FROM file_hash WHERE abs_path IN "
-            "(SELECT abs_path FROM file_hash ORDER BY computed_at ASC LIMIT ?)",
+            "(SELECT abs_path FROM "
+            "(SELECT abs_path FROM file_hash ORDER BY computed_at ASC LIMIT ?) AS _old)",
             (n - _CACHE_MAX + 20000,),
         )
 

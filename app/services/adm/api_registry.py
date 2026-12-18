@@ -23,7 +23,7 @@ from ...log import get_logger
 from ...routes.common.auth import (
     ACCESS_ADMIN, ACCESS_MEMBER, ACCESS_PUBLIC, access_level,
 )
-from ..common.store_db import get_meta, set_meta, store_conn, store_tx
+from ..common.store_db import get_meta, set_meta, store_conn, store_tx, table_exists
 
 _log = get_logger()
 
@@ -319,7 +319,7 @@ def _enumerate_routes():
 def _migrate_legacy_policy(conn):
     """把旧的 api_policy 表（上一版实现）合并进 api_interface 后删除。"""
     try:
-        exists = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='api_policy'").fetchone()
+        exists = table_exists(conn, "api_policy")
         if not exists:
             return
         for p in conn.execute("SELECT rule, method, access, disabled FROM api_policy"):
@@ -343,7 +343,7 @@ def sync_interfaces():
         for r in routes:
             conn.execute(
                 "INSERT OR IGNORE INTO api_interface "
-                "(rule, method, endpoint, module, module_name, kind, params, desc, access, "
+                "(rule, method, endpoint, module, module_name, kind, params, \"desc\", access, "
                 " access_default, disabled, orphan, created_at, updated_at) "
                 "VALUES (?,?,?,?,?,?,?,?,'',?,0,0,?,?)",
                 (r["rule"], r["method"], r["endpoint"], r["module"], r["module_name"],
@@ -577,7 +577,7 @@ def update_interface(rule, method, desc=None, access=None, disabled=None):
         return "接口不存在：%s %s" % (method, rule)
     sets, args = [], []
     if desc is not None:
-        sets.append("desc=?")
+        sets.append('"desc"=?')
         args.append(str(desc))
     if access is not None:
         access = (access or "").strip().lower()

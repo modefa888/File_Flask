@@ -29,11 +29,23 @@ async function aimRefresh() {
     aimRender(err);
 }
 
-async function aimSave(body) {
+async function aimSave(body, silent) {
     try {
         await ADM.api('/api/ai/config', { method: 'POST', body: body });
-        ADM.toast('已保存', 'ok');
-        await aimRefresh();
+        if (silent) {
+            // 默认模型下拉等纯配置变更：不重绘，只局部更新统计卡
+            if (body && body.active) {
+                AIM.cfg = AIM.cfg || {};
+                AIM.cfg.active = Object.assign({}, AIM.cfg.active || {}, body.active);
+                var stats = AIM.el && AIM.el.querySelectorAll('.adm-stat');
+                var sub = stats && stats[1] && stats[1].querySelector('.adm-stat-sub');
+                if (sub) sub.textContent = body.active.model ? ('默认 ' + body.active.model) : '未选择默认模型';
+            }
+            ADM.toast('已自动保存', 'ok');
+        } else {
+            ADM.toast('已保存', 'ok');
+            await aimRefresh();
+        }
         return true;
     } catch (e) {
         ADM.toast((e && e.message) || String(e), 'err');
@@ -79,7 +91,7 @@ function aimRender(err) {
 
     /* ---- 总览 ---- */
     html += '<div class="adm-section">' + ADM.sectionHead('bi-cpu', '模型总览',
-        '<span class="adm-hint">数据来源：store.db（ai_providers / ai_models / ai_active）</span>') +
+        '<span class="adm-hint">' + ADM.sourceHint('ai_providers / ai_models / ai_active') + '</span>') +
         '<div class="adm-stat-grid">';
     html += ADM.stat('bi-hdd-network', 'AI 接口', providers.length,
         providers.length ? '已配置的提供商' : '还没有配置接口');
@@ -214,7 +226,7 @@ function aimDrawProviders() {
     });
     host.querySelectorAll('[data-aim-sel]').forEach(function (s) {
         s.addEventListener('change', function () {
-            aimSave({ active: { provider: s.dataset.aimSel, model: s.value } });
+            aimSave({ active: { provider: s.dataset.aimSel, model: s.value } }, true);
         });
     });
 }

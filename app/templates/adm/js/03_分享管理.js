@@ -47,7 +47,7 @@ async function refreshShares(el) {
     ];
     /* ---- 分享总览 ---- */
     var html = '<div class="adm-section">' + ADM.sectionHead('bi-graph-up', '分享总览',
-        '<span class="adm-hint">数据来源：store.db（shares 表）</span>') + '<div class="adm-stat-grid">';
+        '<span class="adm-hint">' + ADM.sourceHint('shares 表') + '</span>') + '<div class="adm-stat-grid">';
     html += ADM.stat('bi-share', '分享总数', sum.total || 0,
         '有效中 ' + (sum.active || 0) + ' · 已取消 ' + (sum.revoked || 0));
     html += ADM.stat('bi-check-circle', '有效中', sum.active || 0, '可正常访问');

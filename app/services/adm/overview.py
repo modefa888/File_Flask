@@ -278,24 +278,70 @@ def _rule_groups():
 
 
 def config_snapshot():
-    """系统配置快照（只读、不含密钥，仅标注是否已设置）。"""
+    """系统配置快照（只读、不含密钥明文，仅标注是否已设置）。
+
+    供后台「系统设置」页展示。所有密码 / 盐 / 密钥一律只回传布尔状态，
+    数据源展示标签复用统一函数，切换 SQLite / MySQL 后自动跟随。
+    """
+    # 数据源展示信息：MySQL 未连通时也要能渲染，异常降级为后端名
+    try:
+        from ..common.store_db import backend_info, source_label
+        ds_info, ds_label = backend_info(), source_label()
+    except Exception as e:                                   # noqa: BLE001
+        _log.warning("读取数据源展示信息失败：%s", e)
+        backend = str(getattr(config, "STORE_BACKEND", "sqlite") or "sqlite").lower()
+        ds_info = {"backend": backend}
+        ds_label = "MySQL" if backend == "mysql" else "SQLite · store.db"
+
+    def _exts(attr):
+        vals = getattr(config, attr, set()) or set()
+        try:
+            return " ".join(sorted(vals))
+        except TypeError:
+            return str(vals)
+
     return {
         "service": {
             "host": config.HOST,
             "port": config.PORT,
             "debug": bool(config.DEBUG),
+            "app_version": getattr(config, "APP_VERSION", "-"),
             "base_dir": config.BASE_DIR,
             "data_root": config.DATA_ROOT,
             "storage_dir": config.STORAGE_DIR,
             "default_start_path": config.DEFAULT_START_PATH,
             "timezone": time.strftime("%Z") or "-",
             "server_time": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "project_root": config.PROJECT_ROOT,
+            "env_file": config.ENV_FILE,
+            "template_dir": config.TEMPLATE_FOLDER,
+            "static_dir": config.STATIC_FOLDER,
+            "demo_dir": getattr(config, "DEMO_DIR", ""),
+            "python": platform.python_version(),
+            "platform": platform.platform(),
+            "frozen": bool(getattr(sys, "frozen", False)),
         },
         "auth": {
             "admin_username": config.AUTH_USERNAME,
             "secret_salt_set": bool(config.SECRET_SALT),
             "export_password_set": bool(config.EXPORT_PASSWORD),
             "allow_register": registration_open(),
+            "secret_key_set": bool(config.SECRET_KEY) and config.SECRET_KEY != "change-me-in-production",
+            "admin_password_default": config.AUTH_PASSWORD == "admin123",
+        },
+        "store": {
+            "backend": str(getattr(config, "STORE_BACKEND", "sqlite") or "sqlite").lower(),
+            "label": ds_label,
+            "database": str(ds_info.get("database") or getattr(config, "STORE_MYSQL_DB", "") or ""),
+            "sqlite_path": str(ds_info.get("path") or ""),
+            "mysql_host": getattr(config, "STORE_MYSQL_HOST", ""),
+            "mysql_port": getattr(config, "STORE_MYSQL_PORT", ""),
+            "mysql_user": getattr(config, "STORE_MYSQL_USER", ""),
+            "mysql_charset": getattr(config, "STORE_MYSQL_CHARSET", ""),
+            "mysql_socket": getattr(config, "STORE_MYSQL_UNIX_SOCKET", ""),
+            "mysql_auto_create_db": bool(getattr(config, "STORE_MYSQL_AUTO_CREATE_DB", False)),
+            "mysql_password_set": bool(getattr(config, "STORE_MYSQL_PASSWORD", "")),
+            "error": str(ds_info.get("error") or ""),
         },
         "exec": {
             "enable_exec": bool(config.ENABLE_EXEC),
@@ -313,6 +359,10 @@ def config_snapshot():
             "image_exts": len(getattr(config, "_IMAGE_EXTS", set())),
             "video_exts": len(getattr(config, "_VIDEO_EXTS", set())),
             "audio_exts": len(getattr(config, "_AUDIO_EXTS", set())),
+            "text_exts_list": _exts("_TEXT_EXTS"),
+            "image_exts_list": _exts("_IMAGE_EXTS"),
+            "video_exts_list": _exts("_VIDEO_EXTS"),
+            "audio_exts_list": _exts("_AUDIO_EXTS"),
             "max_content_mb": 32,
         },
         "rules": {"groups": _rule_groups(),

@@ -453,23 +453,20 @@
     display: inline-flex;
     align-items: center;
     gap: 7px;
-    transition: color .18s, background .18s, border-color .18s,
-        transform .18s, box-shadow .18s;
+    transition: color .18s, background .18s, border-color .18s, box-shadow .18s;
 }
 
 .adm-tab i {
     font-size: 15px;
-    transition: transform .18s;
 }
 
 .adm-tab:hover {
     color: var(--adm-text);
     background: rgba(91, 140, 255, 0.08);
-    transform: translateY(-1px);
 }
 
 .adm-tab:hover i {
-    transform: scale(1.08);
+    color: var(--adm-text);
 }
 
 .adm-tab.active {
@@ -494,14 +491,15 @@
     display: none;
 }
 
+/* 只做透明度淡入，不做位移 —— 位移会让整个面板内容上下跳一下（视觉抖动）。 */
 .adm-tabpanel.active {
     display: block;
-    animation: adm-tab-fade .18s ease-out;
+    animation: adm-tab-fade .14s ease-out;
 }
 
 @keyframes adm-tab-fade {
-    from { opacity: 0; transform: translateY(3px); }
-    to { opacity: 1; transform: none; }
+    from { opacity: .35; }
+    to { opacity: 1; }
 }
 
 /* Tab 面板内的操作条（清空 / 刷新等按钮靠右） */

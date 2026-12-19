@@ -564,12 +564,32 @@ def api_dl_notify_test():
 
 @bp.route("/api/dl/notify/history", methods=["GET"])
 def api_dl_notify_history():
-    """下载通知历史（最新在前）。"""
+    """下载通知历史（最新在前）。
+
+    - 不传 page：返回 limit 条（兼容 IDE / 其他模块历史页的旧用法）；
+    - 传 page：服务端关键字搜索 + 分页，返回 {items, total}（后台通知中心表格）。
+    """
+    rows = download_notify.history(1000)
+    if request.args.get("page"):
+        from ..common.paginate import paginate
+        items, total = paginate(rows, request)
+        return jsonify({"ok": True, "items": items, "total": total})
     try:
         limit = int(request.args.get("limit") or 30)
     except (TypeError, ValueError):
         limit = 30
-    return jsonify({"ok": True, "items": download_notify.history(limit)})
+    return jsonify({"ok": True, "items": rows[:limit]})
+
+
+@bp.route("/api/dl/notify/history", methods=["DELETE"])
+def api_dl_notify_history_clear():
+    """只清空下载来源的通知历史，不影响 AI / 定时任务 / 测试通知。"""
+    try:
+        from ...services.common import notifications
+        n = notifications.clear_recent(source="download")
+        return jsonify({"ok": True, "cleared": n})
+    except Exception as e:                              # noqa: BLE001
+        return jsonify({"ok": False, "error": str(e)}), 400
 
 
 @bp.route("/api/dl/usage", methods=["GET"])

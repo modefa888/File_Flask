@@ -14,7 +14,7 @@ ADM.modules.push({
         var inited = {};   // 各 Tab 只在首次显示时加载数据
 
         var cards = '<div class="adm-section">' + ADM.sectionHead('bi-graph-up', '集合总览',
-            '<span class="adm-hint">数据来源：store.db（IDE API 调试集合）</span>') + '<div class="adm-stat-grid">';
+            '<span class="adm-hint">' + ADM.sourceHint('IDE API 调试集合') + '</span>') + '<div class="adm-stat-grid">';
         cards += ADM.stat('bi-send', '请求集合', sum.total || 0, 'IDE 面板保存的调试请求');
         cards += ADM.stat('bi-folder-fill', '分组数', sum.groups || 0, '请求可归入不同分组');
         cards += '</div></div>';

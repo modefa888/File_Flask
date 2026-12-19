@@ -14,7 +14,7 @@ ADM.modules.push({
 
         /* ---- 对象统计 ---- */
         html += '<div class="adm-section">' + ADM.sectionHead('bi-grid-1x2', '对象统计',
-            '<span class="adm-hint">数据来源：store.db</span>') + '<div class="adm-stat-grid">';
+            '<span class="adm-hint">' + ADM.sourceHint() + '</span>') + '<div class="adm-stat-grid">';
         html += ADM.stat('bi-people', '用户账号', c.users || 0, '管理员 ' + (c.admins || 0) + ' · 协作者 ' + (c.members || 0));
         html += ADM.stat('bi-share', '分享链接', c.shares || 0, '有效 ' + (c.shares_active || 0));
         html += ADM.stat('bi-clock-history', '定时任务', c.cron_tasks || 0, '已启用 ' + (c.cron_enabled || 0));
@@ -42,24 +42,6 @@ ADM.modules.push({
         }
         html += '</div></div>';
 
-        /* ---- 存储占用 ---- */
-        html += '<div class="adm-section">' + ADM.sectionHead('bi-hdd', '存储占用') + '<div class="adm-card">';
-        html += ADM.table([
-            { label: '位置', render: function (r) { return '<span class="adm-cell-strong">' + ADM.esc(r.name) + '</span>'; } },
-            { label: '占用', render: function (r) { return ADM.bytes(r.size); } },
-            { label: '路径', render: function (r) { return '<span class="adm-cell-mono" title="' + ADM.esc(r.path) + '">' + ADM.esc(r.path) + '</span>'; } }
-        ], [
-            { name: '数据总目录 data/', size: st.data_size, path: st.data_dir },
-            { name: '统一数据库 store.db', size: st.store_db, path: st.storage_dir },
-            { name: '文件索引 index.db', size: st.index_db, path: st.data_dir },
-            { name: '日志目录 logs/', size: st.logs_size, path: st.logs_dir },
-            { name: '回收站', size: st.trash_size, path: st.data_dir + '/.file_manager_trash' },
-            { name: '缩略图缓存', size: st.thumb_size, path: st.data_dir + '/.file_manager_thumbs' },
-            { name: '运行日志', size: st.run_logs_size, path: st.data_dir + '/run_logs' },
-            { name: '定时任务日志', size: st.cron_logs_size, path: st.data_dir + '/cron_logs' }
-        ], { key: 'ov-storage', pageSize: 6 });
-        html += '</div></div>';
-
         /* ---- AI 用量 + 运行环境 ---- */
         html += '<div class="adm-section">' + ADM.sectionHead('bi-activity', 'AI 用量与运行环境') + '<div class="adm-col-grid">';
         html += '<div class="adm-card"><dl class="adm-kv">';
@@ -76,6 +58,24 @@ ADM.modules.push({
         html += '<dt>psutil</dt><dd>' + (sys.psutil ? ADM.badge('已安装', 'ok') : ADM.badge('未安装', 'warn')) + '</dd>';
         html += '<dt>服务器时间</dt><dd>' + ADM.dt(sys.now) + '</dd>';
         html += '</dl></div>';
+        html += '</div></div>';
+
+        /* ---- 存储占用 ---- */
+        html += '<div class="adm-section">' + ADM.sectionHead('bi-hdd', '存储占用') + '<div class="adm-card">';
+        html += ADM.table([
+            { label: '位置', render: function (r) { return '<span class="adm-cell-strong">' + ADM.esc(r.name) + '</span>'; } },
+            { label: '占用', render: function (r) { return ADM.bytes(r.size); } },
+            { label: '路径', render: function (r) { return '<span class="adm-cell-mono" title="' + ADM.esc(r.path) + '">' + ADM.esc(r.path) + '</span>'; } }
+        ], [
+            { name: '数据总目录 data/', size: st.data_size, path: st.data_dir },
+            { name: '统一数据库 store.db', size: st.store_db, path: st.storage_dir },
+            { name: '文件索引 index.db', size: st.index_db, path: st.data_dir },
+            { name: '日志目录 logs/', size: st.logs_size, path: st.logs_dir },
+            { name: '回收站', size: st.trash_size, path: st.data_dir + '/.file_manager_trash' },
+            { name: '缩略图缓存', size: st.thumb_size, path: st.data_dir + '/.file_manager_thumbs' },
+            { name: '运行日志', size: st.run_logs_size, path: st.data_dir + '/run_logs' },
+            { name: '定时任务日志', size: st.cron_logs_size, path: st.data_dir + '/cron_logs' }
+        ], { key: 'ov-storage', pageSize: 6 });
         html += '</div></div>';
 
         /* ---- 最近动态 ---- */

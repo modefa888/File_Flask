@@ -16,7 +16,8 @@ from ...services.common.users import (
     # 单设备登录
     new_session_id, get_user, get_session_info, set_session, clear_session, check_session,
 )
-from ...services.common.auth_settings import registration_open
+from ...services.common.auth_settings import registration_open, get_policy, validate_signup
+from ...services.common.email_code import send_code as send_email_code, smtp_status
 
 
 _log = get_logger()
@@ -103,6 +104,7 @@ _FORCE_PW_PASS_PATHS = (CHANGE_PW_PATH, "/logout", "/login")
 #   预览 iframe 是 sandbox 不透明源，跨源请求带不上登录 Cookie，只能靠 token 做凭证
 #   （uuid 随机、30 分钟过期，只读，不会改动本地文件）。
 _PUBLIC_PATHS = ("/login", "/register", "/static", "/share/", "/n/", "/ws/", "/api/collab/",
+                 "/api/auth/email-code",
                  "/api/scraper/preview/", "/api/scraper/mirror/",
                  # 桌面悬浮胶囊（独立的 tkinter 进程）轮询 / 操作接口：
                  # 不走登录会话，改用 data/v2ray/float.token + 仅本机 IP 自行鉴权
@@ -491,21 +493,33 @@ def register():
         return render_template("register.html", closed=True,
                                error="注册功能已关闭，请使用已有账号登录，或联系管理员开通。"), 403
 
+    policy = get_policy()
     nxt = _safe_next()
     if request.method == "GET" and is_logged_in():
         return redirect(nxt or url_for("pages.index"))
     error = None
     username = ""
+    email = ""
+    invite_code = ""
     if request.method == "POST":
         username = (request.form.get("username") or "").strip()
         password = request.form.get("password") or ""
         confirm = request.form.get("confirm") or ""
+        email = (request.form.get("email") or "").strip()
+        invite_code = (request.form.get("invite_code") or "").strip()
+        email_code = (request.form.get("email_code") or "").strip()
+        if policy.get("username_use_email") and email:
+            username = email   # 邮箱即用户名：以邮箱为权威登录名，忽略表单里填写的用户名
         if password != confirm:
             error = "两次输入的密码不一致"
         elif username == config.AUTH_USERNAME:
             error = "该用户名已被占用"
         else:
-            err = create_user(username, password)
+            # 服务端权威校验：邮箱 / 验证码 / 用户名字符与长度 / 密码复杂度 / 邀请码
+            error = validate_signup(policy, username, password, email, invite_code, email_code)
+        if not error:
+            err = create_user(username, password,
+                              role=policy.get("default_role") or "member", email=email)
             if err:
                 error = err
             else:
@@ -525,7 +539,30 @@ def register():
                 resp = redirect(nxt or url_for("pages.index"))
                 resp.delete_cookie(KICK_COOKIE, path="/")
                 return resp
-    return render_template("register.html", error=error, username=username, next=nxt)
+    return render_template("register.html", error=error, username=username,
+                           email=email, invite_code=invite_code,
+                           policy=policy, next=nxt)
+
+
+@bp.route("/api/auth/email-code", methods=["POST"])
+def api_send_email_code():
+    """发送注册邮箱验证码（公开接口，仅当后台开启邮箱验证时可用）。
+
+    防滥用：同一邮箱 COOLDOWN 秒内只能发一次（见 email_code 服务）；
+    依赖通知模块的 SMTP 配置，未配置时明确报错。
+    """
+    from ...services.common.auth_settings import get_policy as _gp
+    policy = _gp()
+    if not registration_open():
+        return jsonify({"ok": False, "error": "注册功能已关闭"}), 403
+    if not policy.get("email_verify"):
+        return jsonify({"ok": False, "error": "当前未开启邮箱验证"}), 403
+    if not smtp_status().get("ready"):
+        return jsonify({"ok": False, "error": "管理员尚未配置 SMTP 邮件服务，无法发送验证码"}), 503
+    data = request.get_json(silent=True) or {}
+    email = (data.get("email") or "").strip()
+    ok, msg, wait = send_code(email)
+    return jsonify({"ok": ok, "error": "" if ok else msg, "wait": wait})
 
 
 @bp.route(CHANGE_PW_PATH, methods=["GET", "POST"])

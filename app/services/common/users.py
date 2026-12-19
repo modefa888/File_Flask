@@ -24,8 +24,9 @@ from .store_db import store_conn, store_tx, register_backend_switch_hook
 
 _log = get_logger()
 
-_USERNAME_RE = re.compile(r"^[A-Za-z0-9_\u4e00-\u9fa5]{2,32}$")
-_MIN_PASSWORD_LEN = 6
+# 兜底校验放宽到策略允许的最大范围；注册页的精确要求由 auth_settings 校验
+_USERNAME_RE = re.compile(r"^[A-Za-z0-9_@.\-\u4e00-\u9fa5]{1,64}$")
+_MIN_PASSWORD_LEN = 4
 
 _lock = threading.Lock()
 _table_ready = False
@@ -81,6 +82,8 @@ def _ensure_table():
                 ("sess_at", "INTEGER NOT NULL DEFAULT 0"),
                 ("sess_ua", "TEXT NOT NULL DEFAULT ''"),
                 ("sess_ip", "TEXT NOT NULL DEFAULT ''"),
+                # email：注册策略可要求收集邮箱；老库补列，默认空
+                ("email", "TEXT NOT NULL DEFAULT ''"),
             ):
                 if col in cols:
                     continue
@@ -157,11 +160,35 @@ def user_exists(username: str) -> bool:
         conn.close()
 
 
-def create_user(username: str, password: str, role: str = "member"):
-    """注册新用户。成功返回 None；参数不合法返回错误信息字符串。"""
+def email_exists(email: str, exclude_username: str = None) -> bool:
+    """邮箱是否已被占用（大小写不敏感；排除指定账号用于后续更新场景）。"""
+    email = (email or "").strip()
+    if not email:
+        return False
+    _ensure_table()
+    conn = _conn()
+    try:
+        if exclude_username:
+            row = conn.execute(
+                "SELECT 1 FROM users WHERE lower(email)=lower(?) AND username<>?",
+                (email, exclude_username)).fetchone()
+        else:
+            row = conn.execute(
+                "SELECT 1 FROM users WHERE lower(email)=lower(?)", (email,)).fetchone()
+        return row is not None
+    finally:
+        conn.close()
+
+
+def create_user(username: str, password: str, role: str = "member", email: str = ""):
+    """注册新用户。成功返回 None；参数不合法返回错误信息字符串。
+
+    用户名 / 密码的基础校验保留作为兜底（后台建号也走这里）；
+    注册页的额外要求（邮箱、自定义长度、复杂度、邀请码）由 auth_settings 统一校验。
+    """
     username = (username or "").strip()
     if not _USERNAME_RE.match(username):
-        return "用户名需为 2-32 位中文、字母、数字或下划线"
+        return "用户名需为 1-64 位中文、字母、数字、下划线或邮箱地址"
     if len(password or "") < _MIN_PASSWORD_LEN:
         return f"密码至少 {_MIN_PASSWORD_LEN} 位"
     if role not in ("admin", "member"):
@@ -173,8 +200,9 @@ def create_user(username: str, password: str, role: str = "member"):
         ).fetchone():
             return "该用户名已被注册"
         conn.execute(
-            "INSERT INTO users (username, pw_hash, role, created) VALUES (?, ?, ?, ?)",
-            (username, generate_password_hash(password), role, int(time.time())),
+            "INSERT INTO users (username, pw_hash, role, created, email) VALUES (?, ?, ?, ?, ?)",
+            (username, generate_password_hash(password), role, int(time.time()),
+             (email or "").strip()),
         )
     _log.info("注册新用户: %s (role=%s)", username, role)
     return None

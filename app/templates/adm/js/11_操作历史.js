@@ -191,7 +191,7 @@ async function refreshHistory(el) {
 
     /* ---- 历史总览 ---- */
     var cards = '<div class="adm-section">' + ADM.sectionHead('bi-graph-up', '历史总览',
-        '<span class="adm-hint">数据来源：store.db（delete_history / archive_history）</span>') + '<div class="adm-stat-grid">';
+        '<span class="adm-hint">' + ADM.sourceHint('delete_history / archive_history') + '</span>') + '<div class="adm-stat-grid">';
     cards += ADM.stat('bi-trash', '删除记录', delTotal, '删除历史与回收站条目');
     cards += ADM.stat('bi-file-zip', '压缩记录', arcTotal, '压缩 / 解压操作记录');
     cards += ADM.stat('bi-journal-text', '操作日志', opStats.total || 0,

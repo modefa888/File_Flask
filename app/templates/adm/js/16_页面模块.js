@@ -44,7 +44,7 @@ ADM.modules.push({
 
             /* ---- 汇总统计 ---- */
             html += '<div class="adm-section">' + ADM.sectionHead('bi-window-stack', '页面总览',
-                '<span class="adm-hint">页面总数 <b>' + (sum.total || 0) + '</b> · 数据来源：store.db（接口登记表）</span>') +
+                '<span class="adm-hint">页面总数 <b>' + (sum.total || 0) + '</b> · ' + ADM.sourceHint('接口登记表') + '</span>') +
                 '<div class="adm-stat-grid">';
             (sum.levels || []).forEach(function (lv) {
                 html += ADM.stat('bi-' + (lv.id === 'public' ? 'unlock' : (lv.id === 'member' ? 'people' : 'shield-lock')),

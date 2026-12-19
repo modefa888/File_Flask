@@ -57,7 +57,7 @@ async function refreshCron(el) {
     ];
     /* ---- 定时任务总览 ---- */
     var html = '<div class="adm-section">' + ADM.sectionHead('bi-graph-up', '任务总览',
-        '<span class="adm-hint">数据来源：store.db（cron_tasks / cron_runs）</span>') + '<div class="adm-stat-grid">';
+        '<span class="adm-hint">' + ADM.sourceHint('cron_tasks / cron_runs') + '</span>') + '<div class="adm-stat-grid">';
     html += ADM.stat('bi-clock-history', '任务总数', sum.total || 0,
         '已启用 ' + (sum.enabled || 0) + ' · 运行中 ' + (sum.running || 0));
     html += ADM.stat('bi-toggle-on', '已启用', sum.enabled || 0, '按 cron 计划自动执行');

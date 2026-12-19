@@ -76,8 +76,10 @@ def admin_page():
         # 非管理员（协作者）误入：回到受限协作页
         _log.info("GET /admin 被拒绝（非管理员）")
         return redirect("/collab")
+    from ...services.common.store_db import source_label
     _log.info("GET /admin")
-    return _render_page("adm/admin.html", username=current_username())
+    return _render_page("adm/admin.html", username=current_username(),
+                        source_label=source_label())
 
 
 # --------------------------------------------------------------------------- 概览
@@ -336,10 +338,32 @@ def api_tokens_scopes():
     return _ok({"id": tid, "scopes": scopes})
 
 
-# --------------------------------------------------------------------------- 系统设置（注册开关）
+# --------------------------------------------------------------------------- 注册设置
+@bp.route("/api/adm/settings/register-policy")
+def api_get_register_policy():
+    """读取注册策略（总开关 + 邮箱 / 用户名 / 密码 / 邀请码要求）。"""
+    from ...services.common.auth_settings import get_policy
+    from ...services.common.email_code import smtp_status
+    data = get_policy()
+    data["smtp"] = smtp_status()   # 供后台提示 SMTP 是否已配置（不含密码）
+    return _ok(data)
+
+
+@bp.route("/api/adm/settings/register-policy", methods=["POST"])
+def api_set_register_policy():
+    """保存注册策略（store_meta 持久化，不重启生效）。"""
+    from ...services.common.auth_settings import save_policy
+    data = request.get_json(silent=True) or {}
+    policy = save_policy(data)
+    _log.info("注册策略已更新: enabled=%s email=%s invite=%s",
+              policy.get("enabled"), policy.get("email_mode"),
+              "设置" if policy.get("invite_code") else "无")
+    return _ok(policy)
+
+
 @bp.route("/api/adm/settings/register-open", methods=["POST"])
 def api_set_register_open():
-    """切换「是否允许前端自助注册」开关（store_meta 持久化，不重启生效）。"""
+    """切换「是否允许前端自助注册」开关（保留兼容；store_meta 持久化，不重启生效）。"""
     from ...services.common.auth_settings import set_registration_open
     data = request.get_json(silent=True) or {}
     on = bool(data.get("open"))

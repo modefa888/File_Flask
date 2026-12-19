@@ -201,6 +201,17 @@ function trRender(el, d) {
             '</div>') +
         '</div></div>';
 
+    /* ---- 请求配置（后端 overview 已下发，原界面未展示） ---- */
+    var tcCfg = d.config || {};
+    infoHtml += '<div class="adm-section">' + ADM.sectionHead('bi-sliders2', '请求配置',
+        '<span class="adm-hint">后端下发的全局请求参数（只读）</span>') +
+        '<div class="adm-card"><dl class="adm-kv">' +
+        '<dt>请求超时</dt><dd>' + ADM.esc(tcCfg.timeout || '-') + ' 秒</dd>' +
+        '<dt>出站代理</dt><dd><span class="adm-cell-mono" title="' + ADM.esc(tcCfg.proxy || '') + '">' +
+        ADM.esc(tcCfg.proxy || '未配置（走系统默认）') + '</span></dd>' +
+        '<dt>当前账号 UID</dt><dd><span class="adm-cell-mono">' + ADM.esc(tcCfg.current_uid || '-') + '</span></dd>' +
+        '</dl></div></div>';
+
     /* ---- 最近 14 天签到日历（Tab：签到记录），按账号逐行展示 ---- */
     var calHtml = '<div class="adm-section">' + ADM.sectionHead('bi-calendar3', '各账号签到情况 · 最近 14 天',
         '<span class="adm-hint">每个账号一行 · 点格子可在下方记录表筛选该账号</span>') +
@@ -821,10 +832,13 @@ function trBind(el, d) {
                 });
             }
             if (r && r.error) throw new Error(r.error);
-            ADM.toast(task
-                ? (task.enabled ? '定时签到已关闭' : '定时签到已开启')
-                : '定时签到已开启（每 6 小时，静默运行）', 'ok');
-            await trRefresh(el);
+            var nowOn = task ? !task.enabled : true;
+            ADM.toast(nowOn ? '定时签到已开启' : '定时签到已关闭', 'ok');
+            // 局部更新按钮，不整页重绘
+            if (d.trCron) d.trCron.enabled = nowOn;
+            else d.trCron = { enabled: nowOn };
+            auto.className = 'adm-btn sm ' + (nowOn ? 'primary' : 'ghost');
+            auto.innerHTML = '<i class="bi bi-clock-history"></i> ' + (nowOn ? '定时签到：已开启' : '定时签到：已关闭');
         } catch (e) {
             ADM.toast((e && e.message) || String(e), 'err');
             auto.disabled = false;

@@ -36,7 +36,7 @@ ADM.modules.push({
 
             /* ---- 汇总统计 ---- */
             html += '<div class="adm-section">' + ADM.sectionHead('bi-diagram-3', '接口总览',
-                '<span class="adm-hint">接口总数 <b>' + (sum.total || 0) + '</b> · 数据来源：store.db（接口登记表）</span>') +
+                '<span class="adm-hint">接口总数 <b>' + (sum.total || 0) + '</b> · ' + ADM.sourceHint('接口登记表') + '</span>') +
                 '<div class="adm-stat-grid">';
             (sum.levels || []).forEach(function (lv) {
                 html += ADM.stat('bi-' + (lv.id === 'public' ? 'unlock' : (lv.id === 'member' ? 'people' : 'shield-lock')),
@@ -81,7 +81,7 @@ ADM.modules.push({
                 '<div class="adm-hint" style="margin-top:10px">' +
                 '「编辑」可改说明与访问级别（留空恢复默认）；「停用」后所有角色都无法访问（接口返回 403）。' +
                 '「测试」会在悬浮框里以当前登录会话向该接口发一次真实请求，可填路径 / 查询参数与请求体。' +
-                '「请求次数」为累计调用量（含成功与失败，统计在 store.db 的 api_stats 表，后台每数秒批量落库）。' +
+                '「请求次数」为累计调用量（含成功与失败，统计在 ' + ADM.sourceLabel + ' 的 api_stats 表，后台每数秒批量落库）。' +
                 '登录入口、静态资源与后台管理接口为受保护接口，不允许停用或改权限。<b>同步接口</b>会从代码路由刷新登记表：' +
                 '新增路由自动登记、已移除的路由标记为「已失效」。' +
                 '<b>点击表头</b>可按该列排序（再点一次切换升 / 降序）。点击任意一行可查看完整信息。' +

@@ -193,6 +193,8 @@ async function refreshNotify(el) {
     NOTIFY.cronTotal = (rec && rec.total != null) ? rec.total : NOTIFY.cronRecords.length;
     NOTIFY.aiTotal = null;
     try { NOTIFY.aiTotal = (await ADM.api('/api/ai/notify/history?page=1&page_size=1')).total; } catch (e) { }
+    NOTIFY.dlTotal = null;
+    try { NOTIFY.dlTotal = (await ADM.api('/api/dl/notify/history?page=1&page_size=1')).total; } catch (e) { }
     renderNotify(el);
 }
 
@@ -220,7 +222,8 @@ function renderNotify(el) {
     var cr = (NOTIFY.cron && NOTIFY.cron.notify) || {};
     var cev = cr.events || {}, cch = cr.channels || {};
     var cdesk = cr.desktop || {}, cmail = cr.email || {}, ctg = cr.telegram || {};
-    var cding = cr.dingtalk || {}, cpp = cr.pushplus || {}, ctpl = cr.template || {};
+    var cding = cr.dingtalk || {}, cpp = cr.pushplus || {}, ctpl = cr.template || {}, cweb = cr.web || {};
+    var smtpTest = smtp.test_recipient || '';
 
     /* ---- 1. 基础设置 ---- */
     var basic =
@@ -245,8 +248,7 @@ function renderNotify(el) {
         }) +
         ADM.fieldHtml({ name: 'nf_summary', label: '回复摘要截断字数', type: 'number', value: cfg.summary_max_chars || 0 }) +
         ADM.fieldHtml({ name: 'nf_query', label: '提问截断字数', type: 'number', value: cfg.query_max_chars || 0 }) +
-        '<div class="adm-btn-row">' + nfBtn('保存基础设置', 'data-nsave', 'basic', true) +
-        nfBtn('测试桌面通知', 'data-ntest', 'desktop') + nfBtn('测试全部', 'data-ntest', 'all') + '</div>';
+        '<div class="adm-btn-row">' + nfBtn('测试桌面通知', 'data-ntest', 'desktop') + nfBtn('测试全部', 'data-ntest', 'all') + '</div>';
 
     /* ---- 2. 桌面通知 ---- */
     var desktop =
@@ -255,8 +257,7 @@ function renderNotify(el) {
         nfSw('nf_sound', '播放提示音', desk.sound !== false) +
         ADM.fieldHtml({ name: 'nf_soundname', label: '提示音名称', value: desk.sound_name || '', hint: '留空 = 系统默认（Windows 如 SystemExclamation / macOS 如 Glass）' }) +
         ADM.fieldHtml({ name: 'nf_timeout', label: '显示时长（毫秒）', type: 'number', value: desk.timeout_ms || 5000 }) +
-        '<div class="adm-btn-row">' + nfBtn('保存桌面通知', 'data-nsave', 'desktop', true) +
-        nfBtn('测试桌面通知', 'data-ntest', 'desktop') + '</div>' +
+        '<div class="adm-btn-row">' + nfBtn('测试桌面通知', 'data-ntest', 'desktop') + '</div>' +
         '<div class="adm-hint" style="margin-top:10px">桌面通知在「跑本服务的这台机器」上弹出（Windows / macOS / Linux 均已适配，通知不可用时回退为浏览器页面提示）。</div>';
 
     /* ---- 3. 邮件 SMTP ---- */
@@ -274,9 +275,9 @@ function renderNotify(el) {
         ADM.fieldHtml({ name: 'nf_smtp_pwd', label: '授权码 / 密码', value: smtp.password || '', hint: '保持原样 = 不修改' }) +
         ADM.fieldHtml({ name: 'nf_smtp_from', label: '发件人地址', value: smtp.from_addr || '', hint: '留空 = 使用账号' }) +
         ADM.fieldHtml({ name: 'nf_smtp_to', label: '收件人', value: smtp.to || '', placeholder: '多个用逗号分隔' }) +
+        ADM.fieldHtml({ name: 'nf_smtp_testto', label: '测试邮件收件人', value: smtpTest, placeholder: '留空 = 用上面的收件人', hint: '仅「测试邮件」使用，日常通知不受影响。' }) +
         ADM.fieldHtml({ name: 'nf_smtp_prefix', label: '邮件主题前缀', value: smtp.subject_prefix || '' }) +
-        '<div class="adm-btn-row">' + nfBtn('保存邮件配置', 'data-nsave', 'email', true) +
-        nfBtn('测试邮件', 'data-ntest', 'email') + '</div>';
+        '<div class="adm-btn-row">' + nfBtn('测试邮件', 'data-ntest', 'email') + '</div>';
 
     /* ---- 4. Telegram ---- */
     var telegram =
@@ -287,8 +288,7 @@ function renderNotify(el) {
         nfSw('nf_tg_silent', '静默发送（不响铃）', tg.disable_notification) +
         ADM.fieldHtml({ name: 'nf_tg_api', label: 'API 地址', value: tg.api_base || 'https://api.telegram.org' }) +
         ADM.fieldHtml({ name: 'nf_tg_proxy', label: '专属代理', value: tg.proxy || '', placeholder: '如 http://127.0.0.1:7890' }) +
-        '<div class="adm-btn-row">' + nfBtn('保存 Telegram', 'data-nsave', 'tg', true) +
-        nfBtn('测试 Telegram', 'data-ntest', 'telegram') + '</div>';
+        '<div class="adm-btn-row">' + nfBtn('测试 Telegram', 'data-ntest', 'telegram') + '</div>';
 
     /* ---- 5. 定时任务通知（内部用子 Tab 分组配置） ---- */
     var cronRecs = NOTIFY.cronRecords || [];
@@ -312,6 +312,7 @@ function renderNotify(el) {
                     '<label class="adm-switch"><input type="checkbox" id="cn_ch_dingtalk"' + (cch.dingtalk ? ' checked' : '') + '> 钉钉机器人</label>' +
                     '<label class="adm-switch"><input type="checkbox" id="cn_ch_telegram"' + (cch.telegram ? ' checked' : '') + '> Telegram</label>' +
                     '<label class="adm-switch"><input type="checkbox" id="cn_ch_pushplus"' + (cch.pushplus ? ' checked' : '') + '> PushPlus（微信）</label>' +
+                    '<label class="adm-switch"><input type="checkbox" id="cn_ch_web"' + (cch.web ? ' checked' : '') + '> 网页通知</label>' +
                     '</div>' +
                     nfSub('通知模板') +
                     nfTplPresetRow(NF_CRON_PRESETS, 'data-cpreset') +
@@ -319,7 +320,12 @@ function renderNotify(el) {
                     nfTplPreview('nfCron') +
                     ADM.fieldHtml({ name: 'cn_tpl_title', label: '标题模板', value: ctpl.title || '' }) +
                     nfTplVarChips(NF_CRON_VARS, 'data-cvar') +
-                    ADM.fieldHtml({ name: 'cn_tpl_body', label: '正文模板', type: 'textarea', value: ctpl.body || '', hint: '支持换行；钉钉 / PushPlus 等渠道按纯文本发送。' })
+                    ADM.fieldHtml({ name: 'cn_tpl_body', label: '正文模板', type: 'textarea', value: ctpl.body || '', hint: '支持换行；钉钉 / PushPlus 等渠道按纯文本发送。' }) +
+                    nfSub('运行日志与记录保留') +
+                    '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">' +
+                    ADM.fieldHtml({ name: 'cn_log_days', label: '日志保留天数', type: 'number', value: (NOTIFY.cron && NOTIFY.cron.log_days) || 0, hint: '0 = 永久保留' }) +
+                    ADM.fieldHtml({ name: 'cn_keep_runs', label: '每任务保留记录数', type: 'number', value: (NOTIFY.cron && NOTIFY.cron.keep_runs) || 50 }) +
+                    '</div>'
             },
             {
                 id: 'desk', name: '桌面', icon: 'bi-display',
@@ -370,13 +376,26 @@ function renderNotify(el) {
                     nfSub('PushPlus（微信推送）') +
                     ADM.fieldHtml({ name: 'cn_pp_token', label: 'Token', value: cpp.token || '', hint: 'www.pushplus.plus 的推送 token；保持原样 = 不修改' }) +
                     ADM.fieldHtml({ name: 'cn_pp_topic', label: '群组编码', value: cpp.topic || '', hint: '留空 = 发给自己' })
+            },
+            {
+                id: 'web', name: '网页通知', icon: 'bi-browser-chrome',
+                content:
+                    nfSub('网页通知（写库 + 生成渲染页，每个任务独立地址）') +
+                    ADM.fieldHtml({ name: 'cn_web_base', label: '站点地址', value: cweb.base_url || '', placeholder: '如 http://192.168.1.10:5001', hint: '留空 = 自动推断；其它渠道正文末尾的入口链接也用它。' }) +
+                    ADM.fieldHtml({ name: 'cn_web_retention', label: '通知保留天数', type: 'number', value: cweb.retention_days || 7, hint: '到期后自动清理（1 - 365 天）。' }) +
+                    nfSw('cn_web_link', '其它渠道正文末尾附加入口', cweb.link_enabled !== false) +
+                    ADM.fieldHtml({ name: 'cn_web_link_text', label: '入口文字', value: cweb.link_text || '网页通知' }) +
+                    ADM.fieldHtml({ name: 'cn_web_link_url', label: '固定跳转地址', value: cweb.link_url || '', hint: '留空 = 跳转到该任务自己的 /n/<令牌> 页面。' }) +
+                    '<div class="adm-btn-row" style="margin-top:12px">' + nfBtn('测试网页通知', 'data-ctest', 'web') + '</div>' +
+                    '<div class="adm-hint" style="margin-top:10px">网页通知需要上面的「网页通知」渠道开关打开；需在「基础」页签勾选。</div>'
             }
         ], { key: 'cron-notify-tabs' }) +
-        '<div class="adm-btn-row" style="margin-top:12px">' + nfBtn('保存定时任务通知', 'data-csave', '1', true) + '</div>' +
+        '<div class="adm-hint" style="margin-top:12px"><i class="bi bi-check2-circle"></i> 修改后自动保存</div>' +
         '<div class="adm-btn-row" style="margin:10px 0 4px">' +
         nfBtn('测试全部', 'data-ctest', 'all') + nfBtn('桌面', 'data-ctest', 'desktop') +
         nfBtn('邮件', 'data-ctest', 'email') + nfBtn('Telegram', 'data-ctest', 'telegram') +
-        nfBtn('钉钉', 'data-ctest', 'dingtalk') + nfBtn('PushPlus', 'data-ctest', 'pushplus') + '</div>';
+        nfBtn('钉钉', 'data-ctest', 'dingtalk') + nfBtn('PushPlus', 'data-ctest', 'pushplus') +
+        nfBtn('网页', 'data-ctest', 'web') + '</div>';
 
     /* ---- 6. 通知历史（内部再用 Tab 区分两类记录，均为服务端搜索 + 分页） ---- */
     var history =
@@ -390,6 +409,19 @@ function renderNotify(el) {
                         key: 'notify-history',
                         fetch: function (p) {
                             return ADM.api('/api/ai/notify/history?q=' + encodeURIComponent(p.q) +
+                                '&page=' + p.page + '&page_size=' + p.size);
+                        }
+                    })
+            },
+            {
+                id: 'download', name: '下载通知', icon: 'bi-download',
+                content: '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">' +
+                    '<div class="adm-hint">文件下载完成 / 失败触发的通知记录（独立于 AI 与定时任务）</div>' +
+                    nfBtn('清空通知历史', 'data-ndclear', '1', false) + '</div>' +
+                    ADM.servTable(notifyHistoryCols(), {
+                        key: 'dl-notify-history',
+                        fetch: function (p) {
+                            return ADM.api('/api/dl/notify/history?q=' + encodeURIComponent(p.q) +
                                 '&page=' + p.page + '&page_size=' + p.size);
                         }
                     })
@@ -416,7 +448,7 @@ function renderNotify(el) {
     var chOn = Object.keys(chans).filter(function (k) { return chans[k]; }).length;
     var scopeText = { both: 'AI 助手 + 智能体', chat: '仅 AI 助手对话', agent: '仅 AI 智能体' }[cfg.scope || 'both'] || '-';
     var cards = '<div class="adm-section">' + ADM.sectionHead('bi-graph-up', '通知总览',
-        '<span class="adm-hint">数据来源：通知配置与 store.db（notify_history 等）</span>') + '<div class="adm-stat-grid">';
+        '<span class="adm-hint">' + ADM.sourceHint('notify_history 等 · 通知配置') + '</span>') + '<div class="adm-stat-grid">';
     cards += ADM.stat('bi-bell', '通知功能', cfg.enabled ? '已启用' : '未启用',
         '通知范围：' + scopeText);
     cards += ADM.stat('bi-hdd-network', '启用通道', chOn + ' / ' + chAll, '桌面 / 邮件 / Telegram 等');
@@ -424,6 +456,8 @@ function renderNotify(el) {
         '助手 / 智能体触发的通知');
     cards += ADM.stat('bi-clock-history', '任务通知记录', (NOTIFY.cronTotal != null ? NOTIFY.cronTotal : '-') + ' 条',
         '定时任务失败 / 超时等触发');
+    cards += ADM.stat('bi-download', '下载通知记录', (NOTIFY.dlTotal != null ? NOTIFY.dlTotal : '-') + ' 条',
+        '文件下载完成 / 失败触发');
     cards += '</div></div>';
 
     var html = cards + ADM.tabs([
@@ -474,6 +508,15 @@ function bindNotify(el) {
             await refreshNotify(el);
         });
     });
+    el.querySelectorAll('[data-ndclear]').forEach(function (b) {
+        b.addEventListener('click', async function () {
+            var ok = await ADM.confirm('清空下载通知', '确认清空下载通知记录？不影响 AI 与定时任务通知。', '清空');
+            if (!ok) return;
+            await ADM.api('/api/dl/notify/history', { method: 'DELETE' });
+            ADM.toast('已清空', 'ok');
+            await refreshNotify(el);
+        });
+    });
 
     /* ---- 通知模板：快速预设 / 变量胶囊 / 效果预览 ---- */
     /* AI 通知模板（基础设置） */
@@ -513,9 +556,41 @@ function bindNotify(el) {
     /* 初始预览 */
     nfAiPreviewRefresh(el);
     nfCronPreviewRefresh(el);
+
+    /* ---- 字段变更自动保存：按分区绑定，成功后不重绘页面 ---- */
+    var sections = [
+        { key: 'basic', ids: ['nfEnabled'], names: ['nf_scope', 'nf_chat', 'nf_agent', 'nf_body', 'nf_summary', 'nf_query'] },
+        { key: 'desktop', ids: ['nf_desktop', 'nf_sound'], names: ['nf_app', 'nf_soundname', 'nf_timeout'] },
+        { key: 'email', ids: ['nf_smtp'], names: ['nf_smtp_host', 'nf_smtp_port', 'nf_smtp_sec', 'nf_smtp_user', 'nf_smtp_pwd', 'nf_smtp_from', 'nf_smtp_to', 'nf_smtp_testto', 'nf_smtp_prefix'] },
+        { key: 'tg', ids: ['nf_tg', 'nf_tg_silent'], names: ['nf_tg_token', 'nf_tg_chat', 'nf_tg_thread', 'nf_tg_api', 'nf_tg_proxy'] }
+    ];
+    var cronIds = ['cn_enabled', 'cn_ev_fail', 'cn_ev_timeout', 'cn_ev_retry', 'cn_ev_success',
+        'cn_ch_desktop', 'cn_ch_email', 'cn_ch_dingtalk', 'cn_ch_telegram', 'cn_ch_pushplus', 'cn_ch_web',
+        'cn_desk_global', 'cn_desk_sound', 'cn_mail_global', 'cn_tg_global', 'cn_web_link'];
+    var cronNames = ['cn_desk_app', 'cn_mail_host', 'cn_mail_port', 'cn_mail_sec', 'cn_mail_user',
+        'cn_mail_pwd', 'cn_mail_from', 'cn_mail_to', 'cn_tg_token', 'cn_tg_chat', 'cn_tg_api', 'cn_tg_proxy',
+        'cn_ding_webhook', 'cn_ding_secret', 'cn_pp_token', 'cn_pp_topic', 'cn_web_base', 'cn_web_retention',
+        'cn_web_link_text', 'cn_web_link_url', 'cn_tpl_title', 'cn_tpl_body', 'cn_log_days', 'cn_keep_runs'];
+    var saving = {};
+    sections.forEach(function (sec) {
+        var sel = sec.ids.map(function (id) { return '#' + id; })
+            .concat(sec.names.map(function (n) { return '[name="' + n + '"]'; })).join(',');
+        ADM.autoFields(el, sel, function () {
+            if (saving[sec.key]) return;
+            saving[sec.key] = true;
+            saveGlobalSection(el, sec.key, null, true).then(function () { saving[sec.key] = false; });
+        });
+    });
+    var cronSel = cronIds.map(function (id) { return '#' + id; })
+        .concat(cronNames.map(function (n) { return '[name="' + n + '"]'; })).join(',');
+    ADM.autoFields(el, cronSel, function () {
+        if (saving.cron) return;
+        saving.cron = true;
+        saveCronNotify(el, null).then(function () { saving.cron = false; });
+    });
 }
 
-async function saveGlobalSection(el, section, btn) {
+async function saveGlobalSection(el, section, btn, silent) {
     var body;
     if (section === 'basic') {
         body = {
@@ -546,6 +621,7 @@ async function saveGlobalSection(el, section, btn) {
                 username: nfVal(el, 'nf_smtp_user'),
                 from_addr: nfVal(el, 'nf_smtp_from'),
                 to: nfVal(el, 'nf_smtp_to'),
+                test_recipient: nfVal(el, 'nf_smtp_testto'),
                 subject_prefix: nfVal(el, 'nf_smtp_prefix')
             }
         };
@@ -567,15 +643,38 @@ async function saveGlobalSection(el, section, btn) {
     } else {
         return;
     }
-    btn.disabled = true;
+    if (btn) btn.disabled = true;
     try {
         await ADM.api('/api/ai/notify', { method: 'POST', body: body });
-        ADM.toast('已保存', 'ok');
-        await refreshNotify(el);
+        ADM.toast(silent ? '已自动保存' : '已保存', 'ok');
+        if (silent) {
+            // 不重绘：更新内存配置与总览统计卡
+            NOTIFY.global = Object.assign({}, NOTIFY.global || {}, body);
+            patchNotifyStats(el);
+        } else {
+            await refreshNotify(el);
+        }
     } catch (e) {
         ADM.toast(e.message, 'err');
     } finally {
-        btn.disabled = false;
+        if (btn) btn.disabled = false;
+    }
+}
+
+/* 局部更新通知总览统计卡，替代整页 refreshNotify() */
+function patchNotifyStats(el) {
+    var cfg = NOTIFY.global || {};
+    var chans = cfg.channels || {};
+    var chAll = Object.keys(chans).length;
+    var chOn = Object.keys(chans).filter(function (k) { return chans[k]; }).length;
+    var scopeText = { both: 'AI 助手 + 智能体', chat: '仅 AI 助手对话', agent: '仅 AI 智能体' }[cfg.scope || 'both'] || '-';
+    var stats = el.querySelectorAll('.adm-stat');
+    if (stats[0]) {
+        var v0 = stats[0].querySelector('.adm-stat-val'); if (v0) v0.textContent = cfg.enabled ? '已启用' : '未启用';
+        var s0 = stats[0].querySelector('.adm-stat-sub'); if (s0) s0.textContent = '通知范围：' + scopeText;
+    }
+    if (stats[1]) {
+        var v1 = stats[1].querySelector('.adm-stat-val'); if (v1) v1.textContent = chOn + ' / ' + chAll;
     }
 }
 
@@ -602,7 +701,7 @@ async function saveCronNotify(el, btn) {
             channels: {
                 desktop: nfChk(el, 'cn_ch_desktop'), email: nfChk(el, 'cn_ch_email'),
                 dingtalk: nfChk(el, 'cn_ch_dingtalk'), telegram: nfChk(el, 'cn_ch_telegram'),
-                pushplus: nfChk(el, 'cn_ch_pushplus')
+                pushplus: nfChk(el, 'cn_ch_pushplus'), web: nfChk(el, 'cn_ch_web')
             },
             desktop: {
                 use_global: nfChk(el, 'cn_desk_global'),
@@ -621,18 +720,26 @@ async function saveCronNotify(el, btn) {
             },
             dingtalk: { webhook: nfVal(el, 'cn_ding_webhook'), secret: nfVal(el, 'cn_ding_secret') },
             pushplus: { token: nfVal(el, 'cn_pp_token'), topic: nfVal(el, 'cn_pp_topic') },
+            web: {
+                base_url: nfVal(el, 'cn_web_base'), retention_days: Number(nfVal(el, 'cn_web_retention') || 7),
+                link_enabled: nfChk(el, 'cn_web_link'), link_text: nfVal(el, 'cn_web_link_text'),
+                link_url: nfVal(el, 'cn_web_link_url')
+            },
             template: { title: nfVal(el, 'cn_tpl_title'), body: nfVal(el, 'cn_tpl_body') }
-        }
+        },
+        log_days: Number(nfVal(el, 'cn_log_days') || 0),
+        keep_runs: Number(nfVal(el, 'cn_keep_runs') || 50)
     };
-    btn.disabled = true;
+    if (btn) btn.disabled = true;
     try {
         await ADM.api('/api/cron/settings', { method: 'POST', body: body });
-        ADM.toast('定时任务通知配置已保存', 'ok');
-        await refreshNotify(el);
+        ADM.toast('定时任务通知配置已自动保存', 'ok');
+        // 不重绘：定时通知配置不影响总览统计卡数值，无需 refreshNotify
+        NOTIFY.cron = Object.assign({}, NOTIFY.cron || {}, body);
     } catch (e) {
         ADM.toast(e.message, 'err');
     } finally {
-        btn.disabled = false;
+        if (btn) btn.disabled = false;
     }
 }
 

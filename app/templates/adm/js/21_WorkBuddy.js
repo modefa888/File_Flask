@@ -1096,10 +1096,13 @@ function wbBind(el, d) {
                 });
             }
             if (r && r.error) throw new Error(r.error);
-            ADM.toast(task
-                ? (task.enabled ? '定时签到已关闭' : '定时签到已开启')
-                : '定时签到已开启（每 6 小时，静默运行）', 'ok');
-            await wbRefresh(el);
+            var nowOn = task ? !task.enabled : true;
+            ADM.toast(nowOn ? '定时签到已开启' : '定时签到已关闭', 'ok');
+            // 局部更新按钮，不整页重绘
+            if (d.wbCron) d.wbCron.enabled = nowOn;
+            else d.wbCron = { enabled: nowOn };
+            auto.className = 'adm-btn sm ' + (nowOn ? 'primary' : 'ghost');
+            auto.innerHTML = '<i class="bi bi-clock-history"></i> ' + (nowOn ? '定时签到：已开启' : '定时签到：已关闭');
         } catch (e) {
             ADM.toast((e && e.message) || String(e), 'err');
             auto.disabled = false;

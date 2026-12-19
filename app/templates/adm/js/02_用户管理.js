@@ -79,7 +79,7 @@ async function refreshUsers(el) {
     ];
     /* ---- 用户总览（样式与接口模块的「接口总览」一致） ---- */
     var html = '<div class="adm-section">' + ADM.sectionHead('bi-graph-up', '用户总览',
-        '<span class="adm-hint">数据来源：store.db（users 表）</span>') + '<div class="adm-stat-grid">';
+        '<span class="adm-hint">' + ADM.sourceHint('users 表') + '</span>') + '<div class="adm-stat-grid">';
     html += ADM.stat('bi-people', '用户总数', sum.total || 0,
         '管理员 ' + (sum.admins || 0) + ' · 协作者 ' + (sum.members || 0));
     html += ADM.stat('bi-person-badge', '管理员', sum.admins || 0, '全部权限（含后台管理）');

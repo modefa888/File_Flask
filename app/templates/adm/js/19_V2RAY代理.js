@@ -120,16 +120,86 @@ function v2admRender(el, st, nd, sb) {
             '<button class="adm-btn sm" data-v2act="pass-copy" title="复制密码"><i class="bi bi-clipboard"></i></button>' +
             '<button class="adm-btn sm" data-v2act="gen-auth" title="随机生成一组账号密码"><i class="bi bi-magic"></i> 自动生成</button>' +
             '</div>' +
-            '<button class="adm-btn primary" data-v2act="save-settings"><i class="bi bi-check-lg"></i> 保存设置</button>' +
-            '</div>' +
-            '<div class="adm-hint" style="margin-top:10px">修改后点「保存设置」；端口 / 认证变更在下次连接时生效。监听 0.0.0.0（局域网可用）时后端会强制启用账号认证。</div>' +
-            '</div>' }
+            '<div class="adm-hint" style="margin-top:10px"><i class="bi bi-check2-circle"></i> 修改后自动保存；端口 / 认证变更在下次连接时生效。监听 0.0.0.0（局域网可用）时后端会强制启用账号认证。</div>' +
+            '</div>' },
+        { id: 'advanced', name: '内核与高级', icon: 'bi-hdd-stack', content: v2admAdvancedHtml(st, sst) }
     ], { key: 'v2adm-main' });
 
     el.innerHTML = html;
     v2admBind(el, st, nd, sb, subCount);
     ADM.mountTables(el);
     ADM.mountTabs(el);
+}
+
+/* ---------------- 内核与高级：只读展示后端已下发但主界面未展示的配置 / 状态 ---------------- */
+function v2admAdvancedHtml(st, sst) {
+    function kv(pairs) {
+        var h = '<dl class="adm-kv">';
+        pairs.forEach(function (p) { h += '<dt>' + ADM.esc(p[0]) + '</dt><dd>' + p[1] + '</dd>'; });
+        return h + '</dl>';
+    }
+    function mono(v) { return '<span class="adm-cell-mono" title="' + ADM.esc(v || '') + '">' + ADM.esc(v || '-') + '</span>'; }
+    function flag(v) { return v ? ADM.badge('开启', 'ok') : ADM.badge('关闭', 'mute'); }
+
+    var core = st.core || {}, ra = st.route_assets || {}, sp = st.speedtest || {};
+    var h = '<div class="adm-col-grid">';
+
+    /* 内核与路由资源 */
+    h += '<div class="adm-card">' + kv([
+        ['内核类型', ADM.esc(core.kind || '-') + (core.version ? ' ' + ADM.esc(core.version) : '')],
+        ['内核可用', core.ok ? ADM.badge('已检测到', 'ok') : ADM.badge('未检测到', 'warn')],
+        ['内核路径', mono(core.path)],
+        ['内核目录', mono(core.dir)],
+        ['geoip.dat', ra.geoip ? ADM.badge('存在', 'ok') : ADM.badge('缺失', 'warn')],
+        ['geosite.dat', ra.geosite ? ADM.badge('存在', 'ok') : ADM.badge('缺失', 'warn')],
+        ['资源目录', mono(ra.dir)],
+        ['日志文件', mono(st.log_file)]
+    ]) + '</div>';
+
+    /* 代理分享 / 端口状态 */
+    var shares = (st.share || []).map(function (s) {
+        return '<div style="margin-bottom:6px"><span class="adm-hint">' + ADM.esc(s.label) + '</span> ' +
+            '<span class="adm-cell-mono" style="word-break:break-all">' + ADM.esc(s.url) + '</span></div>';
+    }).join('') || '<span class="adm-hint">暂无分享链接</span>';
+    h += '<div class="adm-card"><div class="adm-hint" style="margin-bottom:8px">代理分享地址</div>' +
+        shares +
+        '<dl class="adm-kv" style="margin-top:12px">' +
+        '<dt>SOCKS5 端口占用</dt><dd>' + (st.port_free ? ADM.badge('空闲', 'ok') : ADM.badge('被占用 / 已监听', 'info')) + '</dd>' +
+        '<dt>启动时间</dt><dd>' + (st.started_at ? ADM.esc(ADM.dt(st.started_at)) : '-') + '</dd>' +
+        '</dl></div>';
+
+    /* 高级运行设置 */
+    h += '<div class="adm-card">' + kv([
+        ['内核类型（设置）', ADM.esc(sst.core_kind || 'xray')],
+        ['手动指定内核路径', mono(sst.core_path)],
+        ['sing-box 内核路径', mono(sst.core_path_singbox)],
+        ['内核下载地址', mono(sst.core_url)],
+        ['路由模式', ADM.esc(sst.route_mode || '-')],
+        ['大陆域名/IP 直连', flag(sst.bypass_cn)],
+        ['本地节点共用内核', flag(sst.shared_core)],
+        ['上次连接节点', mono(sst.active_node)]
+    ]) + '</div>';
+
+    /* 日志 / 订阅 / API / 测速 */
+    var last = sp.last || {};
+    var lastTxt = Object.keys(last).length
+        ? Object.keys(last).map(function (k) { return ADM.esc(k) + ' ' + ADM.esc(last[k]); }).join(' · ')
+        : '<span class="adm-hint">暂无测速结果</span>';
+    h += '<div class="adm-card">' + kv([
+        ['日志级别', ADM.esc(sst.log_level || '-')],
+        ['订阅代理', mono(sst.sub_proxy)],
+        ['统计 API 端口', ADM.esc(sst.api_port || 0)],
+        ['定时测速', flag(sp.on)],
+        ['测速间隔', (sp.interval || 0) + ' 分钟'],
+        ['自动选最优节点', flag(sp.pick)],
+        ['测速含下载', flag(sp.dl)],
+        ['最近测速', lastTxt]
+    ]) + '</div>';
+
+    h += '</div>';
+    h += '<div class="adm-hint" style="margin-top:10px">以上为后端 <code>/api/v2ray/status</code> 下发的配置与状态（只读）。' +
+        '内核 / 路由资源缺失时智能分流会退回仅按 .cn 域名分流；内核路径、下载地址、日志级别等需在服务端配置中调整。</div>';
+    return h;
 }
 
 /* ---------------- 节点 / 订阅表格 ---------------- */
@@ -273,23 +343,6 @@ function v2admBind(el, st, nd, sb, subCount) {
                 pIn.type = pIn.type === 'password' ? 'text' : 'password';
                 var pic = b.querySelector('i');
                 if (pic) pic.className = 'bi ' + (pIn.type === 'password' ? 'bi-eye' : 'bi-eye-slash');
-            } else if (act === 'save-settings') {
-                b.disabled = true;
-                var body = {
-                    socks_port: el.querySelector('#v2SocksPort').value,
-                    http_port: el.querySelector('#v2HttpPort').value,
-                    socks_listen: el.querySelector('#v2Listen').value,
-                    auto_start: el.querySelector('#v2AutoStart').checked,
-                    auth_enabled: el.querySelector('#v2Auth').checked,
-                    socks_user: el.querySelector('#v2AuthUser').value.trim()
-                };
-                var pw = el.querySelector('#v2AuthPass').value;
-                if (pw) body.socks_pass = pw;   // 留空 = 沿用已保存的密码
-                await ADM.api('/api/v2ray/settings', { method: 'POST', body: body });
-                await ADM.api('/api/v2ray/auto-failover', {
-                    method: 'POST', body: { on: el.querySelector('#v2Failover').checked }
-                });
-                ADM.toast('设置已保存', 'ok'); reload();
             }
         } catch (e) {
             b.disabled = false;
@@ -364,6 +417,38 @@ function v2admBind(el, st, nd, sb, subCount) {
         else if (d.v2subdel !== undefined) subDel(b);
     };
     el.addEventListener('click', el._v2admClick);
+
+    /* ---- 端口与行为：字段变更自动保存（不重绘） ---- */
+    var saving = false;
+    async function autoSaveSettings() {
+        if (saving) return;
+        saving = true;
+        try {
+            var body = {
+                socks_port: el.querySelector('#v2SocksPort').value,
+                http_port: el.querySelector('#v2HttpPort').value,
+                socks_listen: el.querySelector('#v2Listen').value,
+                auto_start: el.querySelector('#v2AutoStart').checked,
+                auth_enabled: el.querySelector('#v2Auth').checked,
+                socks_user: el.querySelector('#v2AuthUser').value.trim()
+            };
+            var passEl = el.querySelector('#v2AuthPass');
+            var pw = passEl ? passEl.value : '';
+            if (pw) body.socks_pass = pw;   // 留空 = 沿用已保存的密码
+            await ADM.api('/api/v2ray/settings', { method: 'POST', body: body });
+            var fo = el.querySelector('#v2Failover');
+            if (fo) await ADM.api('/api/v2ray/auto-failover', {
+                method: 'POST', body: { on: fo.checked }
+            });
+            if (passEl) passEl.value = '';  // 密码保存后清空，避免误再次提交
+            ADM.toast('设置已自动保存', 'ok');
+        } catch (e) {
+            ADM.toast((e && e.message) || String(e), 'err');
+        } finally {
+            saving = false;
+        }
+    }
+    ADM.autoFields(el, '#v2SocksPort,#v2HttpPort,#v2Listen,#v2AutoStart,#v2Auth,#v2AuthUser,#v2AuthPass,#v2Failover', autoSaveSettings);
 }
 
 /* ---------------- 弹窗：添加节点（分享链接） ---------------- */

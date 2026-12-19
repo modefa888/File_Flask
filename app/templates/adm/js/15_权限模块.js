@@ -51,7 +51,7 @@ function permMatrixHtml(d, refresh) {
         '<button class="adm-btn sm" id="permSnapBtn" type="button"><i class="bi bi-database-add"></i> 生成默认快照</button>' +
         (d.snapshot ? '<button class="adm-btn sm danger" id="permSnapClear" type="button"><i class="bi bi-eraser"></i> 清除快照</button>' : '')) +
         '<div class="adm-card">' +
-        '<div class="adm-hint" style="line-height:1.9">权限保存在数据库（<span class="adm-cell-mono">store.db · api_permission</span>），' +
+        '<div class="adm-hint" style="line-height:1.9">权限保存在数据库（<span class="adm-cell-mono">' + ADM.sourceLabel + ' · api_permission</span>），' +
         '鉴权时以数据库为准：</div>' +
         '<div class="adm-rule-tags" style="margin-top:10px">' +
         '<span class="adm-badge bad">1. 接口被停用 → 一律拒绝</span>' +

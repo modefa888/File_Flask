@@ -507,16 +507,23 @@ def read_latest(after_cursor: int = 0) -> Dict[str, Any]:
     return d
 
 
-def clear_recent(source: str | None = None, keep_source: str | None = None) -> int:
+def clear_recent(source: str | None = None, keep_source: str | None = None,
+                 keep_sources=None) -> int:
     """清空通知历史；指定 source 时仅删除该来源，指定 keep_source 时仅保留该来源。
-    返回被清掉的条数。"""
+
+    keep_sources 为保留来源集合（如 ["cron", "download"]），用于「AI 通知」单独清空时
+    不误伤定时任务 / 下载通知。返回被清掉的条数。
+    """
     d = _read_latest()
     hist = d.get("history") or []
-    if source is None and keep_source is None:
+    keep_set = set(str(x) for x in keep_sources) if keep_sources else None
+    if source is None and keep_source is None and not keep_set:
         _write_latest({"latest": None, "history": [], "cursor": int(d.get("cursor") or 0), "latest_at": 0})
         return len(hist)
     if source is not None:
         keep = [r for r in hist if str(r.get("source") or "") != source]
+    elif keep_set is not None:
+        keep = [r for r in hist if str(r.get("source") or "") in keep_set]
     else:
         keep = [r for r in hist if str(r.get("source") or "") == keep_source]
     n = len(hist) - len(keep)

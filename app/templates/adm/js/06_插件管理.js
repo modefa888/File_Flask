@@ -45,7 +45,7 @@ async function refreshPlugins(el) {
     ];
     /* ---- 插件总览 ---- */
     var html = '<div class="adm-section">' + ADM.sectionHead('bi-graph-up', '插件总览',
-        '<span class="adm-hint">数据来源：data/plugins 与 store.db（plugin_registry）</span>') + '<div class="adm-stat-grid">';
+        '<span class="adm-hint">' + ADM.sourceHint('plugin_registry · data/plugins') + '</span>') + '<div class="adm-stat-grid">';
     html += ADM.stat('bi-puzzle', '已安装', pTotal, '启用 ' + pOn + ' · 禁用 ' + pOff);
     html += ADM.stat('bi-check-circle', '已启用', pOn, '已挂载生效');
     if (pOff) html += ADM.stat('bi-pause-circle', '已禁用', pOff, '文件保留，未加载');

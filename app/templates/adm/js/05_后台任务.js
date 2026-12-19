@@ -141,6 +141,16 @@ function openRunnerRuns(r) {
     var html = '<div class="adm-hint" style="margin-bottom:12px">任务：' + ADM.esc(r.name || r.target) +
         '　共运行 ' + ((r.run_count === undefined || r.run_count === null) ? rows.length : r.run_count) +
         ' 次　本次运行时长：' + ADM.dur(r.duration) + '</div>';
+    /* 任务详情：后端 brief() 已下发但列表未展示的命令 / 路径 / 状态 */
+    html += '<div class="adm-card" style="margin-bottom:12px"><dl class="adm-kv">' +
+        '<dt>启动命令</dt><dd><span class="adm-cell-mono" style="word-break:break-all" title="' + ADM.esc(r.command || '') + '">' + ADM.esc(r.command || '-') + '</span></dd>' +
+        '<dt>工作目录</dt><dd><span class="adm-cell-mono" title="' + ADM.esc(r.cwd || '') + '">' + ADM.esc(r.cwd || '-') + '</span></dd>' +
+        '<dt>日志文件</dt><dd><span class="adm-cell-mono" title="' + ADM.esc(r.log_path || '') + '">' + ADM.esc(r.log_path || '-') + '</span></dd>' +
+        '<dt>运行模式</dt><dd>' + ADM.esc(r.mode || '-') + '</dd>' +
+        '<dt>进程数</dt><dd>' + (r.procs || 0) + '</dd>' +
+        '<dt>重启接管</dt><dd>' + (r.orphan ? ADM.badge('是', 'info') : ADM.badge('否', 'mute')) + '</dd>' +
+        '<dt>独立进程</dt><dd>' + (r.promoted ? ADM.badge('是', 'info') : ADM.badge('否', 'mute')) + '</dd>' +
+        '</dl></div>';
     html += ADM.table([
         { label: '开始时间', render: function (x) { return ADM.dt(x.start); } },
         { label: '结束时间', render: function (x) { return x.end ? ADM.dt(x.end) : ADM.badge('进行中', 'ok'); } },

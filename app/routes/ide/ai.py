@@ -1151,10 +1151,12 @@ def api_notify_channels_test():
 
 @bp.route("/api/ai/notify/history", methods=["GET"])
 def api_ai_notify_history():
-    """通知历史（AI 助手 / 智能体触发，不含定时任务）：支持关键字搜索与分页。"""
+    """通知历史（AI 助手 / 智能体触发，不含定时任务 / 下载通知）：支持关键字搜索与分页。"""
     from ..common.paginate import paginate
     d = notify_svc.read_latest()
-    hist = [r for r in (d.get("history") or []) if str(r.get("source") or "") != "cron"]
+    # 排除定时任务与下载通知，各自有独立的历史 Tab
+    excl = {"cron", "download"}
+    hist = [r for r in (d.get("history") or []) if str(r.get("source") or "") not in excl]
     page_items, total = paginate(hist, request)
     return jsonify({"items": page_items, "total": total})
 
@@ -1163,8 +1165,8 @@ def api_ai_notify_history():
 def api_ai_notify_history_clear():
     """清空通知历史。"""
     try:
-        # 只清 AI 自己的记录，保留定时任务的通知（source="cron"）
-        n = notify_svc.clear_recent(keep_source="cron")
+        # 只清 AI 自己的记录，保留定时任务与下载通知（各自有独立历史 Tab）
+        n = notify_svc.clear_recent(keep_sources=["cron", "download"])
         return jsonify({"ok": True, "cleared": n})
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)}), 400

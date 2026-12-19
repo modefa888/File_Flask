@@ -154,8 +154,7 @@ function wbsRender(err) {
         '</div>' +
         '</div>' +
         '<div style="margin-top:12px;display:flex;gap:8px;align-items:center">' +
-        '<button class="adm-btn primary" id="wbsSave" type="button">' +
-        '<i class="bi bi-check2"></i> 保存设置</button>' +
+        '<span class="adm-hint"><i class="bi bi-check2-circle"></i> 修改后自动保存</span>' +
         '<button class="adm-btn ghost" id="wbsReset" type="button">' +
         '<i class="bi bi-arrow-counterclockwise"></i> 恢复默认</button>' +
         '</div>' +
@@ -164,6 +163,10 @@ function wbsRender(err) {
     /* ---- 各引擎独立设置（Tab 切换） ---- */
     var sxPanel = '<div class="adm-card" style="margin-bottom:14px;padding:12px 14px">' +
         '<div id="wbsSxState" class="adm-hint">正在检测 SearXNG 环境…</div>' +
+        '<div id="wbsSxLogWrap" style="display:none;margin-top:8px">' +
+        '<button class="adm-btn sm ghost" id="wbsSxLogToggle" type="button"><i class="bi bi-terminal"></i> 查看最近日志</button>' +
+        '<pre id="wbsSxLog" class="adm-cell-mono" style="display:none;max-height:220px;overflow:auto;margin-top:8px;padding:10px;background:rgba(0,0,0,.18);border-radius:8px;font-size:11.5px;white-space:pre-wrap;word-break:break-all"></pre>' +
+        '</div>' +
         '<div class="adm-btn-row" style="margin-top:10px;flex-wrap:wrap;gap:8px">' +
         '<button class="adm-btn sm" id="wbsSxRefresh" type="button"><i class="bi bi-arrow-clockwise"></i> 刷新状态</button>' +
         '<button class="adm-btn sm primary" id="wbsSxInstall" type="button"><i class="bi bi-download"></i> 一键安装 / 修复</button>' +
@@ -262,8 +265,11 @@ function wbsRender(err) {
     wbsSxBind();
     wbsSxLoad();
 
-    el.querySelector('#wbsSave').addEventListener('click', wbsSave);
     el.querySelector('#wbsReset').addEventListener('click', wbsReset);
+    // 主设置字段：变更即自动保存（校验仍走 wbsSave 里的规则，仅去掉 toast/重绘）
+    ADM.autoFields(el, '#wbsEnabled,#wbsEngine,#wbsMax,#wbsDeadline,#wbsProxyMode,#wbsProxyUrl', function () {
+        wbsSave(true);
+    });
     // 非自定义模式下让代理地址框变淡（仍可填，保存时只在 custom 强制校验）
     var pmSel = el.querySelector('#wbsProxyMode');
     var urlInput = el.querySelector('#wbsProxyUrl');
@@ -314,6 +320,15 @@ function wbsSxBind() {
      ['wbsSxStart', function () { wbsSxAction('start'); }],
      ['wbsSxStop', function () { wbsSxAction('stop'); }],
      ['wbsSxRestart', function () { wbsSxAction('restart'); }],
+     ['wbsSxLogToggle', function () {
+         var pre = el.querySelector('#wbsSxLog');
+         if (!pre) return;
+         var show = pre.style.display === 'none';
+         pre.style.display = show ? '' : 'none';
+         this.innerHTML = show
+             ? '<i class="bi bi-terminal"></i> 收起日志'
+             : '<i class="bi bi-terminal"></i> 查看最近日志';
+     }],
      ['wbsSxFill', function () {
          var d = (WBS.sxStatus || {});
          var inp = el.querySelector('#wbsEng-searxng-baseUrl');
@@ -400,12 +415,21 @@ async function wbsSxLoad() {
             wbsSxMark(c.venv && c.venv.ok, '虚拟环境'),
             wbsSxMark(c.source && c.source.ok, '源码'),
             wbsSxMark(c.settings && c.settings.ok, '配置'),
+            wbsSxMark(c.port && c.port.ok, '端口 ' + ((c.port && c.port.detail) || '-')),
+            wbsSxMark(st.installed, '环境已安装'),
             wbsSxMark(!!st.running, st.running
                 ? ('运行中 ' + (st.url || '') + (st.pid ? (' · PID ' + st.pid) : ' · 非托管进程'))
                 : '未运行'),
             st.version ? '<span class="adm-hint">版本 ' + ADM.esc(st.version) + '</span>' : ''
         ];
         out.innerHTML = parts.join('　');
+        /* 最近日志（后端已下发 log_tail，原界面未展示） */
+        var logWrap = el.querySelector('#wbsSxLogWrap');
+        var logPre = el.querySelector('#wbsSxLog');
+        if (logWrap) {
+            logWrap.style.display = st.log_tail ? '' : 'none';
+            if (logPre) logPre.textContent = st.log_tail || '';
+        }
         var startBtn = el.querySelector('#wbsSxStart');
         var stopBtn = el.querySelector('#wbsSxStop');
         if (startBtn) startBtn.disabled = !!st.running;
@@ -459,7 +483,7 @@ async function wbsApplyEngine(id) {
     }
 }
 
-async function wbsSave() {
+async function wbsSave(silent) {
     var el = WBS.el;
     var body = {
         enabled: !!(el.querySelector('#wbsEnabled').checked),
@@ -470,13 +494,13 @@ async function wbsSave() {
         proxy_url: (el.querySelector('#wbsProxyUrl').value || '').trim()
     };
     if (isNaN(body.max_results) || body.max_results < 1 || body.max_results > 10) {
-        ADM.toast('每页条数需在 1~10 之间', 'warn'); return;
+        if (!silent) ADM.toast('每页条数需在 1~10 之间', 'warn'); return;
     }
     if (isNaN(body.deadline) || body.deadline < 5 || body.deadline > 30) {
-        ADM.toast('超时预算需在 5~30 秒之间', 'warn'); return;
+        if (!silent) ADM.toast('超时预算需在 5~30 秒之间', 'warn'); return;
     }
     if (body.proxy_mode === 'custom' && !body.proxy_url) {
-        ADM.toast('自定义代理模式需要填写代理地址', 'warn'); return;
+        if (!silent) ADM.toast('自定义代理模式需要填写代理地址', 'warn'); return;
     }
     var bad = '';
     body.engine_settings = {};
@@ -485,14 +509,32 @@ async function wbsSave() {
         if (r.err && !bad) bad = wbsEngineName(id) + '：' + r.err;
         body.engine_settings[id] = r.one;
     });
-    if (bad) { ADM.toast(bad, 'warn'); return; }
+    if (bad) { if (!silent) ADM.toast(bad, 'warn'); return; }
     try {
         await ADM.api('/api/web_search/config', { method: 'POST', body: body });
-        ADM.toast('设置已保存', 'ok');
-        await wbsRefresh();
+        // 不重绘：只更新内存配置与总览统计卡，保持页面/输入焦点不动
+        WBS.cfg = Object.assign({}, WBS.cfg || {}, body);
+        wbsPatchStats(el);
+        ADM.toast(silent ? '设置已自动保存' : '设置已保存', 'ok');
     } catch (e) {
         ADM.toast((e && e.message) || String(e), 'err');
     }
+}
+
+/* 局部更新总览统计卡的数值，替代整页 wbsRefresh() */
+function wbsPatchStats(el) {
+    var cfg = WBS.cfg || {};
+    var stats = el.querySelectorAll('.adm-stat');
+    function setVal(idx, v) { var n = stats[idx] && stats[idx].querySelector('.adm-stat-val'); if (n) n.textContent = v; }
+    function setSub(idx, v) { var n = stats[idx] && stats[idx].querySelector('.adm-stat-sub'); if (n) n.textContent = v; }
+    setVal(0, cfg.enabled === false ? '已关闭' : '已开启');
+    setSub(0, cfg.enabled === false ? '搜索接口当前拒绝请求' : '搜索接口正常可用');
+    setVal(1, wbsEngineName(cfg.engine));
+    setVal(2, cfg.max_results || 10);
+    setVal(3, (cfg.deadline || 12) + ' 秒');
+    var pm = cfg.proxy_mode || 'system';
+    setVal(4, pm === 'custom' ? '自定义' : (pm === 'none' ? '直连' : '系统代理'));
+    setSub(4, pm === 'custom' ? (cfg.proxy_url || '未填写地址') : (pm === 'none' ? '忽略系统环境变量' : '跟随系统环境变量'));
 }
 
 async function wbsReset() {

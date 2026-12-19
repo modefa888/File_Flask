@@ -1608,6 +1608,12 @@ ADM.modules.push({
                 toast(err.message, 'err');
             }
         });
+        /* 配置字段变更即自动保存（静默、不整页刷新） */
+        ADM.autoFields(q('uCfgCard'), 'input,select', function () {
+            saveConfig(true).catch(function (err) {
+                ADM.toast((err && err.message) || String(err), 'err');
+            });
+        }, { wait: 700 });
         q('uBtnInit').addEventListener('click', initRepo);
         q('uZipFile').addEventListener('change', function () {
             var f = (this.files && this.files[0]) || null;

@@ -65,8 +65,8 @@
      * 把功能相近的模块归到同一组；ids 里没列出的模块会自动落进「其他」组，
      * 以后新增模块不会漏显示。折叠状态记忆在 localStorage。 */
     var GROUPS = [
-        { id: 'g_overview', name: '系统总览', icon: 'bi-speedometer2', ids: ['overview', 'allmodules', 'logs', 'history'] },
-        { id: 'g_access', name: '账号与安全', icon: 'bi-shield-check', ids: ['users', 'permissions', 'tokens'] },
+        { id: 'g_overview', name: '系统总览', icon: 'bi-speedometer2', ids: ['overview', 'videoplay', 'allmodules', 'logs', 'history'] },
+        { id: 'g_access', name: '账号与安全', icon: 'bi-shield-check', ids: ['users', 'register', 'permissions', 'tokens'] },
         { id: 'g_content', name: '分享与内容', icon: 'bi-share', ids: ['shares', 'hints', 'pages'] },
         { id: 'g_task', name: '任务与通知', icon: 'bi-clock-history', ids: ['cron', 'runner', 'notify', 'webhooks'] },
         { id: 'g_conn', name: '连接与网络', icon: 'bi-hdd-network', ids: ['db', 'ssh', 'v2ray', 'downloads'] },

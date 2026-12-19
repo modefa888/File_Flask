@@ -29,7 +29,7 @@ async function refreshHints(el) {
     ];
     /* ---- 说明总览 ---- */
     var html = '<div class="adm-section">' + ADM.sectionHead('bi-graph-up', '说明总览',
-        '<span class="adm-hint">数据来源：store.db（file_hints 表）</span>') + '<div class="adm-stat-grid">';
+        '<span class="adm-hint">' + ADM.sourceHint('file_hints 表') + '</span>') + '<div class="adm-stat-grid">';
     html += ADM.stat('bi-info-circle', '自定义说明', total, '与内置说明合并展示，自定义优先');
     html += '</div></div>';
 

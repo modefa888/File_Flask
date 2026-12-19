@@ -27,6 +27,13 @@
 
 var ADM = window.ADM = {
     user: window.ADM_USER || '',
+    /* 当前数据源展示文案（由后端渲染页面时注入，切换 SQLite / MySQL 后自动更新） */
+    sourceLabel: window.ADM_SOURCE_LABEL || 'store.db',
+    /* 统一的「数据来源」标注：sourceHint() → "数据来源：MySQL · file_flask"；
+     * sourceHint('users 表') → "数据来源：MySQL · file_flask（users 表）"。 */
+    sourceHint: function (suffix) {
+        return '数据来源：' + ADM.sourceLabel + (suffix ? '（' + suffix + '）' : '');
+    },
     modules: [],
     current: null,
     _tables: {},          // 分页表格状态：key -> {cols, rows, page, size, sizes, empty, onRender}
@@ -912,6 +919,29 @@ var ADM = window.ADM = {
             out[el.name] = (el.type === 'checkbox') ? el.checked : el.value;
         });
         return out;
+    },
+
+    /* 自动保存：给一批控件绑定变更回调（select/checkbox 立即，文本框防抖），
+       供各设置模块复用。skip() 返回 true 时忽略（如程序回填字段值）。 */
+    autoFields: function (root, selector, onChange, opts) {
+        opts = opts || {};
+        var wait = opts.wait || 600;
+        var skip = opts.skip || function () { return false; };
+        root.querySelectorAll(selector).forEach(function (f) {
+            if (f.dataset.autoBound) return;
+            f.dataset.autoBound = '1';
+            var immediate = f.tagName === 'SELECT' || f.type === 'checkbox' || f.type === 'radio';
+            if (immediate) {
+                f.addEventListener('change', function () { if (!skip(f)) onChange(f); });
+            } else {
+                var t = null;
+                f.addEventListener('input', function () {
+                    clearTimeout(t);
+                    t = setTimeout(function () { if (!skip(f)) onChange(f); }, wait);
+                });
+                f.addEventListener('change', function () { clearTimeout(t); if (!skip(f)) onChange(f); });
+            }
+        });
     },
 
     /* ---------------- Toast ---------------- */

@@ -1800,6 +1800,146 @@
             line-height: 1.5;
         }
 
+        /* ===== 播放时长统计：控制条入口 + 弹窗 ===== */
+        .vpc-watch {
+            gap: 4px;
+            min-width: 62px;
+            justify-content: center;
+            font-size: .72rem;
+            font-variant-numeric: tabular-nums;
+            color: #cbd5e1;
+            white-space: nowrap;
+        }
+        .vpc-watch i { font-size: .82rem; color: #f59e0b; }
+        .vpc-watch:hover { color: #fff; background: rgba(255, 255, 255, .14); }
+
+        .vp-stats-panel {
+            position: absolute;
+            right: 18px;
+            bottom: 62px;
+            width: 320px;
+            max-height: min(70vh, 440px);
+            display: none;
+            flex-direction: column;
+            padding: 14px 16px 12px;
+            background: #fff;
+            border-radius: 14px;
+            box-shadow: 0 12px 36px rgba(0, 0, 0, .4);
+            z-index: 31;
+            color: #1e293b;
+        }
+        .vp-stats-panel.open { display: flex; }
+        .vp-stats-title {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-size: .86rem;
+            font-weight: 600;
+            margin-bottom: 10px;
+        }
+        .vp-stats-title i { color: #d97706; }
+        .vp-stats-sync {
+            margin-left: 6px;
+            padding: 2px 7px;
+            border-radius: 10px;
+            background: #d1fae5;
+            color: #047857;
+            font-size: .62rem;
+            font-weight: 400;
+            white-space: nowrap;
+        }
+        .vp-stats-sync.off { background: #fef3c7; color: #b45309; }
+        .vp-stats-close {
+            margin-left: auto;
+            border: none;
+            background: none;
+            color: #64748b;
+            cursor: pointer;
+            padding: 2px 6px;
+            border-radius: 5px;
+        }
+        .vp-stats-close:hover { background: #f1f5f9; color: #0f172a; }
+        .vp-stats-summary {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 6px;
+            margin-bottom: 10px;
+        }
+        .vp-stats-summary > div {
+            background: #f8fafc;
+            border: 1px solid #e2e8f0;
+            border-radius: 9px;
+            padding: 7px 6px;
+            text-align: center;
+        }
+        .vp-stats-summary span { display: block; font-size: .66rem; color: #64748b; margin-bottom: 3px; }
+        .vp-stats-summary strong { font-size: .9rem; color: #b45309; font-variant-numeric: tabular-nums; }
+        .vp-stats-list { flex: 1 1 auto; overflow-y: auto; min-height: 56px; }
+        .vp-stats-row {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            padding: 6px 4px;
+            border-bottom: 1px solid #f1f5f9;
+            font-size: .72rem;
+        }
+        .vp-stats-row.cur { background: #fffbeb; border-radius: 6px; }
+        .vp-stats-row i { color: #94a3b8; flex: 0 0 auto; }
+        .vp-stats-name {
+            flex: 1 1 auto;
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            color: #334155;
+        }
+        .vp-stats-count { color: #94a3b8; flex: 0 0 auto; }
+        .vp-stats-row strong { color: #0f172a; font-variant-numeric: tabular-nums; flex: 0 0 auto; }
+        .vp-stats-empty {
+            padding: 18px 4px;
+            text-align: center;
+            font-size: .72rem;
+            color: #94a3b8;
+        }
+        .vp-stats-foot {
+            display: flex;
+            gap: 8px;
+            margin-top: 10px;
+            padding-top: 10px;
+            border-top: 1px solid #e2e8f0;
+        }
+        .vp-stats-foot button {
+            flex: 1;
+            border: 1px solid #e2e8f0;
+            border-radius: 7px;
+            background: #fff;
+            color: #475569;
+            padding: 6px 4px;
+            font-size: .7rem;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 4px;
+        }
+        .vp-stats-foot button:hover { background: #f8fafc; color: #0f172a; }
+        .vp-stats-clear:hover { border-color: #fecaca !important; color: #b91c1c !important; }
+        /* 播放列表缩略图右上角的累计观看时长角标 */
+        .vp-watched {
+            position: absolute;
+            top: 3px;
+            right: 3px;
+            z-index: 2;
+            background: rgba(0, 0, 0, .74);
+            color: #fbbf24;
+            padding: 1px 4px;
+            border-radius: 4px;
+            font-size: .62rem;
+            font-variant-numeric: tabular-nums;
+            line-height: 1.3;
+        }
+        .vp-watched[hidden] { display: none; }
+
         /* 音量旋钮（滑杆），已播放部分用 --vol 变量着色 */
         .vpc-vol {
             display: flex;

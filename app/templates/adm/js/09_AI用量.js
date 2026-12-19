@@ -58,7 +58,7 @@ async function refreshAiUsage(el) {
     ];
     /* ---- 用量总览（样式与其他模块统计卡一致） ---- */
     var html = '<div class="adm-section">' + ADM.sectionHead('bi-graph-up', '用量总览',
-        '<span class="adm-hint">数据来源：store.db（ai_usage / ai_calls）</span>') + '<div class="adm-stat-grid">';
+        '<span class="adm-hint">' + ADM.sourceHint('ai_usage / ai_calls') + '</span>') + '<div class="adm-stat-grid">';
     html += ADM.stat('bi-activity', '累计调用', calls,
         '成功 ' + (sum.ok || 0) + ' · 失败 ' + (sum.fail || 0));
     html += ADM.stat('bi-check-circle', '成功调用', sum.ok || 0, '占比 ' + pct(sum.ok));

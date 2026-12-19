@@ -117,6 +117,8 @@
 
     <script>
         window.ADM_USER = {{ username|tojson }};
+        /* 当前数据源展示文案（后端计算，切换 SQLite / MySQL 后自动更新），供各模块标注「数据来源」 */
+        window.ADM_SOURCE_LABEL = {{ source_label|tojson }};
         {% include "adm/js/00_base.js" %}
         {% include "adm/js/01_概览.js" %}
         {% include "adm/js/02_用户管理.js" %}
@@ -156,6 +158,9 @@
         {% include "adm/js/27_联网搜索.js" %}
         {# 数据源切换：SQLite / MySQL 切换、测试连接与数据迁移 #}
         {% include "adm/js/28_数据源切换.js" %}
+        {# 视频播放统计：按文件累计的真实播放时长与起播次数（服务端统计） #}
+        {% include "adm/js/29_视频播放统计.js" %}
+        {% include "adm/js/30_注册设置.js" %}
         {% include "adm/js/99_初始化.js" %}
     </script>
     <script src="/static/js/custom-select.js"></script>

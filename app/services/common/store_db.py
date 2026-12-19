@@ -923,6 +923,29 @@ CREATE TABLE IF NOT EXISTS webhook_logs (
     created_at  REAL NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_webhook_logs_hook ON webhook_logs(hook_id, created_at DESC);
+
+-- 视频播放时长统计（服务端）：一行一个视频，path 用 sha1 做主键 id，兼容 MySQL 的 VARCHAR 主键
+-- seconds 为累计真实播放秒数；plays 为起播次数；first_at / last_at / updated_at 为 Unix 秒
+CREATE TABLE IF NOT EXISTS video_play_stats (
+    id         TEXT PRIMARY KEY,
+    path       TEXT NOT NULL,
+    name       TEXT DEFAULT '',
+    seconds    REAL NOT NULL DEFAULT 0,
+    plays      INTEGER NOT NULL DEFAULT 0,
+    first_at   REAL NOT NULL DEFAULT 0,
+    last_at    REAL NOT NULL DEFAULT 0,
+    updated_at REAL NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_video_play_stats_last ON video_play_stats(last_at DESC);
+-- 前端上报的幂等流水：同一 id 只入账一次，网络重试不会把播放时长重复加上去
+CREATE TABLE IF NOT EXISTS video_play_reports (
+    id         TEXT PRIMARY KEY,
+    path       TEXT NOT NULL,
+    seconds    REAL NOT NULL DEFAULT 0,
+    plays      INTEGER NOT NULL DEFAULT 0,
+    created_at REAL NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_video_play_reports_created ON video_play_reports(created_at);
 """
 
 
@@ -1502,6 +1525,19 @@ def backend_info():
         info.update({"backend": "mysql", "label": "MySQL"})
         return info
     return {"backend": "sqlite", "label": "SQLite", "path": _STORE_DB_FILE}
+
+
+def source_label():
+    """当前数据源的展示文案，供后台各模块标注「数据来源」。
+
+    MySQL 带库名（如「MySQL · file_flask」），SQLite 带文件名（「SQLite · store.db」），
+    这样切换数据源后台各页面标注会随之更新，不再写死 store.db。
+    """
+    info = backend_info()
+    if info.get("backend") == "mysql":
+        db = str(info.get("database") or "").strip()
+        return "MySQL · " + db if db else "MySQL"
+    return "SQLite · store.db"
 
 
 def migrate_sqlite_once(marker, db_path, tables, delete_after=True):

@@ -367,6 +367,7 @@
                                         <input type="range" class="vpc-vol-range" min="0" max="1" step="0.01" value="1" title="音量旋钮">
                                     </div>
                                     <span class="vpc-time">00:00 / 00:00</span>
+                                    <button class="vpc-btn vpc-watch" title="累计播放时长（点击查看统计）"><i class="bi bi-stopwatch"></i> <span class="vpc-watch-val">00:00</span></button>
                                     <div class="vpc-spacer"></div>
                                     <span class="vpc-netspeed" title="实时加载速度 · 点击查看视频缓存并保存"><i class="bi bi-arrow-down-circle"></i> <span class="vpc-netspeed-val">--</span></span>
                                     <div class="vpc-speed">
@@ -506,6 +507,189 @@
         })();
         const _vpvSave = () => { try { localStorage.setItem('ide.videoPlayer', JSON.stringify(_vpvStore)); } catch (_) {} };
         let _vpPlayMode = _vpvStore.mode || 'order';   // 播放模式：order 顺序 / loop 循环 / shuffle 随机（与 _vpvStore.mode 同步）
+
+        // ===== 播放时长统计：本地即时显示 + 服务端持久化 =====
+        // 结构：{ files: { '绝对路径': { seconds, plays, lastAt } } }
+        // 只在画面真正播放时计时：暂停 / 缓冲 / 拖动 / 切后台都不累计。
+        // 服务端是权威数据：每段播放作为带随机 id 的增量上报，id 幂等，网络失败留待重试队列。
+        const _PLAYSTAT_KEY = 'videoPlayStats';
+        const _PLAYSTAT_OUTBOX_KEY = 'videoPlayStatsOutbox';
+        const _PLAYSTAT_MIGRATED_KEY = 'videoPlayStatsMigrated';
+        const _playStatsStore = (() => {
+            try {
+                const raw = JSON.parse(localStorage.getItem(_PLAYSTAT_KEY) || '{}');
+                if (raw && raw.files && typeof raw.files === 'object') {
+                    const files = {};
+                    Object.keys(raw.files).forEach(p => {
+                        const e = raw.files[p];
+                        if (!e || typeof e !== 'object') return;
+                        files[p] = {
+                            seconds: Math.max(0, +e.seconds || 0),
+                            plays: Math.max(0, +e.plays || 0),
+                            lastAt: +e.lastAt || 0,
+                        };
+                    });
+                    return { files: files };
+                }
+            } catch (_) { }
+            return { files: {} };
+        })();
+        const _playStatsSave = () => {
+            try { localStorage.setItem(_PLAYSTAT_KEY, JSON.stringify(_playStatsStore)); } catch (_) { }
+        };
+        let _playStatsOutbox = (() => {
+            try {
+                const a = JSON.parse(localStorage.getItem(_PLAYSTAT_OUTBOX_KEY) || '[]');
+                return Array.isArray(a) ? a.filter(x => x && x.id && x.path) : [];
+            } catch (_) { return []; }
+        })();
+        const _outboxSave = () => {
+            try { localStorage.setItem(_PLAYSTAT_OUTBOX_KEY, JSON.stringify(_playStatsOutbox)); } catch (_) { }
+        };
+        const _playStatsClientId = (() => {
+            try {
+                const old = localStorage.getItem('videoPlayStatsClientId');
+                if (old) return old;
+                const id = 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+                localStorage.setItem('videoPlayStatsClientId', id);
+                return id;
+            } catch (_) { return 'c' + Math.random().toString(36).slice(2); }
+        })();
+        const _newReportId = () => _playStatsClientId + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+        let _playStatsDraining = false;
+        let _playStatsGeneration = 0;   // 清零后废弃之前在途的同步结果，避免旧数据回填
+        const _playStatsNotify = () => {
+            try { document.dispatchEvent(new CustomEvent('videoPlayStatsUpdated')); } catch (_) { }
+        };
+        let _playStatsSyncText = '连接中…', _playStatsSyncOk = false;
+        const _playStatsSetSync = (text, ok) => {
+            _playStatsSyncText = text;
+            _playStatsSyncOk = ok;
+            document.querySelectorAll('.vp-stats-sync').forEach(el => {
+                el.textContent = text;
+                el.classList.toggle('off', !ok);
+            });
+        };
+        const _playStatsOf = p => _playStatsStore.files[p] || { seconds: 0, plays: 0, lastAt: 0 };
+        const _playStatsAdd = (p, seconds) => {
+            if (!p || !(seconds > 0)) return;
+            const e = _playStatsStore.files[p] || (_playStatsStore.files[p] = { seconds: 0, plays: 0, lastAt: 0 });
+            e.seconds = Math.round(((+e.seconds || 0) + seconds) * 100) / 100;
+            e.lastAt = Date.now();
+            _playStatsSave();
+        };
+        // 入队：本地先更新（显示不受网络影响），同时生成一条幂等上报
+        const _playStatsQueue = (path, seconds, plays, countLocal) => {
+            if (!path) return;
+            if (countLocal !== false) {
+                if (seconds > 0) _playStatsAdd(path, seconds);
+                if (plays > 0) {
+                    const e = _playStatsStore.files[path] ||
+                        (_playStatsStore.files[path] = { seconds: 0, plays: 0, lastAt: 0 });
+                    e.plays = (+e.plays || 0) + plays;
+                    e.lastAt = Date.now();
+                    _playStatsSave();
+                }
+            }
+            _playStatsOutbox.push({ id: _newReportId(), path: path, seconds: +seconds || 0, plays: +plays || 0 });
+            if (_playStatsOutbox.length > 500) _playStatsOutbox = _playStatsOutbox.slice(-500);
+            _outboxSave();
+            _playStatsNotify();
+            _playStatsDrain();
+        };
+        // 服务端返回的是权威累计值；未上报的队列增量叠加上去，避免「刚播的几秒又变回去」
+        const _playStatsApplyServer = files => {
+            if (!files || typeof files !== 'object') return;
+            const merged = {};
+            Object.keys(files).forEach(p => {
+                const e = files[p] || {};
+                merged[p] = { seconds: Math.max(0, +e.seconds || 0), plays: Math.max(0, +e.plays || 0), lastAt: +e.lastAt || 0 };
+            });
+            _playStatsOutbox.forEach(it => {
+                const e = merged[it.path] || (merged[it.path] = { seconds: 0, plays: 0, lastAt: 0 });
+                e.seconds += +it.seconds || 0;
+                e.plays += +it.plays || 0;
+                e.lastAt = Date.now();
+            });
+            _playStatsStore.files = merged;
+            _playStatsSave();
+            _playStatsNotify();
+        };
+        const _playStatsDrain = async () => {
+            if (_playStatsDraining || !_playStatsOutbox.length) return;
+            _playStatsDraining = true;
+            const gen = _playStatsGeneration;
+            const batch = _playStatsOutbox.slice(0, 200);
+            try {
+                const r = await fetch('/api/video_play_stats/report', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'same-origin',
+                    body: JSON.stringify({ items: batch }),
+                });
+                const d = await r.json();
+                if (!r.ok || !d.ok) throw new Error((d && d.error) || ('HTTP ' + r.status));
+                const sent = new Set(batch.map(x => x.id));
+                _playStatsOutbox = _playStatsOutbox.filter(x => !sent.has(x.id));
+                _outboxSave();
+                if (gen === _playStatsGeneration) {
+                    _playStatsApplyServer(d.files || {});
+                    _playStatsSetSync('服务端已同步', true);
+                }
+            } catch (_) {
+                _playStatsSetSync('本地暂存 · 待同步', false);
+            } finally {
+                _playStatsDraining = false;
+            }
+        };
+        const _playStatsLoadServer = async () => {
+            const gen = _playStatsGeneration;
+            try {
+                const r = await fetch('/api/video_play_stats', { credentials: 'same-origin' });
+                const d = await r.json();
+                if (!r.ok || !d.ok) throw new Error((d && d.error) || ('HTTP ' + r.status));
+                const server = d.files || {};
+                // 一次性把之前的本地统计（含离线期间的差额）迁到服务端；只补差额，不重复计入
+                if (localStorage.getItem(_PLAYSTAT_MIGRATED_KEY) !== '1') {
+                    Object.keys(_playStatsStore.files).forEach(p => {
+                        const local = _playStatsStore.files[p] || {};
+                        const remote = server[p] || { seconds: 0, plays: 0 };
+                        const ds = Math.max(0, (+local.seconds || 0) - (+remote.seconds || 0));
+                        const dp = Math.max(0, (+local.plays || 0) - (+remote.plays || 0));
+                        if (ds > 0.01 || dp > 0) _playStatsQueue(p, ds, dp, false);
+                    });
+                    try { localStorage.setItem(_PLAYSTAT_MIGRATED_KEY, '1'); } catch (_) { }
+                }
+                if (gen !== _playStatsGeneration) return;   // 期间用户清空过，丢弃这次旧快照
+                _playStatsApplyServer(server);
+                _playStatsSetSync('服务端已连接', true);
+                _playStatsDrain();
+            } catch (_) {
+                _playStatsSetSync('本地模式 · 服务端不可用', false);
+            }
+        };
+        const _playStatsResetServer = async path => {
+            try {
+                const r = await fetch('/api/video_play_stats/reset', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'same-origin',
+                    body: JSON.stringify(path ? { path: path } : {}),
+                });
+                const d = await r.json();
+                return !!r.ok && !!d.ok;
+            } catch (_) { return false; }
+        };
+        const _playStatsAll = () => Object.keys(_playStatsStore.files)
+            .reduce((sum, p) => sum + (+_playStatsStore.files[p].seconds || 0), 0);
+        const _playStatsFmt = s => {
+            s = Math.max(0, Math.floor(+s || 0));
+            const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+            const mm = String(m).padStart(2, '0'), ss = String(sec).padStart(2, '0');
+            return h ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+        };
+        setInterval(() => { if (_playStatsOutbox.length) _playStatsDrain(); }, 15000);
+        setTimeout(_playStatsLoadServer, 0);
 
         // 浏览器无法直接解码的容器（AVI / FLV / RMVB 等）：不给原生播放器试错的机会，
         // 直接走服务端转码，避免「点了没反应 / 一直转圈 / 只有声音没有画面」
@@ -712,6 +896,173 @@
                 return h ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
             };
             const togglePlay = () => { video.paused ? video.play().catch(() => {}) : video.pause(); };
+
+            // ===== 播放时长统计 =====
+            // 只计「画面真的在播」的墙钟时间：暂停 / 缓冲 / 拖动 / 切后台 / 系统休眠都不计。
+            // 每 2 秒落盘一次，暂停、切视频、关预览时立即落盘，刷新页面也不丢。
+            const statBtn = $('.vpc-watch'), statVal = $('.vpc-watch-val');
+            let watchActive = false, watchSince = 0, watchPending = 0;
+            let watchSession = 0, watchCounted = false;   // 本次播放时长 / 本次是否已计入 plays
+            let statsPanelOpen = false, statsPanel = null;
+
+            const watchRender = () => {
+                const total = (_playStatsOf(curPath).seconds || 0) + watchPending;
+                if (statVal) statVal.textContent = _playStatsFmt(total);
+                // 播放列表角标同步（不碰 .vp-sub，避免和异步探测的视频时长互相覆盖）
+                body.querySelectorAll('.vp-item').forEach(el => {
+                    const badge = el.querySelector('.vp-watched');
+                    if (!badge) return;
+                    const sec = _playStatsOf(el.dataset.path).seconds || 0;
+                    badge.textContent = sec > 0 ? _playStatsFmt(sec) : '';
+                    badge.hidden = !sec;
+                });
+                if (statsPanelOpen) renderStatsPanel();
+            };
+            const watchFlush = () => {
+                if (watchPending <= 0) return;
+                const seconds = watchPending;
+                watchPending = 0;
+                watchSession += seconds;
+                _playStatsQueue(curPath, seconds, 0, true);   // 本地累加 + 入服务端上报队列
+                watchRender();
+            };
+            const watchStop = () => {
+                if (!watchActive) return;
+                const dt = (performance.now() - watchSince) / 1000;
+                watchActive = false;
+                if (dt > 0 && dt < 10) watchPending += dt;   // ≥10s 视为后台冻结/休眠，丢弃
+                watchFlush();
+            };
+            const watchStart = () => {
+                if (watchActive || !curPath || video.paused || video.ended || video.seeking ||
+                    document.hidden || video.readyState < 2) return;
+                watchActive = true;
+                watchSince = performance.now();
+                if (!watchCounted) {
+                    watchCounted = true;
+                    _playStatsQueue(curPath, 0, 1, true);      // 起播次数同样上报服务端
+                }
+                watchRender();
+            };
+            const watchTick = () => {
+                if (!watchActive) return;
+                const now = performance.now();
+                const dt = (now - watchSince) / 1000;
+                watchSince = now;
+                if (dt <= 0) return;
+                if (dt >= 10) return;                        // 系统休眠 / 标签页冻结，不补计
+                watchPending += dt;
+                if (watchPending >= 2) watchFlush();
+                else watchRender();
+            };
+            const watchTimer = setInterval(watchTick, 1000);
+            video.addEventListener('playing', watchStart);
+            video.addEventListener('canplay', watchStart);
+            video.addEventListener('seeked', watchStart);
+            video.addEventListener('play', watchStart);
+            ['pause', 'waiting', 'stalled', 'seeking', 'ended', 'emptied'].forEach(evt =>
+                video.addEventListener(evt, watchStop));
+            document.addEventListener('videoPlayStatsUpdated', watchRender);  // 服务端数据回来后刷新面板/角标
+            const onVisibility = () => { if (document.hidden) watchStop(); else watchStart(); };
+            document.addEventListener('visibilitychange', onVisibility);
+            // 播放列表切集时由外部调用：先落盘旧视频，再重置「本次播放」
+            body._vpResetWatchStat = () => {
+                watchStop();
+                watchPending = 0; watchSession = 0; watchCounted = false;
+                watchRender();
+            };
+
+            // 统计面板：当前视频 / 本次播放 / 全部视频 + 按文件明细
+            const renderStatsPanel = () => {
+                if (!statsPanel || !statsPanelOpen) return;
+                const entry = _playStatsOf(curPath);
+                statsPanel.querySelector('.vp-stats-current').textContent = _playStatsFmt((entry.seconds || 0) + watchPending);
+                statsPanel.querySelector('.vp-stats-session').textContent = _playStatsFmt(watchSession + watchPending);
+                statsPanel.querySelector('.vp-stats-all').textContent = _playStatsFmt(_playStatsAll() + watchPending);
+                const rows = Object.keys(_playStatsStore.files)
+                    .filter(p => (+_playStatsStore.files[p].seconds || 0) > 0)
+                    .sort((a, b) => (_playStatsStore.files[b].seconds || 0) - (_playStatsStore.files[a].seconds || 0));
+                const listEl = statsPanel.querySelector('.vp-stats-list');
+                listEl.innerHTML = rows.length ? rows.map(p => {
+                    const e = _playStatsStore.files[p];
+                    const name = p.split('/').pop() || p;
+                    const when = e.lastAt ? new Date(e.lastAt).toLocaleString('zh-CN') : '';
+                    return `<div class="vp-stats-row${p === curPath ? ' cur' : ''}" title="${_escapeHtml(p)} · 最近播放 ${_escapeHtml(when)}">` +
+                        `<i class="bi bi-play-circle"></i><span class="vp-stats-name">${_escapeHtml(name)}</span>` +
+                        `<span class="vp-stats-count">${+e.plays || 0} 次</span><strong>${_playStatsFmt(e.seconds)}</strong></div>`;
+                }).join('') : '<div class="vp-stats-empty">还没有播放记录，播放视频后自动累计</div>';
+            };
+            const closeStatsPanel = () => {
+                statsPanelOpen = false;
+                if (statsPanel) statsPanel.classList.remove('open');
+            };
+            const onStatsDocClick = e => {
+                if (!statsPanelOpen) return;
+                const t = e.target;
+                if ((statsPanel && statsPanel.contains(t)) || (statBtn && statBtn.contains(t))) return;
+                closeStatsPanel();
+            };
+            document.addEventListener('click', onStatsDocClick, true);
+
+            if (statBtn) statBtn.addEventListener('click', async e => {
+                e.stopPropagation();
+                if (statsPanelOpen) { closeStatsPanel(); return; }
+                if (!statsPanel) {
+                    statsPanel = document.createElement('div');
+                    statsPanel.className = 'vp-stats-panel';
+                    statsPanel.innerHTML = `
+                        <div class="vp-stats-title"><i class="bi bi-bar-chart-line"></i> 播放时长统计<span class="vp-stats-sync${_playStatsSyncOk ? '' : ' off'}">${_escapeHtml(_playStatsSyncText)}</span><button class="vp-stats-close" title="关闭"><i class="bi bi-x-lg"></i></button></div>
+                        <div class="vp-stats-summary">
+                            <div><span>当前视频</span><strong class="vp-stats-current">00:00</strong></div>
+                            <div><span>本次播放</span><strong class="vp-stats-session">00:00</strong></div>
+                            <div><span>全部视频</span><strong class="vp-stats-all">00:00</strong></div>
+                        </div>
+                        <div class="vp-stats-list"></div>
+                        <div class="vp-stats-foot">
+                            <button class="vp-stats-reset"><i class="bi bi-arrow-counterclockwise"></i> 清零当前</button>
+                            <button class="vp-stats-clear"><i class="bi bi-trash3"></i> 清空全部</button>
+                        </div>`;
+                    statsPanel.addEventListener('click', ev => ev.stopPropagation());
+                    statsPanel.querySelector('.vp-stats-close').addEventListener('click', closeStatsPanel);
+                    statsPanel.querySelector('.vp-stats-reset').addEventListener('click', async ev => {
+                        ev.stopPropagation();
+                        watchStop();   // 先把未落盘的零头计入，避免数字回跳
+                        const name = (curPath || '').split('/').pop() || '当前视频';
+                        const ok = await showConfirm(`清零「${name}」的累计播放时长？服务端和本地会一起清除。`);
+                        if (!ok) return;
+                        _playStatsGeneration++;
+                        delete _playStatsStore.files[curPath];
+                        _playStatsOutbox = _playStatsOutbox.filter(x => x.path !== curPath);
+                        _outboxSave(); _playStatsSave();
+                        watchSession = 0;
+                        watchRender();
+                        const synced = await _playStatsResetServer(curPath);
+                        if (synced && showSeekTip) showSeekTip('服务端统计已清零', 'bi-check-circle');
+                        else if (showSeekTip) showSeekTip('服务端清零失败，仅本地已清除', 'bi-exclamation-circle');
+                    });
+                    statsPanel.querySelector('.vp-stats-clear').addEventListener('click', async ev => {
+                        ev.stopPropagation();
+                        watchStop();
+                        const ok = await showConfirm('清空所有视频的播放时长统计？服务端和本地会一起清除，不可撤销。', '确认清空');
+                        if (!ok) return;
+                        _playStatsGeneration++;
+                        _playStatsStore.files = {};
+                        _playStatsOutbox = [];
+                        _outboxSave(); _playStatsSave();
+                        watchSession = 0;
+                        watchRender();
+                        const synced = await _playStatsResetServer(null);
+                        if (synced && showSeekTip) showSeekTip('服务端统计已清空', 'bi-check-circle');
+                        else if (showSeekTip) showSeekTip('服务端清空失败，仅本地已清除', 'bi-exclamation-circle');
+                    });
+                    stage.appendChild(statsPanel);
+                }
+                statsPanelOpen = true;
+                statsPanel.classList.add('open');
+                stage.classList.remove('idle');
+                renderStatsPanel();
+            });
+            watchRender();
 
             // 播放/暂停：按钮 + 点击画面；双击画面全屏
             const setPlayIcon = () => {
@@ -1060,11 +1411,11 @@
                 stage.classList.remove('idle');
                 clearTimeout(idleTimer);
                 idleTimer = setTimeout(() => {
-                    if (!video.paused && !speedWrap.classList.contains('open') && !cachePanelOpen) stage.classList.add('idle');
+                    if (!video.paused && !speedWrap.classList.contains('open') && !cachePanelOpen && !statsPanelOpen) stage.classList.add('idle');
                 }, 2500);
             };
             stage.addEventListener('mousemove', wake);
-            stage.addEventListener('mouseleave', () => { if (!video.paused) stage.classList.add('idle'); });
+            stage.addEventListener('mouseleave', () => { if (!video.paused && !statsPanelOpen) stage.classList.add('idle'); });
             video.addEventListener('pause', () => stage.classList.remove('idle'));
             wake();
 
@@ -1095,6 +1446,12 @@
 
             // 清理函数：解除本视频相关的全局监听（元素本身随 innerHTML 重建自动回收）
             return () => {
+                watchStop();                    // 关闭 / 切换预览前把播放时长落盘
+                clearInterval(watchTimer);
+                document.removeEventListener('visibilitychange', onVisibility);
+                document.removeEventListener('click', onStatsDocClick, true);
+                document.removeEventListener('videoPlayStatsUpdated', watchRender);
+                closeStatsPanel();
                 stopCachePoll();
                 stopVirtualBg();
                 if (bgRO) bgRO.disconnect();
@@ -1108,6 +1465,7 @@
                 body._vpLoadVideo = null;
                 body._vpSeekTo = null;
                 body._vpSeekBy = null;
+                body._vpResetWatchStat = null;
             };
         }
 
@@ -1121,6 +1479,7 @@
             if (!video || newPath === _vpCurrentVideo) return;
             _vpCurrentVideo = newPath;
             if (body._vpResetRotation) body._vpResetRotation();   // 新视频还原旋转角度
+            if (body._vpResetWatchStat) body._vpResetWatchStat(); // 落盘旧视频时长，重置「本次播放」
 
             // 并发点击防护：只让最后一次请求生效
             const token = (body._vpToken = (body._vpToken || 0) + 1);
@@ -1753,12 +2112,14 @@
                 listEl.innerHTML = vids.map((it, i) => {
                     const playing = i === curIdx;
                     const p = dir + '/' + it.name;
+                    const watched = _playStatsOf(p).seconds || 0;
                     // 封面走 /api/thumbnail（ffmpeg 抽帧 + 磁盘缓存 + ETag 协商缓存），失败回落胶片图标
                     return `<div class="vp-item${playing ? ' playing' : ''}" data-i="${i}" data-path="${_escapeHtml(p)}" title="${_escapeHtml(it.name)}">
                         <div class="vp-thumb-wrap">
                             <i class="bi bi-film vp-thumb-fallback"></i>
                             <span class="vp-thumb-loading"></span>
                             <img class="vp-thumb" loading="lazy" alt="" data-thumb="/api/thumbnail?path=${encodeURIComponent(p)}">
+                            <span class="vp-watched"${watched > 0 ? '' : ' hidden'}>${watched > 0 ? _playStatsFmt(watched) : ''}</span>
                         </div>
                         <div class="vp-meta">
                             <div class="vp-name">${_escapeHtml(it.name)}</div>

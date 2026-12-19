@@ -1377,6 +1377,16 @@
     items.push({ divider: true });
     // 选中代码 → 作为「代码片段芯片」加到 AI 对话输入框（未选中时置灰）
     items.push({ label: "添加到 AI 对话", disabled: !hasSel, act: () => aiAddSelectionToChat(tab) });
+    items.push({ label: "发送到协作聊天室", disabled: !selText, act: () => {
+      var text = (selText || "").trim();
+      if (!text) return;
+      document.dispatchEvent(new CustomEvent("collab-send-chat", { detail: text }));
+    } });
+    items.push({ label: "批注选中代码", icon: "bi-chat-left-text", disabled: !selText, act: () => {
+      var text = (selText || "").trim();
+      if (!text) return;
+      document.dispatchEvent(new CustomEvent("collab-annotate-selection", { detail: text }));
+    } });
     items.push({ label: "查找所有引用", sc: "Shift+Alt+F12", disabled: ro,
       act: () => { activate(tab); findReferencesOf(tab); } });
     // 文件级操作：只保留最高频的「复制路径」（重命名 F2、时间线、相对路径等低频项走资源管理器右键）

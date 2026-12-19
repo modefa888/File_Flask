@@ -36,6 +36,33 @@ function nfBtn(label, attr, value, primary) {
         ADM.esc(label) + '</button>';
 }
 
+/* 通知位置选择：右下 / 左下 / 右上 / 左上 / 居中（点选即保存，即时生效、不刷新页面）。
+ * 上方小方块示意通知实际停靠的角/中心，选中项高亮。 */
+function nfToastPosSection() {
+    var cur = window.ADM_TOAST_POSITION || 'bottom-right';
+    var opts = [
+        { v: 'top-left',     label: '左上角',   dot: 'tl' },
+        { v: 'top-right',    label: '右上角',   dot: 'tr' },
+        { v: 'center',       label: '顶部居中', dot: 'tc' },
+        { v: 'bottom-left',  label: '左下角',   dot: 'bl' },
+        { v: 'bottom-right', label: '右下角',   dot: 'br' }
+    ];
+    var h = nfSub('页面通知位置') +
+        '<div class="adm-hint" style="margin-bottom:10px">设置操作提示（右上角浮层消息）在网页上的显示位置；点选后立即生效，无需刷新。</div>' +
+        '<div class="nf-pos-grid">';
+    opts.forEach(function (o) {
+        h += '<button type="button" class="nf-pos-opt' + (cur === o.v ? ' active' : '') + '" ' +
+            'data-toast-pos="' + o.v + '" title="' + ADM.esc(o.label) + '">' +
+            '<span class="nf-pos-box"><i class="nf-pos-dot nf-pos-' + o.dot + '"></i></span>' +
+            '<span class="nf-pos-label">' + ADM.esc(o.label) + '</span></button>';
+    });
+    h += '</div>' +
+        '<div class="adm-hint" style="margin-top:8px">当前位置：<b id="nfToastPosNow" class="adm-cell-mono">' +
+        ADM.esc({ 'top-left': '左上角', 'top-right': '右上角', center: '顶部居中', 'bottom-left': '左下角', 'bottom-right': '右下角' }[cur] || '右下角') +
+        '</b> · 点一下还可看效果演示</div>';
+    return h;
+}
+
 /* ---------------- 通知模板：预设 / 效果预览 / 变量（与 IDE 设置页一致） ---------------- */
 var NF_AI_PRESETS = [
     { id: 'standard', name: '标准', icon: 'bi-check2-circle', desc: '标题带任务名 + 一行摘要', title: '{task} · 回复完成', body: '任务已完成：{summary}' },
@@ -248,7 +275,8 @@ function renderNotify(el) {
         }) +
         ADM.fieldHtml({ name: 'nf_summary', label: '回复摘要截断字数', type: 'number', value: cfg.summary_max_chars || 0 }) +
         ADM.fieldHtml({ name: 'nf_query', label: '提问截断字数', type: 'number', value: cfg.query_max_chars || 0 }) +
-        '<div class="adm-btn-row">' + nfBtn('测试桌面通知', 'data-ntest', 'desktop') + nfBtn('测试全部', 'data-ntest', 'all') + '</div>';
+        '<div class="adm-btn-row">' + nfBtn('测试桌面通知', 'data-ntest', 'desktop') + nfBtn('测试全部', 'data-ntest', 'all') + '</div>' +
+        nfToastPosSection();
 
     /* ---- 2. 桌面通知 ---- */
     var desktop =
@@ -489,6 +517,25 @@ function bindNotify(el) {
     });
     el.querySelectorAll('[data-ctest]').forEach(function (b) {
         b.addEventListener('click', function () { testCron(el, b.dataset.ctest, b); });
+    });
+    /* 通知位置：点选即保存并即时生效（不重绘、不刷新页面） */
+    el.querySelectorAll('[data-toast-pos]').forEach(function (b) {
+        b.addEventListener('click', async function () {
+            var pos = b.dataset.toastPos;
+            el.querySelectorAll('[data-toast-pos]').forEach(function (x) {
+                x.classList.toggle('active', x === b);
+            });
+            var now = el.querySelector('#nfToastPosNow');
+            if (now) now.textContent = b.querySelector('.nf-pos-label').textContent;
+            ADM.setToastPosition(pos);          // 立即生效
+            try {
+                await ADM.api('/api/adm/settings/toast-position',
+                    { method: 'POST', body: { position: pos } });
+                ADM.toast('通知位置已保存：' + b.querySelector('.nf-pos-label').textContent, 'ok');
+            } catch (e) {
+                ADM.toast('保存失败：' + ((e && e.message) || e), 'err');
+            }
+        });
     });
     el.querySelectorAll('[data-nclear]').forEach(function (b) {
         b.addEventListener('click', async function () {

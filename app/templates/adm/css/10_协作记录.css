@@ -1,0 +1,29 @@
+/* 协作记录：聊天 / 批注表格里的长文本折叠显示 */
+.cl-text {
+    max-width: 460px;
+    line-height: 1.5;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    word-break: break-word;
+}
+.cl-stats { margin-bottom: 12px; }
+.cl-toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+.cl-toolbar .adm-field-inline { display: inline-flex; align-items: center; gap: 6px; }
+.cl-toolbar .adm-select { min-width: 180px; }
+
+/* 实时在线房间：成员徽标换行 + token 次行显示 */
+.cl-peers { display: flex; flex-wrap: wrap; gap: 4px; }
+.cl-peers .adm-badge { white-space: nowrap; }
+.cl-room-token { margin-top: 2px; font-size: 11px; opacity: .75; }
+
+/* 3s 自动刷新：固定列宽 + 等宽数字，内容变化不引起列宽/页面抖动 */
+.cl-live-table { table-layout: fixed; }
+.cl-live-table th, .cl-live-table td { vertical-align: middle; }
+.cl-live-table .cl-text { max-width: none; }
+.cl-live-count, .cl-live-expire, .cl-live-updated { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cl-live-count-hint { display: inline-block; min-width: 76px; }
+.cl-live-updated { display: inline-block; min-width: 128px; text-align: right; }
+.cl-live-table-wrap[hidden], .cl-live-empty[hidden] { display: none !important; }
+.cl-live-actions { display: inline-flex; gap: 4px; white-space: nowrap; }

@@ -77,9 +77,11 @@ def admin_page():
         _log.info("GET /admin 被拒绝（非管理员）")
         return redirect("/collab")
     from ...services.common.store_db import source_label
+    from ...services.common import toast_position
     _log.info("GET /admin")
     return _render_page("adm/admin.html", username=current_username(),
-                        source_label=source_label())
+                        source_label=source_label(),
+                        toast_position=toast_position.get_position())
 
 
 # --------------------------------------------------------------------------- 概览
@@ -338,6 +340,25 @@ def api_tokens_scopes():
     return _ok({"id": tid, "scopes": scopes})
 
 
+# --------------------------------------------------------------------------- 通知（Toast）位置
+@bp.route("/api/adm/settings/toast-position")
+def api_get_toast_position():
+    """读取后台 Toast 通知位置。"""
+    from ...services.common import toast_position
+    return _ok({"position": toast_position.get_position(),
+                "options": toast_position.POSITIONS})
+
+
+@bp.route("/api/adm/settings/toast-position", methods=["POST"])
+def api_set_toast_position():
+    """保存后台 Toast 通知位置（store_meta 持久化，不重启生效）。"""
+    from ...services.common import toast_position
+    data = request.get_json(silent=True) or {}
+    pos = toast_position.set_position(data.get("position"))
+    _log.info("后台通知位置被设置为: %s", pos)
+    return _ok({"position": pos})
+
+
 # --------------------------------------------------------------------------- 注册设置
 @bp.route("/api/adm/settings/register-policy")
 def api_get_register_policy():
@@ -521,6 +542,90 @@ def api_oplogs_clear():
     """清空操作日志。"""
     from ...services.common import oplog
     return _ok({"removed": oplog.clear()})
+
+
+# --------------------------------------------------------------------------- 协作聊天 / 批注记录
+@bp.route("/api/adm/collab/rooms")
+def api_adm_collab_rooms():
+    """实时在线协作房间（进程内存中的房间 + 当前在线成员）。"""
+    from ...services.ide import collab as collab_svc
+    items = collab_svc.list_online_rooms()
+    return jsonify({"items": items, "total": len(items)})
+
+
+@bp.route("/api/adm/collab/rooms/close", methods=["POST"])
+def api_adm_collab_rooms_close():
+    """管理员强制结束协作房间（断开全部在线成员）。body: {token}"""
+    from ...services.ide import collab as collab_svc
+    body = request.get_json(silent=True) or {}
+    token = (body.get("token") or "").strip()
+    if not token:
+        return _fail("缺少 token")
+    return _ok({"closed": bool(collab_svc.delete_room(token))})
+
+
+@bp.route("/api/adm/collab/chats")
+def api_adm_collab_chats():
+    """协作聊天记录（实时落库，服务端搜索 + 分页）。"""
+    from ...services.ide import collab as collab_svc
+    try:
+        page = max(int(request.args.get("page", 1)), 1)
+        size = min(max(int(request.args.get("page_size", 50)), 1), 200)
+    except (TypeError, ValueError):
+        page, size = 1, 50
+    items, total = collab_svc.list_chat_logs(
+        (request.args.get("q") or "").strip(), (request.args.get("token") or "").strip(),
+        page, size)
+    return jsonify({"items": items, "total": total, "stats": collab_svc.records_stats()})
+
+
+@bp.route("/api/adm/collab/annotations")
+def api_adm_collab_annotations():
+    """协作批注记录（含已删除，服务端搜索 + 分页）。"""
+    from ...services.ide import collab as collab_svc
+    try:
+        page = max(int(request.args.get("page", 1)), 1)
+        size = min(max(int(request.args.get("page_size", 50)), 1), 200)
+    except (TypeError, ValueError):
+        page, size = 1, 50
+    items, total = collab_svc.list_annotation_logs(
+        (request.args.get("q") or "").strip(), (request.args.get("token") or "").strip(),
+        page, size)
+    return jsonify({"items": items, "total": total})
+
+
+@bp.route("/api/adm/collab/chats/delete", methods=["POST"])
+def api_adm_collab_chats_delete():
+    """删除指定聊天记录。body: {ids: [mid,...]}"""
+    from ...services.ide import collab as collab_svc
+    body = request.get_json(silent=True) or {}
+    return _ok({"removed": collab_svc.delete_chat_logs(body.get("ids") or [])})
+
+
+@bp.route("/api/adm/collab/annotations/delete", methods=["POST"])
+def api_adm_collab_annotations_delete():
+    """删除指定批注记录。body: {ids: [id,...]}"""
+    from ...services.ide import collab as collab_svc
+    body = request.get_json(silent=True) or {}
+    return _ok({"removed": collab_svc.delete_annotation_logs(body.get("ids") or [])})
+
+
+@bp.route("/api/adm/collab/chats/clear", methods=["POST"])
+def api_adm_collab_chats_clear():
+    """清空聊天记录；可传 {token} 只清某个房间。"""
+    from ...services.ide import collab as collab_svc
+    body = request.get_json(silent=True) or {}
+    collab_svc.clear_chat_logs((body.get("token") or "").strip() or None)
+    return _ok()
+
+
+@bp.route("/api/adm/collab/annotations/clear", methods=["POST"])
+def api_adm_collab_annotations_clear():
+    """清空批注记录；可传 {token} 只清某个房间。"""
+    from ...services.ide import collab as collab_svc
+    body = request.get_json(silent=True) or {}
+    collab_svc.clear_annotation_logs((body.get("token") or "").strip() or None)
+    return _ok()
 
 
 # --------------------------------------------------------------------------- 页面模块

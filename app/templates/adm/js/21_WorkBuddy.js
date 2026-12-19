@@ -1361,7 +1361,9 @@ async function wbOpenConfig(el) {
             '<button class="adm-btn sm danger" id="wbCfgRemove" type="button"><i class="bi bi-trash"></i> 移除账号</button>' +
             '</div>' : '') + '</div>';
 
-    var html = card + '<div class="adm-fields">' + fields + '</div>' +
+    var html = card +
+        '<div class="adm-hint" style="display:block;margin:12px 0 8px"><i class="bi bi-check2-circle"></i> 下方设置修改后自动保存，无需点按钮</div>' +
+        '<div class="adm-fields">' + fields + '</div>' +
         '<div class="adm-hint" style="display:block;margin-top:10px;line-height:1.8">' +
         'accessToken / refreshToken 按账号加密保存在本机 store.db，接口与日志均不回显明文。<br>' +
         '仅允许向官方域名（' + wbEsc((cfg.allowed_domains || []).join(' / ')) + '）发送凭据。' +
@@ -1372,8 +1374,36 @@ async function wbOpenConfig(el) {
         title: 'WorkBuddy 全局设置',
         icon: 'bi-sliders',
         html: html,
-        okText: '保存设置',
+        noOk: true,          // 无「保存」按钮：下方字段变更即自动保存
+        cancelText: '关闭',
         onOpen: function (box, close) {
+            /* ---- 全局字段变更即自动保存：串行提交、只提示不重绘、绝不刷新整页 ---- */
+            var saveChain = Promise.resolve();
+            var lastToast = 0;
+            function collectBody() {
+                var pf = box.querySelector('[name="proxy"]');
+                var tf = box.querySelector('[name="timeout"]');
+                return { proxy: pf ? pf.value : '', timeout: parseInt(tf ? tf.value : 0, 10) || 15 };
+            }
+            function autoSave() {
+                var body = collectBody();
+                saveChain = saveChain.then(function () {
+                    return ADM.api('/api/workbuddy/config', { method: 'POST', body: body });
+                }).then(function (res) {
+                    // 后端会把 timeout 夹到 3-60：只回填该输入框，不重绘、不刷新页面
+                    if (res && res.config && typeof res.config.timeout === 'number' &&
+                        String(res.config.timeout) !== String(body.timeout)) {
+                        var tf = box.querySelector('[name="timeout"]');
+                        if (tf) tf.value = res.config.timeout;
+                    }
+                    var now = Date.now();
+                    if (now - lastToast > 1200) { lastToast = now; ADM.toast('已自动保存', 'ok'); }
+                }).catch(function (e) {
+                    ADM.toast('自动保存失败：' + ((e && e.message) || e), 'err');
+                });
+            }
+            ADM.autoFields(box, '[name="proxy"],[name="timeout"]', autoSave);
+
             var rf = box.querySelector('#wbCfgRefresh');
             if (rf) rf.addEventListener('click', async function () {
                 rf.disabled = true;
@@ -1406,20 +1436,11 @@ async function wbOpenConfig(el) {
                     }
                 });
             });
-        },
-        onOk: async function (box) {
-            var f = ADM.readForm(box);
-            await ADM.api('/api/workbuddy/config', {
-                method: 'POST',
-                body: { proxy: f.proxy, timeout: parseInt(f.timeout, 10) || 15 }
-            });
-            return true;
         }
     });
-    if (ok) {
-        ADM.toast('设置已保存', 'ok');
-        await wbRefresh(el, '');
-    }
+    // 仅「刷新登录态 / 移除账号」这类副作用操作会 close(true)，此时才刷新；
+    // 单纯改配置字段（自动保存）或点「关闭」返回 null/false，绝不重绘页面。
+    if (ok) await wbRefresh(el, '');
 }
 
 /* ---------------- 手动添加账号 ---------------- */

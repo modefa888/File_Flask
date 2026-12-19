@@ -27,6 +27,9 @@ from flask import (
 
 from ...services.ide.collab import (
     create_room, get_room, list_rooms, list_group, delete_room,
+    set_allowed_users, kick_peer, CHAT_LOG_MAX, CHAT_TEXT_MAX,
+    ANNOT_LOG_MAX, ANNOT_TEXT_MAX,
+    save_chat_log, save_annotation, mark_annotation_deleted,
     apply_op, author_runs, color_for, _transform,
 )
 bp = Blueprint("collab", __name__)
@@ -223,6 +226,58 @@ def api_delete_room(token):
     if not delete_room(token):
         return jsonify({"error": "房间不存在"}), 404
     return jsonify({"success": True})
+
+
+@bp.route("/api/collab/<token>/members", methods=["GET", "POST"])
+def api_collab_members(token):
+    """房间成员管理（房主操作，凭 hostKey 鉴权）。
+
+    GET：返回在线成员与当前白名单（凭 token 即可读，与邀请链接同权限）。
+    POST body {hostKey, allowedUsers:[...]|null}：更新加入白名单，仅房主可改。
+      - allowedUsers 为 null/[] = 取消限制（任何人凭链接加入）。
+    """
+    room = get_room(token)
+    if not room:
+        return jsonify({"error": "房间不存在或已结束"}), 404
+    if request.method == "GET":
+        with room.lock:
+            return jsonify({
+                "peers": room.peers_list(),
+                "allowedUsers": room.allowed_users or [],
+                "maxPeers": room.max_peers,
+            })
+    body = request.get_json(silent=True) or {}
+    host_key = (body.get("hostKey") or "").strip()
+    if not (host_key and room.host_key and host_key == room.host_key):
+        return jsonify({"error": "仅房主可以管理成员"}), 403
+    allowed = set_allowed_users(token, body.get("allowedUsers"))
+    return jsonify({"success": True, "allowedUsers": allowed or []})
+
+
+@bp.route("/api/collab/<token>/kick", methods=["POST"])
+def api_collab_kick(token):
+    """房主踢出在线成员：body {hostKey, peerId}。"""
+    body = request.get_json(silent=True) or {}
+    ok, error, kicked, peers = kick_peer(
+        token, (body.get("peerId") or "").strip(), (body.get("hostKey") or "").strip())
+    if not ok:
+        status = 403 if "房主" in (error or "") else 400
+        return jsonify({"error": error}), status
+    # 通知被踢者已被移除（其 ws 由我们主动关闭，避免它自动重连回来）
+    try:
+        kicked["ws"].send(json.dumps({"type": "kicked",
+                                      "message": "你已被房主移出协作"}))
+    except Exception:
+        pass
+    try:
+        kicked["ws"].close()
+    except Exception:
+        pass
+    room = get_room(token)
+    if room:
+        _broadcast(room, {"type": "leave", "id": body.get("peerId")})
+        _broadcast(room, {"type": "presence", "peers": peers})
+    return jsonify({"success": True, "name": kicked["name"]})
 
 
 @bp.route("/api/collab/<token>/baseline")
@@ -430,6 +485,8 @@ def register_collab_ws(sock):
                 "name": room.name,
                 "view": room.view,
                 "peers": room.peers_list(skip_sid=sid),
+                "chat": list(room.chat_log),   # 实时聊天历史（内存，随房间生命周期）
+                "annotations": list(room.annotations),  # 聊天消息批注历史
             }))
 
         try:
@@ -503,6 +560,80 @@ def register_collab_ws(sock):
                         _send_welcome()
                     except Exception:
                         break
+
+                elif mtype == "chat":
+                    # 实时聊天：文本做长度截断 + 去空白，昵称/颜色以服务端会话为准（防伪造）
+                    text = (msg.get("text") or "")
+                    if not isinstance(text, str):
+                        text = ""
+                    text = text.strip()[:CHAT_TEXT_MAX]
+                    if not text:
+                        continue
+                    chat_msg = {
+                        "type": "chat",
+                        "id": sid,
+                        "mid": uuid.uuid4().hex[:12],   # 消息唯一 id：批注按它关联
+                        "name": name,
+                        "color": color,
+                        "text": text,
+                        "ts": int(time.time() * 1000),
+                    }
+                    with room.lock:
+                        room.chat_log.append(chat_msg)
+                        if len(room.chat_log) > CHAT_LOG_MAX:
+                            del room.chat_log[:len(room.chat_log) - CHAT_LOG_MAX]
+                    # 实时落库：广播与持久化并行做，库里始终留得住（重启 / 关房不丢）
+                    save_chat_log(room.token, chat_msg)
+                    _broadcast(room, chat_msg, except_sid=None)
+
+                elif mtype == "annotate":
+                    # 批注：关联聊天消息 mid + 代码锚点（行:列），昵称/颜色以服务端会话为准
+                    action = msg.get("action") or "add"
+                    if action == "del":
+                        # 删除：仅作者本人或房主可删
+                        aid = str(msg.get("id") or "")[:64]
+                        with room.lock:
+                            target = next((a for a in room.annotations if a.get("id") == aid), None)
+                            if not target:
+                                continue
+                            if target.get("sid") != sid and room.host_sid != sid:
+                                continue
+                            room.annotations = [a for a in room.annotations if a.get("id") != aid]
+                        mark_annotation_deleted(room.token, aid)
+                        _broadcast(room, {"type": "annotate", "action": "del", "id": aid}, except_sid=None)
+                        continue
+                    text = (msg.get("text") or "")
+                    if not isinstance(text, str):
+                        text = ""
+                    text = text.strip()[:ANNOT_TEXT_MAX]
+                    if not text:
+                        continue
+                    mid = str(msg.get("mid") or "")[:64]
+                    anchor = msg.get("anchor") if isinstance(msg.get("anchor"), dict) else {}
+                    def _anch_int(k, default=1):
+                        try: return max(1, int(anchor.get(k, default)))
+                        except (TypeError, ValueError): return default
+                    annot = {
+                        "type": "annotate",
+                        "action": "add",
+                        "id": uuid.uuid4().hex[:12],
+                        "mid": mid,
+                        "anchor": {
+                            "sl": _anch_int("sl"), "sc": _anch_int("sc"),
+                            "el": _anch_int("el"), "ec": _anch_int("ec"),
+                        },
+                        "text": text,
+                        "sid": sid,
+                        "name": name,
+                        "color": color,
+                        "ts": int(time.time() * 1000),
+                    }
+                    with room.lock:
+                        room.annotations.append(annot)
+                        if len(room.annotations) > ANNOT_LOG_MAX:
+                            del room.annotations[:len(room.annotations) - ANNOT_LOG_MAX]
+                    save_annotation(room.token, annot)
+                    _broadcast(room, annot, except_sid=None)
 
                 elif mtype == "ping":
                     try:

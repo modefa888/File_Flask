@@ -39,6 +39,8 @@
     <style>{% include "adm/css/08_自定义下拉框.css" %}</style>
     {# 数据源切换：SQLite / MySQL 后端切换与数据迁移 #}
     <style>{% include "adm/css/09_数据源切换.css" %}</style>
+    {# 协作记录：聊天 / 批注表格长文本折叠 #}
+    <style>{% include "adm/css/10_协作记录.css" %}</style>
 </head>
 
 <body class="adm">
@@ -119,6 +121,8 @@
         window.ADM_USER = {{ username|tojson }};
         /* 当前数据源展示文案（后端计算，切换 SQLite / MySQL 后自动更新），供各模块标注「数据来源」 */
         window.ADM_SOURCE_LABEL = {{ source_label|tojson }};
+        /* 后台 Toast 通知位置（后端配置：右下 / 左下 / 右上 / 左上 / 居中） */
+        window.ADM_TOAST_POSITION = {{ toast_position|tojson }};
         {% include "adm/js/00_base.js" %}
         {% include "adm/js/01_概览.js" %}
         {% include "adm/js/02_用户管理.js" %}
@@ -161,6 +165,8 @@
         {# 视频播放统计：按文件累计的真实播放时长与起播次数（服务端统计） #}
         {% include "adm/js/29_视频播放统计.js" %}
         {% include "adm/js/30_注册设置.js" %}
+        {# 协作聊天 / 批注记录：实时落库后的持久化审计与清理 #}
+        {% include "adm/js/31_协作记录.js" %}
         {% include "adm/js/99_初始化.js" %}
     </script>
     <script src="/static/js/custom-select.js"></script>

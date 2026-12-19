@@ -945,8 +945,16 @@ var ADM = window.ADM = {
     },
 
     /* ---------------- Toast ---------------- */
+    /* 设置通知位置：右下 / 左下 / 右上 / 左上 / 居中。只改 data-pos，不重绘。 */
+    setToastPosition: function (pos) {
+        var box = document.getElementById('admToast');
+        if (!box) return;
+        var valid = ['bottom-right', 'bottom-left', 'top-right', 'top-left', 'center'];
+        box.setAttribute('data-pos', valid.indexOf(pos) >= 0 ? pos : 'bottom-right');
+    },
     toast: function (msg, tone) {
         var box = document.getElementById('admToast');
+        if (box && !box.hasAttribute('data-pos')) ADM.setToastPosition(window.ADM_TOAST_POSITION);
         var el = document.createElement('div');
         el.className = 'adm-toast ' + (tone || 'ok');
         el.textContent = msg;
@@ -1081,6 +1089,9 @@ var ADM = window.ADM = {
         }
     }
 };
+
+/* 进页面即按后端配置定位通知容器（window.ADM_TOAST_POSITION 由 /admin 注入）。 */
+ADM.setToastPosition(window.ADM_TOAST_POSITION);
 
 /* 通用日志查看器：fetcher(offset) 需返回 { text, offset, running, status } 结构。
  * 运行中自动逐秒轮询追加，关闭弹窗即停止。

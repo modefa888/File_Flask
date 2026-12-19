@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>协作编辑 · 文件管理</title>
+<link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}?v=2">
 <script>/* 尽早应用上次选择的主题，避免首屏先闪一下深色 */try { if (localStorage.getItem("collab.theme") === "light") document.documentElement.classList.add("theme-light"); } catch (e) {}</script>
 <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
 <link rel="stylesheet" href="/static/vendor/codemirror/codemirror.min.css">
@@ -107,6 +108,255 @@
     color: #9aa0a6; font-size: 12px; display: none;
   }
   #ed { flex: 1; min-height: 0; }
+  /* ---------- 右侧实时聊天面板 ---------- */
+  #chatPanel {
+    width: 300px; flex: none; display: flex; flex-direction: column; position: relative;
+    background: #1b1b1d; border-left: 1px solid #2c2c2c; min-height: 0;
+  }
+  #chatPanel.hidden { display: none; }
+  /* 左边缘左右拖动调宽 */
+  .chat-resize {
+    position: absolute; left: -3px; top: 0; width: 7px; height: 100%; cursor: col-resize; z-index: 8;
+  }
+  .chat-resize::after {
+    content: ""; position: absolute; left: 3px; top: 0; width: 1px; height: 100%;
+    background: transparent; transition: background .15s;
+  }
+  .chat-resize:hover::after, .chat-resize.dragging::after { background: #4fd1c5; }
+  /* 悬浮模式：可任意拖动，右下角可拖拽调整大小 */
+  #chatPanel.floating {
+    position: fixed; z-index: 120; border: 1px solid #3c3c3c; border-radius: 10px;
+    box-shadow: 0 18px 50px rgba(0, 0, 0, .55); overflow: hidden;
+  }
+  #chatPanel.floating .chat-hd { cursor: move; user-select: none; }
+  .chat-float-resize { display: none; position: absolute; right: 0; bottom: 0; width: 18px; height: 18px; cursor: nwse-resize; z-index: 8; }
+  #chatPanel.floating .chat-float-resize { display: block; }
+  .chat-float-resize::after {
+    content: ""; position: absolute; right: 4px; bottom: 4px; width: 10px; height: 10px;
+    border-right: 2px solid #6a6a6a; border-bottom: 2px solid #6a6a6a; border-radius: 0 0 3px 0;
+  }
+  .chat-float-resize:hover::after { border-color: #4fd1c5; }
+  #chatFloatBtn.on { color: #4fd1c5; background: #263c3c; }
+  .chat-hd {
+    display: flex; align-items: center; gap: 8px; padding: 9px 12px;
+    background: #181818; border-bottom: 1px solid #2c2c2c; font-size: 13px; font-weight: 600;
+    flex: none;
+  }
+  .chat-hd > span:first-child { display: inline-flex; align-items: center; gap: 6px; }
+  .chat-hd > span:first-child i { color: #6cb6ff; }
+  .chat-hd-sp { flex: 1; }
+  .chat-online { font-size: 11px; font-weight: 400; color: #8a8a8a; white-space: nowrap; }
+  .chat-hd button {
+    background: none; border: none; color: #8a8a8a; cursor: pointer; padding: 2px 5px; font-size: 14px;
+    line-height: 1; border-radius: 4px;
+  }
+  .chat-hd button:hover { background: #2d2d33; color: #d4d4d4; }
+  .chat-msgs {
+    flex: 1; min-height: 0; overflow-y: auto; padding: 12px; display: flex;
+    flex-direction: column; gap: 12px;
+  }
+  .chat-empty {
+    margin: auto; text-align: center; color: #6a6a6a; font-size: 12px; line-height: 2; user-select: none;
+  }
+  .chat-empty i { font-size: 30px; color: #4a4a4a; }
+  .chat-msg { display: flex; gap: 8px; align-items: flex-start; }
+  .chat-msg.mine { flex-direction: row-reverse; }
+  .chat-av {
+    width: 26px; height: 26px; flex: none; border-radius: 50%; display: flex;
+    align-items: center; justify-content: center; font-size: 11px; font-weight: 700; color: #10161d;
+  }
+  .chat-body { max-width: calc(100% - 38px); width: fit-content; min-width: 0; }
+  .chat-meta { font-size: 11px; color: #8a8a8a; margin-bottom: 3px; display: flex; gap: 6px; align-items: baseline; }
+  .chat-msg.mine .chat-meta { flex-direction: row-reverse; }
+  .chat-meta .cn { font-weight: 600; color: #b9c6d4; }
+  .chat-meta .ct { font-size: 10px; color: #6a6a6a; }
+  .chat-bubble {
+    display: inline-block; padding: 7px 10px; border-radius: 10px; font-size: 13px; line-height: 1.5;
+    background: #2d2d33; color: #e6e6e6; word-break: break-word; white-space: pre-wrap;
+    border-top-left-radius: 3px;
+  }
+  .chat-msg.mine .chat-bubble { background: #14568c; color: #fff; border-top-left-radius: 10px; border-top-right-radius: 3px; }
+  /* 一键发送的首行标注（行号 + 字符数）：黄色加粗，点击可定位到编辑器对应代码 */
+  .chat-bubble .chat-loc {
+    color: #ffd54a; font-weight: 700; cursor: pointer; border-radius: 3px;
+    transition: background .15s ease;
+  }
+  .chat-bubble .chat-loc::after { content: " ↗"; }
+  .chat-bubble .chat-loc:hover { background: rgba(255, 213, 74, .16); text-decoration: underline; }
+  /* 消息里的 emoji：放大、无背景、持续动态 */
+  .chat-bubble .chat-emoji {
+    display: inline-block; font-size: 1.6em; line-height: 1; background: transparent;
+    animation: chat-msg-emoji 1.8s ease-in-out infinite;
+  }
+  .chat-bubble.emoji-only, .chat-msg.mine .chat-bubble.emoji-only {
+    background: transparent; padding: 0; border-radius: 0; font-size: 30px; line-height: 1.2;
+  }
+  .chat-bubble.emoji-only .chat-emoji {
+    font-size: 1.15em; animation: chat-msg-emoji-big 2.2s ease-in-out infinite;
+  }
+  @keyframes chat-msg-emoji { 0%, 100% { transform: scale(1) rotate(0); } 50% { transform: scale(1.25) rotate(10deg); } }
+  @keyframes chat-msg-emoji-big { 0%, 100% { transform: scale(1) translateY(0); } 50% { transform: scale(1.18) translateY(-5px); } }
+  .chat-input-wrap {
+    display: flex; gap: 6px; align-items: flex-end; padding: 10px;
+    border-top: 1px solid #2c2c2c; background: #181818; flex: none;
+  }
+  #chatInput {
+    flex: 1; width: auto; min-width: 0; box-sizing: border-box; resize: none; background: #252528; border: 1px solid #3c3c3c;
+    color: #d4d4d4; border-radius: 6px; padding: 7px 9px; font-size: 12px;
+    font-family: inherit; line-height: 1.4; outline: none; min-height: 38px; max-height: 100px;
+  }
+  #chatInput:focus { border-color: #0a6aa8; }
+  #chatSend {
+    flex: none; width: 38px; height: 38px; border: none; border-radius: 6px; cursor: pointer;
+    background: #0d7ec4; color: #fff; font-size: 15px; display: flex; align-items: center; justify-content: center;
+  }
+  #chatSend:hover { background: #0a6aa8; }
+  #chatSend:disabled { background: #3c3c3c; color: #6a6a6a; cursor: not-allowed; }
+  /* 输入区：表情按钮 + 悬浮表情面板（表情不常驻显示，点按钮才弹出） */
+  .chat-input-box { flex: 1; min-width: 0; position: relative; display: flex; flex-direction: row; align-items: center; gap: 6px; }
+  .chat-emoji-btn {
+    flex: none; align-self: center; width: 36px; height: 34px; padding: 0; border: 0; border-radius: 8px;
+    background: transparent; color: inherit; cursor: pointer; font-size: 24px; line-height: 1;
+    transition: transform .18s ease, background .18s ease;
+  }
+  .chat-emoji-btn > span { display: inline-block; animation: chat-emoji-wiggle 3.2s ease-in-out infinite; }
+  .chat-emoji-btn:hover { transform: scale(1.2); }
+  .chat-emoji-btn.on { background: #12475f; }
+  .chat-emoji-btn.on > span { animation: chat-emoji-pop .3s ease-out; }
+  /* 一键发送：把编辑器里选中的代码直接发到聊天室 */
+  .chat-code-btn {
+    flex: none; align-self: center; width: 36px; height: 34px; padding: 0; border: 0; border-radius: 8px;
+    background: transparent; color: #6cb6ff; cursor: pointer; font-size: 17px; line-height: 1;
+    transition: transform .18s ease, background .18s ease, color .18s ease;
+  }
+  .chat-code-btn > i { display: inline-block; animation: chat-code-pulse 2.6s ease-in-out infinite; }
+  .chat-code-btn:hover { transform: scale(1.2); background: #12475f; color: #d4f0ff; }
+  .chat-code-btn:active { transform: scale(1.05); }
+  @keyframes chat-code-pulse { 0%, 100% { transform: scale(1); opacity: .85; } 50% { transform: scale(1.16); opacity: 1; } }
+  @keyframes chat-emoji-wiggle { 0%, 100% { transform: rotate(-12deg) scale(1); } 50% { transform: rotate(12deg) scale(1.15); } }
+  .chat-emoji-panel {
+    position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 30; width: 300px;
+    max-height: 280px; overflow-y: auto; padding: 10px; border-radius: 12px;
+    display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px;
+    background: rgba(34, 34, 40, .96); border: 1px solid #444; box-shadow: 0 14px 34px rgba(0, 0, 0, .5);
+    animation: chat-panel-in .18s ease-out;
+  }
+  .chat-emoji-panel.hidden { display: none; }
+  .chat-emoji-panel button {
+    border: 0; background: transparent; cursor: pointer; border-radius: 6px; padding: 6px 0;
+    font-size: 23px; line-height: 1.2; transition: transform .15s ease;
+    animation: chat-emoji-pop .26s ease-out backwards; animation-delay: calc(var(--i) * 6ms);
+  }
+  .chat-emoji-panel button:hover { transform: scale(1.4); }
+  @keyframes chat-panel-in { from { opacity: 0; transform: translateY(6px) scale(.96); } to { opacity: 1; transform: translateY(0) scale(1); } }
+  @keyframes chat-emoji-pop { from { opacity: 0; transform: scale(.4) rotate(-18deg); } to { opacity: 1; transform: scale(1) rotate(0); } }
+  @media (prefers-reduced-motion: reduce) {
+    .chat-emoji-btn > span, .chat-emoji-panel, .chat-emoji-panel button,
+    .chat-code-btn > i, .chat-bubble .chat-emoji { animation: none; }
+  }
+  /* 聊天消息批注 */
+  .chat-ann-btn {
+    display: inline-flex; align-items: center; gap: 3px; margin-top: 3px;
+    border: 0; background: transparent; color: #8fa8bd; cursor: pointer;
+    font-size: 11px; padding: 2px 4px; border-radius: 4px;
+  }
+  .chat-ann-btn:hover { background: #2c3a47; color: #6cb6ff; }
+  .chat-ann-btn.on { color: #ffd54a; }
+  .chat-ann-box { margin-top: 5px; padding: 6px 8px; border-radius: 6px; background: #242428; border: 1px solid #3a3a3c; }
+  .chat-ann-item { font-size: 11px; line-height: 1.5; padding: 3px 0; border-bottom: 1px dashed #3a3a3c; word-break: break-word; }
+  .chat-ann-item:last-of-type { border-bottom: 0; }
+  .chat-ann-item .ah { color: #6cb6ff; font-weight: 600; }
+  .chat-ann-item .at { color: #7a7a7a; font-size: 10px; margin-left: 4px; }
+  .chat-ann-item .ax { float: right; border: 0; background: transparent; color: #8a8a8a; cursor: pointer; }
+  .chat-ann-item .ax:hover { color: #ff8080; }
+  .chat-ann-form { display: flex; gap: 4px; margin-top: 5px; align-items: flex-end; }
+  .chat-ann-form textarea {
+    flex: 1; min-width: 0; min-height: 34px; max-height: 130px; resize: vertical;
+    border: 1px solid #3c3c3c; background: #1a1a1d; color: #d4d4d4;
+    border-radius: 5px; padding: 4px 7px; font-size: 11px; line-height: 1.5;
+  }
+  .chat-ann-form textarea:focus { outline: none; border-color: #0a6aa8; }
+  .chat-ann-form button {
+    flex: none; align-self: stretch; border: 0; border-radius: 5px; padding: 0 9px;
+    cursor: pointer; font-size: 11px; background: #0a6aa8; color: #fff; white-space: nowrap;
+  }
+  .chat-ann-form button:hover { background: #0a7ec4; }
+  .chat-ann-form button:disabled { opacity: .5; cursor: not-allowed; }
+  /* 编辑器行侧批注：零占位悬浮徽标 + 悬浮卡片 */
+  .cm-ann-widget { position: relative; height: 0; overflow: visible; }
+  .cm-ann-pill {
+    position: absolute; left: 4px; top: -19px; z-index: 20;
+    display: inline-flex; align-items: center; gap: 3px; padding: 1px 6px;
+    border: 1px solid rgba(255, 213, 74, .6); border-radius: 10px; background: rgba(58, 51, 32, .25);
+    color: #ffe08a; font-size: 10px; line-height: 15px; cursor: pointer;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, .18); white-space: nowrap;
+  }
+  .cm-ann-pill b { color: #ffd54a; font-weight: 700; }
+  .cm-ann-pill:hover, .cm-ann-pill:focus { background: rgba(74, 64, 38, .45); border-color: #ffe08a; outline: none; }
+  .cm-ann-float {
+    position: fixed; z-index: 500; min-width: 230px; max-width: min(380px, calc(100vw - 24px));
+    max-height: 320px; overflow: auto; padding: 8px 10px;
+    background: #2a2721; border: 1px solid #ffd54a; border-radius: 9px;
+    box-shadow: 0 16px 42px rgba(0, 0, 0, .45); color: #e8e2d0; font-size: 11px;
+  }
+  .cm-ann-float.hidden { display: none; }
+  .caf-head { display: flex; align-items: center; gap: 6px; color: #ffd54a; font-weight: 600; margin-bottom: 5px; }
+  .caf-head span { margin-left: auto; color: #9e957c; font-size: 10px; font-weight: 400; }
+  .caf-item { padding: 5px 4px; border-top: 1px dashed #5b5340; cursor: pointer; }
+  .caf-item:hover { background: rgba(255, 213, 74, .08); }
+  .caf-meta { display: flex; align-items: center; gap: 5px; }
+  .caf-name { color: #ffd54a; font-weight: 600; }
+  .caf-time { color: #9e957c; font-size: 10px; }
+  .caf-meta .ax { margin-left: auto; border: 0; background: transparent; color: #9e957c; cursor: pointer; font-size: 11px; padding: 0 2px; }
+  .caf-meta .ax:hover { color: #ff8080; text-decoration: underline; }
+  .caf-text { margin-top: 2px; line-height: 1.5; word-break: break-word; white-space: pre-wrap; }
+  /* 悬浮卡片内直接添加批注 */
+  .caf-add { margin-top: 6px; padding-top: 6px; border-top: 1px dashed #5b5340; }
+  .caf-add textarea {
+    width: 100%; box-sizing: border-box; resize: vertical; min-height: 34px; max-height: 120px;
+    background: #24242a; border: 1px solid #555; border-radius: 5px; color: #e8e2d0;
+    font-size: 11px; line-height: 1.5; padding: 5px 7px; font-family: inherit;
+  }
+  .caf-add textarea:focus { outline: none; border-color: #ffd54a; }
+  .caf-add .caf-add-btn {
+    display: block; margin: 6px 0 0 auto; padding: 3px 12px; border: 1px solid #ffd54a;
+    border-radius: 5px; background: transparent; color: #ffd54a; cursor: pointer; font-size: 11px;
+  }
+  .caf-add .caf-add-btn:hover:not(:disabled) { background: #ffd54a; color: #2a2721; }
+  .caf-add .caf-add-btn:disabled { border-color: #555; color: #777; cursor: not-allowed; }
+  /* 删除批注二次确认悬浮框 */
+  .cm-ann-confirm {
+    position: fixed; z-index: 600; width: 210px; padding: 10px 12px;
+    background: #2a2721; border: 1px solid #ff6b6b; border-radius: 9px;
+    box-shadow: 0 16px 42px rgba(0, 0, 0, .5); color: #e8e2d0; font-size: 12px;
+  }
+  .cm-ann-confirm.hidden { display: none; }
+  .cac-title { line-height: 1.5; margin-bottom: 8px; }
+  .cac-btns { display: flex; justify-content: flex-end; gap: 8px; }
+  .cac-btns button { border: 1px solid #555; border-radius: 5px; padding: 4px 12px; background: transparent; color: #d4d4d4; cursor: pointer; font-size: 11px; }
+  .cac-btns .cac-cancel:hover { border-color: #888; color: #fff; }
+  .cac-btns .cac-ok { border-color: #ff6b6b; color: #ff8a8a; }
+  .cac-btns .cac-ok:hover { background: #ff6b6b; color: #fff; }
+  /* 编辑器右键：选中内容一键发送到聊天室 */
+  .cm-chat-menu {
+    position: fixed; z-index: 200; padding: 4px; border-radius: 8px;
+    background: #25252b; border: 1px solid #454545; box-shadow: 0 12px 30px rgba(0, 0, 0, .5);
+    font-size: 12px;
+  }
+  .cm-chat-menu.hidden { display: none; }
+  .cm-chat-menu button {
+    display: block; width: 100%; text-align: left; border: 0; border-radius: 5px;
+    background: transparent; color: #d4d4d4; padding: 7px 10px; cursor: pointer; font-size: 12px;
+  }
+  .cm-chat-menu button:hover:not(:disabled) { background: #37474f; color: #fff; }
+  .cm-chat-menu button:disabled { color: #6a6a6a; cursor: not-allowed; }
+  /* 头部聊天开关：未读小红点 */
+  .chat-toggle { position: relative; }
+  .chat-toggle .chat-unread {
+    position: absolute; top: -5px; right: -6px; min-width: 16px; height: 16px; padding: 0 4px;
+    background: #d9534f; color: #fff; border-radius: 8px; font-size: 10px; line-height: 16px;
+    text-align: center; font-weight: 700;
+  }
   /* 编辑区上方标签页：批量分享时在共享文件间快速切换（与左侧树联动） */
   #tabs {
     display: none; background: #181818; border-bottom: 1px solid #2c2c2c;
@@ -316,6 +566,70 @@
   }
   /* 浅色底上把作者色略微加深，避免黄/浅绿在白底上看不清（只作用于改动字符，不含行背景） */
   html.theme-light .collab-ink { filter: brightness(.72) saturate(1.15); }
+  /* 右侧实时聊天（浅色） */
+  html.theme-light #chatPanel { background: #fbfbfb; border-left-color: #d8d8d8; }
+  html.theme-light .chat-hd { background: #f6f6f6; border-bottom-color: #d8d8d8; color: #1f2328; }
+  html.theme-light .chat-hd > span:first-child i { color: #005fb8; }
+  html.theme-light .chat-hd button { color: #6a6a6a; }
+  html.theme-light .chat-hd button:hover { background: #e8e8e8; color: #1f2328; }
+  html.theme-light .chat-online { color: #6a6a6a; }
+  html.theme-light .chat-empty { color: #9aa0a6; }
+  html.theme-light .chat-empty i { color: #c8c8c8; }
+  html.theme-light .chat-meta .cn { color: #4a5560; }
+  html.theme-light .chat-meta .ct { color: #9aa0a6; }
+  html.theme-light .chat-bubble { background: #eaecef; color: #1f2328; }
+  html.theme-light .chat-bubble.emoji-only,
+  html.theme-light .chat-msg.mine .chat-bubble.emoji-only { background: transparent; }
+  html.theme-light .chat-msg.mine .chat-bubble { background: #005fb8; color: #fff; }
+  html.theme-light .chat-bubble .chat-loc { color: #a06a00; }
+  html.theme-light .chat-input-wrap { background: #f6f6f6; border-top-color: #d8d8d8; }
+  html.theme-light #chatInput { background: #ffffff; border-color: #d0d0d0; color: #1f2328; }
+  html.theme-light #chatInput:focus { border-color: #005fb8; }
+  html.theme-light #chatSend { background: #005fb8; }
+  html.theme-light #chatSend:hover { background: #004c94; }
+  html.theme-light #chatSend:disabled { background: #d0d0d0; color: #9aa0a6; }
+  html.theme-light .chat-emoji-btn.on { background: #c9e6f5; }
+  html.theme-light .chat-code-btn { color: #005fb8; }
+  html.theme-light .chat-code-btn:hover { background: #dcecf5; color: #004c94; }
+  html.theme-light .chat-ann-btn { color: #5a6b7a; }
+  html.theme-light .chat-ann-btn:hover { background: #e4ecf2; color: #005fb8; }
+  html.theme-light .chat-ann-btn.on { color: #a06a00; }
+  html.theme-light .chat-ann-box { background: #f6f6f6; border-color: #d8d8d8; }
+  html.theme-light .chat-ann-item { border-bottom-color: #e0e0e0; }
+  html.theme-light .chat-ann-item .ah { color: #005fb8; }
+  html.theme-light .chat-ann-item .at { color: #9aa0a6; }
+  html.theme-light .chat-ann-form textarea { background: #fff; border-color: #d0d0d0; color: #1f2328; }
+  html.theme-light .chat-ann-form textarea:focus { border-color: #005fb8; }
+  html.theme-light .cm-ann-pill { background: rgba(255, 248, 225, .45); border-color: rgba(217, 164, 0, .65); color: #7a5c00; box-shadow: 0 2px 10px rgba(0, 0, 0, .08); }
+  html.theme-light .cm-ann-pill b { color: #a06a00; }
+  html.theme-light .cm-ann-pill:hover { background: rgba(255, 242, 204, .85); border-color: #b88600; }
+  html.theme-light .cm-ann-float { background: #fffdf6; border-color: #d9a400; color: #4a3b12; box-shadow: 0 16px 42px rgba(0, 0, 0, .22); }
+  html.theme-light .caf-head { color: #a06a00; }
+  html.theme-light .caf-head span, html.theme-light .caf-time { color: #9a8a60; }
+  html.theme-light .caf-item { border-top-color: #ead9a6; }
+  html.theme-light .caf-item:hover { background: #fff6d9; }
+  html.theme-light .caf-name { color: #a06a00; }
+  html.theme-light .caf-meta .ax { color: #9a8a60; }
+  html.theme-light .caf-add { border-top-color: #ead9a6; }
+  html.theme-light .caf-add textarea { background: #fff; border-color: #d0d0d0; color: #1f2328; }
+  html.theme-light .caf-add textarea:focus { border-color: #d9a400; }
+  html.theme-light .caf-add .caf-add-btn { border-color: #d9a400; color: #a06a00; }
+  html.theme-light .caf-add .caf-add-btn:hover:not(:disabled) { background: #d9a400; color: #fff; }
+  html.theme-light .caf-add .caf-add-btn:disabled { border-color: #ccc; color: #aaa; }
+  html.theme-light .cm-ann-confirm { background: #fffdf6; border-color: #e05555; color: #4a3b12; box-shadow: 0 16px 42px rgba(0, 0, 0, .22); }
+  html.theme-light .cac-btns button { border-color: #ccc; color: #555; }
+  html.theme-light .cac-btns .cac-cancel:hover { border-color: #999; color: #222; }
+  html.theme-light .cac-btns .cac-ok { border-color: #e05555; color: #c62828; }
+  html.theme-light .cac-btns .cac-ok:hover { background: #e05555; color: #fff; }
+  html.theme-light .chat-emoji-panel { background: rgba(255, 255, 255, .97); border-color: #d0d0d0; box-shadow: 0 14px 34px rgba(0, 0, 0, .18); }
+  html.theme-light .chat-resize:hover::after, html.theme-light .chat-resize.dragging::after { background: #0a6aa8; }
+  html.theme-light #chatPanel.floating { border-color: #d0d0d0; box-shadow: 0 18px 50px rgba(0, 0, 0, .2); }
+  html.theme-light .chat-float-resize::after { border-color: #9aa0a6; }
+  html.theme-light #chatFloatBtn.on { color: #005fb8; background: #dcecf5; }
+  html.theme-light .cm-chat-menu { background: #fff; border-color: #d0d0d0; box-shadow: 0 12px 30px rgba(0, 0, 0, .18); }
+  html.theme-light .cm-chat-menu button { color: #1f2328; }
+  html.theme-light .cm-chat-menu button:hover:not(:disabled) { background: #e8f0f5; color: #005fb8; }
+  html.theme-light .cm-chat-menu button:disabled { color: #9aa0a6; }
 </style>
 </head>
 <body>
@@ -328,6 +642,7 @@
   <input id="myName" style="width:110px" placeholder="你的昵称" maxlength="20">
   <button id="renameBtn" title="修改在协作中显示的名字"><i class="bi bi-pencil"></i></button>
   <button id="reloadBtn" title="重新载入房主的最新内容（解决内容不一致）"><i class="bi bi-arrow-clockwise"></i> 载入</button>
+  <button id="chatBtn" class="chat-toggle" title="显示/隐藏实时聊天"><i class="bi bi-chat-dots"></i><span class="chat-unread" id="chatUnread" style="display:none"></span></button>
   <span class="st off" id="st">○ 未连接</span>
   <a href="/logout" title="退出登录" style="color:#9aa0a6;margin-left:4px"><i class="bi bi-box-arrow-right"></i></a>
 </header>
@@ -345,7 +660,30 @@
     <div id="ed"></div>
     <div id="viewer" style="display:none"></div>
   </div>
+  <aside id="chatPanel">
+    <div class="chat-resize" id="chatResize" title="左右拖动调整聊天栏宽度"></div>
+    <div class="chat-hd">
+      <span><i class="bi bi-chat-dots"></i> 实时聊天</span>
+      <span class="chat-hd-sp"></span>
+      <span class="chat-online" id="chatOnline" title="在线人数">0 人在线</span>
+      <button id="chatFloatBtn" title="切换悬浮模式（可任意拖动）"><i class="bi bi-arrows-move"></i></button>
+      <button id="chatClose" title="收起聊天栏"><i class="bi bi-x-lg"></i></button>
+    </div>
+    <div class="chat-msgs" id="chatMsgs">
+      <div class="chat-empty" id="chatEmpty"><i class="bi bi-chat-square-dots"></i><br>还没有消息，打个招呼吧</div>
+    </div>
+    <div class="chat-input-wrap">
+      <div class="chat-input-box">
+        <button type="button" class="chat-code-btn" id="chatCodeBtn" title="一键发送编辑器中选中的代码"><i class="bi bi-code-slash"></i></button>
+        <div class="chat-emoji-panel hidden" id="chatEmojiPanel"></div>
+        <textarea id="chatInput" rows="2" placeholder="输入消息，Enter 发送 / Shift+Enter 换行" maxlength="2000"></textarea>
+      </div>
+      <button id="chatSend" title="发送消息"><i class="bi bi-send-fill"></i></button>
+    </div>
+    <div class="chat-float-resize" id="chatFloatResize" title="拖动调整悬浮窗大小"></div>
+  </aside>
 </main>
+<div id="cmChatMenu" class="cm-chat-menu hidden"><button type="button" id="cmChatSend">💬 发送到聊天室</button><button type="button" id="cmChatAnn">📝 批注选中代码</button></div>
 <div id="tip" style="display:none"><div class="box" id="tipBox"></div></div>
 <!-- 下载二次确认悬浮框：点「下载」后先确认，再真正发起下载 -->
 <div id="dl-confirm" style="display:none">
@@ -414,6 +752,12 @@
     shareType: null, // "room"=单文件分享（原行为）；"group"=批量分享（左侧列出被勾选的文件）
     rooms: [],       // 批量分享组里的房间列表
     closedTabs: {},  // 本端已关闭的标签（token→1）：只影响标签栏显示，不改变房主的分享
+    chatOpen: true,  // 聊天面板是否展开（偏好记 localStorage）
+    chatUnread: 0,   // 面板收起时的未读计数
+    annotations: [],  // 聊天消息批注：{id,mid,anchor,text,name,color,ts}
+    annDraft: {},     // 每条消息的输入草稿 mid -> text
+    pendingAnnotate: false, // 右键「批注选中代码」：发出代码后自动展开批注框
+    annWidgets: [],   // 编辑器里已挂的批注 widget，刷新时先清理
   };
 
   if (!shareId) {
@@ -430,6 +774,434 @@
     styleActiveLine: true,
   });
   S.cm = cm;
+
+  /* ---------------- 编辑器右键：选中代码一键发送到聊天室 ---------------- */
+  /* 编辑器选中内容 → 聊天室：右键菜单与聊天输入区的「一键发送」按钮共用同一套逻辑 */
+  function editorChatSelectionInfo() {
+    if (!S.cm) return { text: "", header: "" };
+    var cm = S.cm;
+    var hasSel = !!(cm.somethingSelected && cm.somethingSelected());
+    var cur = cm.getCursor();
+    // 记录精确起止位置（行 + 列），点击标注时才能选中到具体字符串
+    var from = hasSel ? cm.getCursor("from") : { line: cur.line, ch: 0 };
+    var to = hasSel ? cm.getCursor("to") : { line: cur.line, ch: (cm.getLine(cur.line) || "").length };
+    var text = hasSel ? cm.getSelection() : (cm.getLine(cur.line) || "");  // 没选中就发送当前行
+    text = (text || "").trim();
+    if (!text) return { text: "", header: "" };
+    var range = "第 " + ((from.line || 0) + 1) + ":" + ((from.ch || 0) + 1) +
+      "–" + ((to.line || 0) + 1) + ":" + ((to.ch || 0) + 1) + " 行";
+    return { text: text, header: "📄 " + range + " · " + Array.from(text).length + " 字符" };
+  }
+  function editorChatSelection() { return editorChatSelectionInfo().text; }
+  function sendEditorSelectionToChat(text, header) {
+    text = (text || "").trim();
+    if (!text) { toastBar("请先在编辑器中选中代码"); return false; }
+    var prefix = header ? header + "\n" : "";
+    var room = 2000 - prefix.length;
+    if (text.length > room) text = text.slice(0, room);
+    if (!S.chatOpen) applyChatOpen(true, true);
+    var inp = $("chatInput");
+    if (inp) inp.value = prefix + text;
+    sendChat();
+    if (S.cm) S.cm.focus();
+    return true;
+  }
+
+  /* ---------------- 批注：解析锚点 / 渲染 / 收发 ---------------- */
+  function parseChatAnchor(text) {
+    var mm = /第\s*(\d+)(?::(\d+))?(?:\s*[–—-]\s*(\d+)(?::(\d+))?)?\s*行/.exec(String(text || ""));
+    if (!mm) return null;
+    return {
+      sl: parseInt(mm[1], 10) || 1,
+      sc: mm[2] ? (parseInt(mm[2], 10) || 1) : 1,
+      el: mm[3] ? (parseInt(mm[3], 10) || parseInt(mm[1], 10) || 1) : (parseInt(mm[1], 10) || 1),
+      ec: mm[4] ? (parseInt(mm[4], 10) || 1) : 0
+    };
+  }
+  function annsFor(mid) {
+    if (!mid) return [];
+    return S.annotations.filter(function (a) { return a.mid === mid; });
+  }
+  function annTime(ts) {
+    var d = ts ? new Date(ts) : new Date();
+    return ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2);
+  }
+  function renderAnnBox(mid) {
+    var list = annsFor(mid);
+    var html = '<button type="button" class="chat-ann-btn' + (list.length ? ' on' : '') + '">' +
+      '<i class="bi bi-chat-left-text"></i> 批注' + (list.length ? ' (' + list.length + ')' : '') + '</button>';
+    html += '<div class="chat-ann-host"></div>';
+    return html;
+  }
+  function fillAnnHost(row, mid, open) {
+    var host = row && row.querySelector(".chat-ann-host");
+    if (!host) return;
+    var btn = row.querySelector(".chat-ann-btn");
+    var isOpen = open === undefined ? !!host.dataset.open : open;
+    host.dataset.open = isOpen ? "1" : "";
+    if (btn) btn.classList.toggle("on", isOpen || annsFor(mid).length > 0);
+    if (!isOpen) { host.innerHTML = ""; return; }
+    var list = annsFor(mid);
+    var html = '<div class="chat-ann-box">';
+    list.forEach(function (a) {
+      var canDel = a.sid === S.myId || (a.name && a.name === S.myName);
+      html += '<div class="chat-ann-item"><span class="ah">' + esc(a.name || "协作者") + '</span>' +
+        '<span class="at">' + annTime(a.ts) + '</span>' +
+        (canDel ? '<button type="button" class="ax" data-aid="' + esc(a.id) + '" title="删除批注">✕</button>' : '') +
+        '<div>' + esc(a.text || "") + '</div></div>';
+    });
+    html += '<div class="chat-ann-form"><textarea rows="2" placeholder="每行一条批注，一次可写多条…">' +
+      esc(S.annDraft[mid] || "") + '</textarea><button type="button" disabled>批量发送</button></div></div>';
+    host.innerHTML = html;
+    var input = host.querySelector("textarea");
+    // 只取表单里的发送按钮，不能误选到批注条目的删除按钮（.ax）
+    var sendBtn = host.querySelector(".chat-ann-form button");
+    function annLines() {
+      return (input.value || "").split(/\r?\n/).map(function (s) { return s.trim(); })
+        .filter(function (s) { return !!s; }).slice(0, 50);
+    }
+    function syncBtn() {
+      S.annDraft[mid] = input.value;
+      var n = annLines().length;
+      sendBtn.disabled = !n;
+      sendBtn.textContent = n > 1 ? ('批量发送 (' + n + ')') : '发送';
+    }
+    syncBtn();
+    var doSend = function () {
+      var lines = annLines();
+      if (!lines.length) return;
+      var anchor = parseChatAnchor(row.querySelector(".chat-loc") ? row.querySelector(".chat-loc").textContent : "");
+      if (!anchor) { toastBar("该消息没有代码位置，无法批注"); return; }
+      lines.forEach(function (t) {
+        send({ type: "annotate", mid: mid, anchor: anchor, text: t.slice(0, 1000) });
+      });
+      S.annDraft[mid] = "";
+      input.value = "";
+      syncBtn();
+    };
+    sendBtn.onclick = doSend;
+    input.oninput = syncBtn;
+    input.onkeydown = function (e) {
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); doSend(); }
+    };
+    host.querySelectorAll(".ax").forEach(function (x) {
+      x.onclick = function (e) {
+        confirmDelAnn(x.getAttribute("data-aid"), x, e);
+      };
+    });
+  }
+  function bindAnnButton(row, mid) {
+    var btn = row.querySelector(".chat-ann-btn");
+    if (!btn) return;
+    btn.onclick = function () {
+      var host = row.querySelector(".chat-ann-host");
+      fillAnnHost(row, mid, !host || !host.dataset.open);
+    };
+  }
+  function onAnnotation(m) {
+    if (!m) return;
+    if (m.action === "del") {
+      S.annotations = S.annotations.filter(function (a) { return a.id !== m.id; });
+    } else if (m.id) {
+      var exists = S.annotations.some(function (a) { return a.id === m.id; });
+      if (!exists) S.annotations.push(m);
+    }
+    // 刷新所有消息的批注框（数量、内容）
+    var rows = $("chatMsgs") && $("chatMsgs").querySelectorAll(".chat-msg");
+    if (rows) rows.forEach(function (row) {
+      var mid = row.getAttribute("data-mid");
+      if (!mid) return;
+      var host = row.querySelector(".chat-ann-host");
+      var open = host && host.dataset.open ? true : false;
+      var btn = row.querySelector(".chat-ann-btn");
+      if (btn) btn.innerHTML = '<i class="bi bi-chat-left-text"></i> 批注' +
+        (annsFor(mid).length ? ' (' + annsFor(mid).length + ')' : '');
+      if (open) fillAnnHost(row, mid, true);
+    });
+    refreshAnnWidgets();
+    // 别人发来的批注：面板收起时提示
+    if (m.action !== "del" && m.sid !== S.myId && !S.chatOpen) {
+      S.chatUnread++; bumpChatUnread();
+    }
+  }
+  // 按批注锚点（起止行:列）在编辑器里精确高亮选中对应代码，并滚动定位
+  function selectCodeByAnchor(anchor) {
+    if (!S.cm || !anchor) return false;
+    var cm = S.cm;
+    var sl = Math.max(0, (parseInt(anchor.sl, 10) || 1) - 1);
+    sl = Math.min(sl, cm.lineCount() - 1);
+    var sc = Math.max(0, (parseInt(anchor.sc, 10) || 1) - 1);
+    var el = Math.max(sl, (parseInt(anchor.el, 10) || 1) - 1);
+    var ec = anchor.ec ? Math.max(0, (parseInt(anchor.ec, 10) || 1) - 1) : null;
+    el = Math.min(el, cm.lineCount() - 1);
+    var endLine = cm.getLine(el) || "";
+    var endCh = ec === null ? endLine.length : Math.min(ec, endLine.length);
+    if (ec === null && el < (parseInt(anchor.el, 10) || 1) - 1) endCh = endLine.length;
+    try {
+      cm.setSelection({ line: sl, ch: Math.min(sc, (cm.getLine(sl) || "").length) }, { line: el, ch: endCh });
+      cm.scrollIntoView({ line: sl, ch: sc });
+      cm.focus();
+    } catch (e) { return false; }
+    return true;
+  }
+  var annConfirm = null, annConfirmBound = false;
+  function closeAnnConfirm() {
+    if (annConfirm) annConfirm.classList.add("hidden");
+    // 确认框收起后，让批注卡片恢复可自动收起（鼠标已移开则稍后收起）
+    annFloatPinned = false;
+    scheduleAnnFloatClose();
+  }
+  function confirmDelAnn(aid, anchorEl, evt) {
+    if (!aid) return;
+    // 确认框显示期间固定住批注卡片，避免鼠标移到确认框时卡片自动隐藏
+    if (annFloatTimer) { clearTimeout(annFloatTimer); annFloatTimer = null; }
+    annFloatPinned = true;
+    if (!annConfirm) {
+      annConfirm = document.createElement("div");
+      annConfirm.className = "cm-ann-confirm hidden";
+      annConfirm.innerHTML = '<div class="cac-title">确定删除这条批注吗？删除后不可恢复。</div>' +
+        '<div class="cac-btns"><button type="button" class="cac-cancel">取消</button>' +
+        '<button type="button" class="cac-ok">确认删除</button></div>';
+      document.body.appendChild(annConfirm);
+      annConfirm.querySelector(".cac-cancel").onclick = closeAnnConfirm;
+      annConfirm.querySelector(".cac-ok").onclick = function () {
+        var delId = annConfirm.getAttribute("data-aid");
+        annConfirm.classList.add("hidden");
+        annFloatPinned = false;
+        if (delId) send({ type: "annotate", action: "del", id: delId });
+      };
+      if (!annConfirmBound) {
+        annConfirmBound = true;
+        document.addEventListener("keydown", function (e) {
+          if (e.key === "Escape") closeAnnConfirm();
+        });
+        document.addEventListener("mousedown", function (e) {
+          if (annConfirm && !annConfirm.classList.contains("hidden") && e.target &&
+              !annConfirm.contains(e.target)) closeAnnConfirm();
+        }, true);
+      }
+    }
+    annConfirm.setAttribute("data-aid", aid);
+    annConfirm.classList.remove("hidden");
+    var w = annConfirm.offsetWidth, h = annConfirm.offsetHeight;
+    var px = (evt && typeof evt.clientX === "number") ? evt.clientX : 0;
+    var py = (evt && typeof evt.clientY === "number") ? evt.clientY : 0;
+    if (!px && !py && anchorEl) {
+      var r = anchorEl.getBoundingClientRect();
+      px = r.right; py = r.bottom;
+    }
+    var left = Math.max(8, Math.min(px + 12, window.innerWidth - w - 8));
+    var top = Math.max(8, Math.min(py + 12, window.innerHeight - h - 8));
+    annConfirm.style.left = left + "px";
+    annConfirm.style.top = top + "px";
+  }
+  var annFloat = null, annFloatTimer = null, annFloatPinned = false, annFloatBound = false;
+  function closeAnnFloat() {
+    if (annFloatTimer) { clearTimeout(annFloatTimer); annFloatTimer = null; }
+    annFloatPinned = false;
+    if (annFloat) annFloat.classList.add("hidden");
+  }
+  function scheduleAnnFloatClose() {
+    if (annFloatTimer) clearTimeout(annFloatTimer);
+    annFloatTimer = setTimeout(function () {
+      annFloatTimer = null;
+      if (!annFloatPinned && annFloat) annFloat.classList.add("hidden");
+    }, 180);
+  }
+  function ensureAnnFloat() {
+    if (annFloat) return annFloat;
+    annFloat = document.createElement("div");
+    annFloat.className = "cm-ann-float hidden";
+    document.body.appendChild(annFloat);
+    annFloat.addEventListener("mouseenter", function () {
+      if (annFloatTimer) { clearTimeout(annFloatTimer); annFloatTimer = null; }
+    });
+    annFloat.addEventListener("mouseleave", scheduleAnnFloatClose);
+    annFloat.addEventListener("click", function (e) {
+      var t = e.target;
+      if (t && t.closest && t.closest(".caf-add")) return;  // 添加框内点击不触发条目定位
+      var del = t && t.closest ? t.closest(".ax") : null;
+      if (del) { confirmDelAnn(del.getAttribute("data-aid"), del, e); return; }
+      var item = t && t.closest ? t.closest(".caf-item[data-aid]") : null;
+      if (!item) return;
+      var a = S.annotations.filter(function (x) { return x.id === item.getAttribute("data-aid"); })[0];
+      if (!a) return;
+      selectCodeByAnchor(a.anchor);
+      locateChatMessage(a.mid);
+    });
+    if (!annFloatBound) {
+      annFloatBound = true;
+      document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeAnnFloat(); });
+      window.addEventListener("resize", closeAnnFloat);
+      document.addEventListener("scroll", function (e) {
+        if (annFloat && !annFloat.classList.contains("hidden") &&
+            !(e.target && annFloat.contains(e.target))) closeAnnFloat();
+      }, true);
+      document.addEventListener("mousedown", function (e) {
+        var t = e.target;
+        if (annFloat && !annFloat.classList.contains("hidden") && t &&
+            !annFloat.contains(t) && !(t.closest && t.closest(".cm-ann-pill")) &&
+            !(t.closest && t.closest(".cm-ann-confirm"))) closeAnnFloat();
+      });
+    }
+    return annFloat;
+  }
+  function locateChatMessage(mid) {
+    if (!S.chatOpen) applyChatOpen(true, true);
+    var row = $("chatMsgs") && $("chatMsgs").querySelector('[data-mid="' + (mid || "") + '"]');
+    if (row) { row.scrollIntoView({ block: "center" }); fillAnnHost(row, mid, true); }
+  }
+  function showAnnFloat(list, anchorEl, pinned, evt) {
+    if (!list || !list.length || !anchorEl) return;
+    var f = ensureAnnFloat();
+    if (annFloatTimer) { clearTimeout(annFloatTimer); annFloatTimer = null; }
+    annFloatPinned = !!pinned;
+    var html = '<div class="caf-head">💬 批注 · ' + list.length + ' 条<span>点击定位代码</span></div>';
+    list.forEach(function (a) {
+      var mine = a.sid === S.myId || (a.name && a.name === S.myName);
+      html += '<div class="caf-item" data-aid="' + esc(a.id) + '">' +
+        '<div class="caf-meta"><span class="caf-name">' + esc(a.name || "协作者") + '</span>' +
+        '<span class="caf-time">' + annTime(a.ts) + '</span>' +
+        (mine ? '<button type="button" class="ax" data-aid="' + esc(a.id) + '" title="删除这条批注">删除</button>' : '') +
+        '</div><div class="caf-text">' + esc(a.text || "") + '</div></div>';
+    });
+    // 卡片内直接添加批注（每行一条，批量），复用该行第一条批注的 mid + 锚点
+    var mid0 = list[0].mid || "", anchor0 = list[0].anchor, draftKey = "float:" + mid0;
+    html += '<div class="caf-add"><textarea rows="2" placeholder="添加批注（每行一条，一次可写多条）…">' +
+      esc(S.annDraft[draftKey] || "") + '</textarea>' +
+      '<button type="button" class="caf-add-btn" disabled>添加</button></div>';
+    f.innerHTML = html;
+    var addBox = f.querySelector(".caf-add");
+    if (addBox) {
+      var ta = addBox.querySelector("textarea"), ab = addBox.querySelector(".caf-add-btn");
+      function syncAdd() {
+        S.annDraft[draftKey] = ta.value;
+        var n = (ta.value || "").split(/\r?\n/).map(function (s) { return s.trim(); })
+          .filter(function (s) { return !!s; }).slice(0, 50).length;
+        ab.disabled = !n;
+        ab.textContent = n > 1 ? ("添加 (" + n + ")") : "添加";
+      }
+      ta.oninput = syncAdd;
+      ta.onkeydown = function (e) {
+        if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); if (!ab.disabled) ab.click(); }
+      };
+      ab.onclick = function () {
+        var lines = (ta.value || "").split(/\r?\n/).map(function (s) { return s.trim(); })
+          .filter(function (s) { return !!s; }).slice(0, 50);
+        if (!lines.length) return;
+        lines.forEach(function (t) { send({ type: "annotate", mid: mid0, anchor: anchor0, text: t.slice(0, 1000) }); });
+        S.annDraft[draftKey] = "";
+        ta.value = "";
+        syncAdd();
+        toastBar("已添加 " + lines.length + " 条批注");
+      };
+      syncAdd();
+    }
+    f.classList.remove("hidden");
+    var w = f.offsetWidth, h = f.offsetHeight;
+    var px, py;
+    if (evt && typeof evt.clientX === "number") {
+      px = evt.clientX; py = evt.clientY;
+    } else {
+      var r = anchorEl.getBoundingClientRect();
+      px = r.right; py = r.bottom;
+    }
+    var left = Math.max(8, Math.min(px + 12, window.innerWidth - w - 8));
+    var top = Math.max(8, Math.min(py + 12, window.innerHeight - h - 8));
+    f.style.left = left + "px";
+    f.style.top = top + "px";
+  }
+  function refreshAnnWidgets() {
+    closeAnnFloat();
+    if (!S.cm) return;
+    S.annWidgets.forEach(function (w) { try { S.cm.removeLineWidget(w); } catch (e) {} });
+    S.annWidgets = [];
+    var byLine = {};
+    S.annotations.forEach(function (a) {
+      if (!a.anchor) return;
+      var ln = Math.max(0, (parseInt(a.anchor.sl, 10) || 1) - 1);
+      if (ln >= S.cm.lineCount()) return;
+      (byLine[ln] = byLine[ln] || []).push(a);
+    });
+    Object.keys(byLine).forEach(function (k) {
+      var ln = parseInt(k, 10), list = byLine[k];
+      var box = document.createElement("div");
+      box.className = "cm-ann-widget";
+      var pill = document.createElement("button");
+      pill.type = "button";
+      pill.className = "cm-ann-pill";
+      pill.title = "查看批注（点击也可定位代码）";
+      pill.innerHTML = '<b>' + list.length + '</b>';
+      // 对齐到批注锚点的起始列（首个字符）上方
+      var col = 999;
+      list.forEach(function (a) {
+        var c = parseInt(a.anchor && a.anchor.sc, 10) || 1;
+        col = Math.min(col, c);
+      });
+      if (col === 999) col = 1;
+      var charW = 8;
+      try { charW = S.cm.defaultCharWidth ? S.cm.defaultCharWidth() : 8; } catch (e) {}
+      pill.style.left = Math.max(0, 4 + (col - 1) * charW) + "px";
+      pill.style.top = ln === 0 ? "1px" : "-19px";
+      pill.addEventListener("mouseenter", function (e) { showAnnFloat(list, pill, false, e); });
+      pill.addEventListener("mouseleave", scheduleAnnFloatClose);
+      pill.addEventListener("focus", function () { showAnnFloat(list, pill, false); });
+      pill.addEventListener("blur", scheduleAnnFloatClose);
+      pill.addEventListener("click", function (e) {
+        showAnnFloat(list, pill, true, e);
+        selectCodeByAnchor(list[0].anchor);
+        locateChatMessage(list[0].mid);
+      });
+      box.appendChild(pill);
+      try { S.annWidgets.push(S.cm.addLineWidget(ln, box, { above: false, coverGutter: false })); } catch (e) {}
+    });
+  }
+  (function initEditorChatMenu() {
+    var menu = $("cmChatMenu"), btn = $("cmChatSend"), annBtn = $("cmChatAnn"), pending = "", pendingHeader = "";
+    if (!menu || !btn) return;
+    function hide() { menu.classList.add("hidden"); }
+    cm.getWrapperElement().addEventListener("contextmenu", function (e) {
+      e.preventDefault(); e.stopPropagation();
+      var info = editorChatSelectionInfo();
+      pending = info.text; pendingHeader = info.header;
+      btn.disabled = !pending;
+      btn.textContent = pending
+        ? "💬 发送到聊天室（" + (pending.length > 2000 ? "前 2000 字" : pending.length + " 字") + "）"
+        : "💬 发送到聊天室（先选中内容）";
+      if (annBtn) annBtn.disabled = !pending;
+      menu.classList.remove("hidden");
+      var r = menu.getBoundingClientRect();
+      var x = Math.min(e.clientX, window.innerWidth - r.width - 8);
+      var y = Math.min(e.clientY, window.innerHeight - r.height - 8);
+      menu.style.left = Math.max(8, x) + "px";
+      menu.style.top = Math.max(8, y) + "px";
+    });
+    document.addEventListener("click", function (e) {
+      if (!e.target.closest("#cmChatMenu")) hide();
+    });
+    document.addEventListener("contextmenu", function (e) {
+      if (!e.target.closest("#cmChatMenu") && !e.target.closest(".CodeMirror")) hide();
+    }, true);
+    document.addEventListener("keydown", function (e) { if (e.key === "Escape") hide(); });
+    btn.onclick = function () {
+      if (!pending) return;
+      hide();
+      sendEditorSelectionToChat(pending, pendingHeader);
+    };
+    if (annBtn) annBtn.onclick = function () {
+      if (!pending) return;
+      hide();
+      if (!connected()) { toastBar("连接断开，批注未发起"); return; }
+      S.pendingAnnotate = true;
+      sendEditorSelectionToChat(pending, pendingHeader);
+    };
+    // 聊天输入区的一键发送按钮：直接取编辑器当前选中内容发送
+    var quick = $("chatCodeBtn");
+    if (quick) quick.onclick = function () {
+      var info = editorChatSelectionInfo();
+      sendEditorSelectionToChat(info.text, info.header);
+    };
+  })();
 
   /* ---------------- 主题切换（深色 / 浅色） ----------------
      深色 = material-darker，浅色 = CodeMirror 自带的 default（与 IDE 浅色主题一致）。
@@ -589,6 +1361,26 @@
           seed(m.text || "");
           renderPeers(m.peers || []);
           paintAuthors();      // 刷新/重连后按服务端记录重建「谁改的」标注
+          S.annotations = Array.isArray(m.annotations) ? m.annotations.slice() : [];
+          loadChatHistory(m.chat || []);   // 实时聊天：载入房间聊天历史
+          refreshAnnWidgets();             // 右下角批注悬浮面板
+          break;
+        case "chat":
+          appendChat(m);
+          // 右键「批注选中代码」：刚发出的代码回包到了，自动展开那条消息的批注框并聚焦
+          if (m.type === "chat" && m.id === S.myId && m.mid && S.pendingAnnotate) {
+            S.pendingAnnotate = false;
+            var arow = $("chatMsgs") && $("chatMsgs").querySelector('.chat-msg[data-mid="' + m.mid + '"]');
+            if (arow) {
+              fillAnnHost(arow, m.mid, true);
+              var ata = arow.querySelector(".chat-ann-form textarea");
+              if (ata) { ata.focus(); ata.scrollIntoView({ block: "nearest" }); }
+              if (!S.chatOpen) applyChatOpen(true, true);
+            }
+          }
+          break;
+        case "annotate":
+          onAnnotation(m);
           break;
         case "op":
           S.version = Math.max(S.version, m.version);
@@ -909,6 +1701,294 @@
              (p.viewer && !p.host ? '<b class="c-view-badge" title="仅查看，不参与编辑">· 仅查看</b>' : "") +
              (you ? "（你）" : "") + "</span>";
     }).join("");
+    var co = $("chatOnline"); if (co) co.textContent = list.length + " 人在线";
+  }
+
+  /* ---------------- 实时聊天 ---------------- */
+  var CHAT_KEY = "collab.chat.open";
+  var CHAT_QUICK_EMOJIS = [
+    "😀", "😃", "😄", "😁", "😆", "😅", "😂", "🤣", "😊", "😍",
+    "🥰", "😘", "😎", "🤩", "🤔", "👍", "👏", "🙌", "🎉", "❤️",
+    "🔥", "✨", "🚀", "🌈"
+  ];
+  var CHAT_MORE_EMOJIS = [
+    "😀", "😃", "😄", "😁", "😆", "😅", "😂", "🤣", "😊", "😇", "🙂", "🙃",
+    "😉", "😍", "🥰", "😘", "😋", "😜", "🤓", "🧐", "🤔", "🤗", "🤭", "😴",
+    "😭", "😡", "🥺", "😱", "🤯", "😎", "🤩", "🥳", "👍", "👎", "👏", "🙌",
+    "🤝", "💪", "🙏", "👌", "✌️", "🤞", "💯", "❤️", "🧡", "💛", "💚", "💙",
+    "💜", "🔥", "✨", "🎉", "🎂", "🌈", "☀️", "🌙", "⭐", "🚀", "🐱", "🐶",
+    "🌻", "🍀", "☕", "🍕", "⚽", "🎮", "💻", "📚"
+  ];
+  var CHAT_EMOJIS = Array.from(new Set(CHAT_QUICK_EMOJIS.concat(CHAT_MORE_EMOJIS)));
+  var CHAT_EMOJI_RE = /(\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*)/gu;
+  function chatEmojiOnly(text) {
+    var t = (text || "").trim();
+    return !!t && t.replace(CHAT_EMOJI_RE, "").replace(/\s/g, "") === "";
+  }
+  function chatRichText(text) {
+    var raw = String(text || "");
+    var rich = function (t) { return esc(t).replace(CHAT_EMOJI_RE, '<span class="chat-emoji">$1</span>'); };
+    var nl = raw.indexOf("\n");
+    var first = nl < 0 ? raw : raw.slice(0, nl);
+    // 一键发送的首行「📄 第 N–M 行 · X 字符」用红色标注
+    if (/^📄\s*第/.test(first)) {
+      var head = '<span class="chat-loc" role="button" tabindex="0" title="点击在编辑器中选中对应代码">' + rich(first) + '</span>';
+      return nl < 0 ? head : head + "\n" + rich(raw.slice(nl + 1));
+    }
+    return rich(raw);
+  }
+  function initChatEmojis() {
+    var panel = $("chatEmojiPanel");
+    if (!panel) return;
+    var btn = document.createElement("button");
+    btn.type = "button"; btn.className = "chat-emoji-btn"; btn.id = "chatEmojiBtn";
+    btn.title = "表情"; btn.innerHTML = "<span>😜</span>";
+    $("chatInput").parentNode.insertBefore(btn, panel);
+    panel.innerHTML = CHAT_EMOJIS.map(function (e, i) {
+      return '<button type="button" class="emoji-item" data-emoji="' + e + '" style="--i:' + i +
+        '" title="' + e + '"><span>' + e + '</span></button>';
+    }).join("");
+    panel.querySelectorAll("[data-emoji]").forEach(function (b) {
+      b.onclick = function () { insertChatEmoji(b.getAttribute("data-emoji")); };
+    });
+    btn.onclick = function (e) {
+      e.stopPropagation();
+      panel.classList.toggle("hidden");
+      btn.classList.toggle("on", !panel.classList.contains("hidden"));
+      if (!panel.classList.contains("hidden")) panel.scrollTop = 0;
+    };
+    document.addEventListener("click", function (e) {
+      if (panel.classList.contains("hidden")) return;
+      if (e.target.closest("#chatEmojiPanel") || e.target.closest("#chatEmojiBtn")) return;
+      panel.classList.add("hidden"); btn.classList.remove("on");
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && !panel.classList.contains("hidden")) {
+        panel.classList.add("hidden"); btn.classList.remove("on");
+      }
+    });
+  }
+  function insertChatEmoji(emoji) {
+    var inp = $("chatInput");
+    if (!inp || !emoji) return;
+    var start = inp.selectionStart == null ? inp.value.length : inp.selectionStart;
+    var end = inp.selectionEnd == null ? inp.value.length : inp.selectionEnd;
+    inp.value = inp.value.slice(0, start) + emoji + inp.value.slice(end);
+    var pos = start + emoji.length;
+    inp.focus();
+    try { inp.setSelectionRange(pos, pos); } catch (e) {}
+  }
+  /* ---- 聊天栏左边缘左右拖动调宽 ---- */
+  var CHAT_W_KEY = "collab.chat.width";
+  function initChatResize() {
+    var handle = $("chatResize"), panel = $("chatPanel");
+    if (!handle || !panel) return;
+    try {
+      var savedW = parseInt(localStorage.getItem(CHAT_W_KEY), 10);
+      if (savedW >= 240 && savedW <= 900) panel.style.width = savedW + "px";
+    } catch (e) {}
+    var dragging = false, sx = 0, sw = 0;
+    handle.addEventListener("mousedown", function (e) {
+      dragging = true; sx = e.clientX; sw = panel.getBoundingClientRect().width;
+      handle.classList.add("dragging"); document.body.style.userSelect = "none";
+      e.preventDefault(); e.stopPropagation();
+    });
+    document.addEventListener("mousemove", function (e) {
+      if (!dragging) return;
+      var delta = e.clientX - sx;
+      // 停靠模式在右侧：向左拖 = 变宽；悬浮模式：向右拖 = 变宽
+      var w = panel.classList.contains("floating") ? sw + delta : sw - delta;
+      w = Math.max(240, Math.min(window.innerWidth - 240, w));
+      panel.style.width = w + "px";
+    });
+    document.addEventListener("mouseup", function () {
+      if (!dragging) return;
+      dragging = false; handle.classList.remove("dragging"); document.body.style.userSelect = "";
+      try { localStorage.setItem(CHAT_W_KEY, Math.round(panel.getBoundingClientRect().width)); } catch (e) {}
+    });
+  }
+
+  /* ---- 悬浮聊天室：标题栏任意拖动 + 右下角调整大小 ---- */
+  var CHAT_FLOAT_KEY = "collab.chat.float";
+  function initChatFloat() {
+    var panel = $("chatPanel"), btn = $("chatFloatBtn");
+    var head = panel && panel.querySelector(".chat-hd"), corner = $("chatFloatResize");
+    if (!panel || !btn || !head || !corner) return;
+    var pref = {};
+    try { pref = JSON.parse(localStorage.getItem(CHAT_FLOAT_KEY) || "{}") || {}; } catch (e) {}
+    function save() { try { localStorage.setItem(CHAT_FLOAT_KEY, JSON.stringify(pref)); } catch (e) {} }
+    function apply(on) {
+      if (on) {
+        var r = panel.getBoundingClientRect();
+        pref.w = pref.w || Math.round(r.width);
+        pref.h = pref.h || Math.round(r.height);
+        pref.left = pref.left == null ? Math.round(r.left) : pref.left;
+        pref.top = pref.top == null ? Math.round(r.top) : pref.top;
+        panel.classList.add("floating");
+        panel.style.left = pref.left + "px"; panel.style.top = pref.top + "px";
+        panel.style.width = pref.w + "px"; panel.style.height = pref.h + "px"; panel.style.right = "auto";
+        btn.classList.add("on");
+      } else {
+        panel.classList.remove("floating");
+        panel.style.left = ""; panel.style.top = ""; panel.style.height = ""; panel.style.right = "";
+        if (pref.w) panel.style.width = pref.w + "px";
+        btn.classList.remove("on");
+      }
+      pref.on = !!on; save();
+    }
+    btn.onclick = function (e) { e.stopPropagation(); apply(!panel.classList.contains("floating")); };
+    if (pref.on) apply(true);
+
+    var drag = false, sx = 0, sy = 0, ox = 0, oy = 0;
+    head.addEventListener("mousedown", function (e) {
+      if (!panel.classList.contains("floating") || e.target.closest("button")) return;
+      drag = true; sx = e.clientX; sy = e.clientY;
+      ox = parseFloat(panel.style.left) || panel.getBoundingClientRect().left;
+      oy = parseFloat(panel.style.top) || panel.getBoundingClientRect().top;
+      document.body.style.userSelect = "none"; e.preventDefault();
+    });
+    document.addEventListener("mousemove", function (e) {
+      if (!drag) return;
+      var nx = Math.max(0, Math.min(window.innerWidth - panel.offsetWidth, ox + e.clientX - sx));
+      var ny = Math.max(0, Math.min(window.innerHeight - 40, oy + e.clientY - sy));
+      panel.style.left = nx + "px"; panel.style.top = ny + "px";
+    });
+    document.addEventListener("mouseup", function () {
+      if (!drag) return;
+      drag = false; document.body.style.userSelect = "";
+      pref.left = parseFloat(panel.style.left); pref.top = parseFloat(panel.style.top); save();
+    });
+
+    var resize = false, rsx = 0, rsy = 0, rw = 0, rh = 0, rl = 0;
+    corner.addEventListener("mousedown", function (e) {
+      if (!panel.classList.contains("floating")) return;
+      resize = true; rsx = e.clientX; rsy = e.clientY;
+      rw = panel.offsetWidth; rh = panel.offsetHeight;
+      rl = parseFloat(panel.style.left) || panel.getBoundingClientRect().left;
+      document.body.style.userSelect = "none"; e.preventDefault(); e.stopPropagation();
+    });
+    document.addEventListener("mousemove", function (e) {
+      if (!resize) return;
+      var pad = 12, minW = 240, minH = 240;
+      var nw = Math.max(minW, Math.min(window.innerWidth - pad * 2, rw + e.clientX - rsx));
+      var nh = Math.max(minH, Math.min(window.innerHeight - pad * 2, rh + e.clientY - rsy));
+      var nl = rl;
+      if (nl + nw > window.innerWidth - pad) nl = window.innerWidth - pad - nw;
+      if (nl < pad) nl = pad;
+      panel.style.width = nw + "px"; panel.style.height = nh + "px"; panel.style.left = nl + "px";
+    });
+    document.addEventListener("mouseup", function () {
+      if (!resize) return;
+      resize = false; document.body.style.userSelect = "";
+      pref.w = panel.offsetWidth; pref.h = panel.offsetHeight;
+      pref.left = parseFloat(panel.style.left); save();
+    });
+  }
+
+  function initChat() {
+    try { S.chatOpen = localStorage.getItem(CHAT_KEY) !== "0"; } catch (e) {}
+    initChatEmojis();
+    initChatResize();
+    initChatFloat();
+    applyChatOpen(S.chatOpen, false);
+    $("chatBtn").onclick = function (e) { applyChatOpen(!S.chatOpen, true); e.currentTarget.blur(); };
+    $("chatClose").onclick = function (e) { applyChatOpen(false, true); e.currentTarget.blur(); };
+    $("chatSend").onclick = sendChat;
+    $("chatInput").addEventListener("keydown", function (e) {
+      if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendChat(); }
+    });
+  }
+  function applyChatOpen(open, save) {
+    S.chatOpen = !!open;
+    var p = $("chatPanel"), b = $("chatBtn");
+    if (p) p.classList.toggle("hidden", !S.chatOpen);
+    if (b) b.classList.toggle("primary", S.chatOpen);
+    if (S.chatOpen) { clearChatUnread(); scrollChatBottom(); }
+    if (save) { try { localStorage.setItem(CHAT_KEY, S.chatOpen ? "1" : "0"); } catch (e) {} }
+  }
+  function clearChatUnread() {
+    S.chatUnread = 0;
+    var u = $("chatUnread"); if (u) u.style.display = "none";
+  }
+  function bumpChatUnread() {
+    if (S.chatOpen) return;
+    S.chatUnread++;
+    var u = $("chatUnread");
+    if (u) { u.textContent = S.chatUnread > 99 ? "99+" : String(S.chatUnread); u.style.display = ""; }
+  }
+  function loadChatHistory(arr) {
+    var box = $("chatMsgs");
+    if (!box) return;
+    box.innerHTML = "";                  // 刷新/重连时重建，避免重复
+    S.chatUnread = 0; clearChatUnread();
+    (arr || []).forEach(function (m) { appendChat(m, true); });
+    scrollChatBottom();
+  }
+  function appendChat(m, silent) {
+    var box = $("chatMsgs");
+    if (!box || !m) return;
+    var empty = $("chatEmpty"); if (empty) empty.style.display = "none";
+    // 刷新会分配新的连接 id，历史消息里还是旧 id；用昵称兜底，避免自己发的消息跑到左边
+    var mine = (m.id && m.id === S.myId) || (silent && m.name && S.myName && m.name === S.myName);
+    var color = m.color || "#6cb6ff";
+    var ts = m.ts ? new Date(m.ts) : new Date();
+    var time = ("0" + ts.getHours()).slice(-2) + ":" + ("0" + ts.getMinutes()).slice(-2);
+    var mid = m.mid || "";
+    var row = document.createElement("div");
+    row.className = "chat-msg" + (mine ? " mine" : "");
+    if (mid) row.setAttribute("data-mid", mid);
+    row.innerHTML =
+      '<span class="chat-av" style="background:' + esc(color) + '">' + esc(INIT(m.name)) + '</span>' +
+      '<div class="chat-body">' +
+        '<div class="chat-meta"><span class="cn">' + esc(m.name || "协作者") + '</span>' +
+        '<span class="ct">' + time + '</span></div>' +
+        '<div class="chat-bubble' + (chatEmojiOnly(m.text) ? ' emoji-only' : '') + '">' +
+          chatRichText(m.text) + '</div>' +
+        (mid ? renderAnnBox(mid) : '') +
+      '</div>';
+    if (mid) bindAnnButton(row, mid);
+    // 点击黄色标注：按精确起止位置（行:列）选中对应字符串，兼容旧的「第 N–M 行」格式
+    var loc = row.querySelector(".chat-loc");
+    if (loc) {
+      var jump = function () {
+        var mm = /第\s*(\d+)(?::(\d+))?(?:\s*[–—-]\s*(\d+)(?::(\d+))?)?\s*行/.exec(loc.textContent || "");
+        if (!mm) return;
+        var cm = S.cm;
+        if (!cm) { toastBar("当前没有打开的编辑器"); return; }
+        var sl = Math.max(0, parseInt(mm[1], 10) - 1);
+        var sc = mm[2] ? Math.max(0, parseInt(mm[2], 10) - 1) : 0;
+        var el = mm[3] ? Math.max(sl, parseInt(mm[3], 10) - 1) : sl;
+        var ec = mm[4] ? Math.max(0, parseInt(mm[4], 10) - 1) : (cm.getLine(el) || "").length;
+        el = Math.min(el, cm.lineCount() - 1);
+        sc = Math.min(sc, (cm.getLine(sl) || "").length);
+        ec = Math.min(ec, (cm.getLine(el) || "").length);
+        cm.setSelection({ line: sl, ch: sc }, { line: el, ch: ec });
+        cm.scrollIntoView({ line: sl, ch: sc });
+        cm.focus();
+      };
+      loc.addEventListener("click", jump);
+      loc.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); jump(); }
+      });
+    }
+    box.appendChild(row);
+    if (!silent) {
+      scrollChatBottom();
+      if (!mine) bumpChatUnread();
+    }
+  }
+  function scrollChatBottom() {
+    var box = $("chatMsgs"); if (box) box.scrollTop = box.scrollHeight;
+  }
+  function sendChat() {
+    var inp = $("chatInput");
+    if (!inp) return;
+    var text = (inp.value || "").trim();
+    if (!text) return;
+    if (!connected()) { toastBar("连接断开，消息未发送"); return; }
+    send({ type: "chat", text: text });
+    inp.value = "";
+    inp.focus();
   }
 
   function setSt(on) {
@@ -1659,6 +2739,7 @@
       .catch(function (e) { showTip("无法加入协作", esc(e.message || "网络错误，请稍后重试。")); });
   }
 
+  initChat();
   boot();
 })();
 </script>

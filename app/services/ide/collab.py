@@ -37,7 +37,18 @@ _DATA_FILE = os.path.abspath(os.path.join(
     os.path.dirname(__file__), "..", "..", "..", "data", "collab_rooms.json"))
 _MAX_PERSIST_TEXT = 2 * 1024 * 1024   # 超大文件不落盘（房间仍可用，但重启后需重建）
 
-# 本模块专属表：协作房间 / 共享前快照（建表 DDL 放本模块，而非 store_db 的 _SCHEMA，跟随模块演进）
+# 实时聊天：内存中每房间最多保留的消息条数（超出丢弃最早的）
+CHAT_LOG_MAX = 200
+CHAT_TEXT_MAX = 2000                  # 单条消息最大字符数
+# 批注：每房间最多保留条数 / 单条批注最大字符数
+ANNOT_LOG_MAX = 200
+ANNOT_TEXT_MAX = 1000
+# 数据库里每房间最多保留的聊天 / 批注条数（比内存上限大，供后台审计）
+CHAT_DB_KEEP = 5000
+ANNOT_DB_KEEP = 5000
+
+# 本模块专属表：协作房间 / 共享前快照 / 聊天记录 / 批注记录
+# （建表 DDL 放本模块，而非 store_db 的 _SCHEMA，跟随模块演进）
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS collab_rooms (
     token TEXT PRIMARY KEY,
@@ -47,6 +58,30 @@ CREATE TABLE IF NOT EXISTS collab_preshare (
     path TEXT PRIMARY KEY,
     data TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS collab_chat_log (
+    mid     TEXT PRIMARY KEY,
+    token   TEXT NOT NULL,
+    sid     TEXT,
+    name    TEXT,
+    color   TEXT,
+    text    TEXT NOT NULL,
+    ts      INTEGER NOT NULL,
+    created INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_collab_chat_token_ts ON collab_chat_log(token, ts);
+CREATE TABLE IF NOT EXISTS collab_annotations (
+    id      TEXT PRIMARY KEY,
+    token   TEXT NOT NULL,
+    mid     TEXT,
+    sid     TEXT,
+    name    TEXT,
+    color   TEXT,
+    text    TEXT NOT NULL,
+    anchor  TEXT NOT NULL,
+    ts      INTEGER NOT NULL,
+    deleted INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_collab_ann_token_ts ON collab_annotations(token, ts);
 """
 
 def init_db():
@@ -56,6 +91,336 @@ def init_db():
             conn.executescript(_SCHEMA)
     except Exception as e:                      # noqa: BLE001
         _log.warning("协作表初始化失败: %s", e)
+
+
+# ---------------------------------------------------------------------------
+# 聊天 / 批注持久化：收发时实时写库，进程重启 / 房间重建后从库恢复。
+# 内存列表仍保留（实时推送与 welcome 下发用），库是权威审计副本。
+# ---------------------------------------------------------------------------
+def _chat_row(r):
+    return {
+        "type": "chat",
+        "id": r["sid"], "mid": r["mid"],
+        "name": r["name"] or "", "color": r["color"] or "",
+        "text": r["text"] or "", "ts": int(r["ts"] or 0),
+    }
+
+
+def _annot_row(r):
+    try:
+        anchor = json.loads(r["anchor"]) if r["anchor"] else {}
+    except Exception:
+        anchor = {}
+    if not isinstance(anchor, dict):
+        anchor = {}
+    return {
+        "type": "annotate", "action": "add",
+        "id": r["id"], "mid": r["mid"] or "",
+        "anchor": {k: int(anchor.get(k, 1) or 1) for k in ("sl", "sc", "el", "ec")},
+        "text": r["text"] or "", "sid": r["sid"] or "",
+        "name": r["name"] or "", "color": r["color"] or "",
+        "ts": int(r["ts"] or 0),
+    }
+
+
+def load_chat_log(token, limit=None):
+    """从库恢复某房间的聊天记录（按时间正序，返回 welcome/chat_msg 同构字典）。"""
+    limit = max(1, int(limit or CHAT_LOG_MAX))
+    try:
+        conn = store_conn()
+        try:
+            rows = conn.execute(
+                "SELECT mid,sid,name,color,text,ts FROM collab_chat_log "
+                "WHERE token=? ORDER BY ts DESC, mid DESC LIMIT ?", (token, limit)).fetchall()
+        finally:
+            conn.close()
+    except Exception as e:
+        _log.warning("读取聊天记录失败: %s", e)
+        return []
+    out = [_chat_row(r) for r in rows]
+    out.reverse()
+    return out
+
+
+def load_annotations(token, limit=None):
+    """从库恢复某房间未删除的批注（按时间正序）。"""
+    limit = max(1, int(limit or ANNOT_LOG_MAX))
+    try:
+        conn = store_conn()
+        try:
+            rows = conn.execute(
+                "SELECT id,mid,sid,name,color,text,anchor,ts FROM collab_annotations "
+                "WHERE token=? AND deleted=0 ORDER BY ts DESC, id DESC LIMIT ?",
+                (token, limit)).fetchall()
+        finally:
+            conn.close()
+    except Exception as e:
+        _log.warning("读取批注记录失败: %s", e)
+        return []
+    out = [_annot_row(r) for r in rows]
+    out.reverse()
+    return out
+
+
+def save_chat_log(token, msg):
+    """实时落库一条聊天消息；失败只告警，不影响广播。"""
+    try:
+        with store_tx() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO collab_chat_log "
+                "(mid,token,sid,name,color,text,ts,created) VALUES (?,?,?,?,?,?,?,?)",
+                (msg.get("mid"), token, msg.get("id"), msg.get("name"), msg.get("color"),
+                 msg.get("text"), int(msg.get("ts") or 0), int(time.time())))
+            n = conn.execute(
+                "SELECT COUNT(*) FROM collab_chat_log WHERE token=?", (token,)).fetchone()[0]
+            if n > CHAT_DB_KEEP:
+                conn.execute(
+                    "DELETE FROM collab_chat_log WHERE mid IN "
+                    "(SELECT mid FROM collab_chat_log WHERE token=? ORDER BY ts ASC, mid ASC LIMIT ?)",
+                    (token, n - CHAT_DB_KEEP))
+    except Exception as e:
+        _log.warning("聊天消息入库失败: %s", e)
+
+
+def save_annotation(token, annot):
+    """实时落库一条批注（新增或重新添加）。"""
+    try:
+        with store_tx() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO collab_annotations "
+                "(id,token,mid,sid,name,color,text,anchor,ts,deleted) VALUES (?,?,?,?,?,?,?,?,?,0)",
+                (annot.get("id"), token, annot.get("mid"), annot.get("sid"), annot.get("name"),
+                 annot.get("color"), annot.get("text"),
+                 json.dumps(annot.get("anchor") or {}, ensure_ascii=False),
+                 int(annot.get("ts") or 0)))
+            n = conn.execute(
+                "SELECT COUNT(*) FROM collab_annotations WHERE token=?", (token,)).fetchone()[0]
+            if n > ANNOT_DB_KEEP:
+                conn.execute(
+                    "DELETE FROM collab_annotations WHERE id IN "
+                    "(SELECT id FROM collab_annotations WHERE token=? ORDER BY ts ASC, id ASC LIMIT ?)",
+                    (token, n - ANNOT_DB_KEEP))
+    except Exception as e:
+        _log.warning("批注入库失败: %s", e)
+
+
+def mark_annotation_deleted(token, aid):
+    """软删除批注：保留审计痕迹，恢复历史时不再下发。"""
+    try:
+        with store_tx() as conn:
+            conn.execute(
+                "UPDATE collab_annotations SET deleted=1 WHERE token=? AND id=?", (token, aid))
+    except Exception as e:
+        _log.warning("批注删除标记失败: %s", e)
+
+
+def _like(term):
+    # 不用 ESCAPE 子句：MySQL 方言转换器会把 ESCAPE '\' 里的反斜杠当字符串转义，
+    # 导致后续 ? 占位符不被替换。这里只做普通模糊匹配（%/_ 视为通配符）。
+    return "%" + str(term or "") + "%"
+
+
+def list_chat_logs(q="", token="", page=1, size=50):
+    """后台：聊天记录分页查询（服务端搜索 + 分页）。返回 (items, total)。"""
+    where, args = [], []
+    if token:
+        where.append("token=?")
+        args.append(token)
+    if q:
+        where.append("(name LIKE ? OR text LIKE ? OR mid LIKE ?)")
+        args.extend([_like(q), _like(q), _like(q)])
+    ws = (" WHERE " + " AND ".join(where)) if where else ""
+    try:
+        conn = store_conn()
+        try:
+            total = conn.execute("SELECT COUNT(*) FROM collab_chat_log" + ws, args).fetchone()[0]
+            rows = conn.execute(
+                "SELECT mid,token,sid,name,color,text,ts,created FROM collab_chat_log" + ws +
+                " ORDER BY ts DESC, mid DESC LIMIT ? OFFSET ?",
+                args + [size, (page - 1) * size]).fetchall()
+        finally:
+            conn.close()
+    except Exception as e:
+        _log.warning("查询聊天记录失败: %s", e)
+        return [], 0
+    names = _room_names([r["token"] for r in rows])
+    return [{
+        "mid": r["mid"], "token": r["token"], "sid": r["sid"],
+        "name": r["name"] or "", "color": r["color"] or "",
+        "text": r["text"] or "", "ts": int(r["ts"] or 0),
+        "room": names.get(r["token"], ""),
+    } for r in rows], total
+
+
+def list_annotation_logs(q="", token="", page=1, size=50):
+    """后台：批注记录分页查询（含已删除，带状态标记）。"""
+    where, args = [], []
+    if token:
+        where.append("token=?")
+        args.append(token)
+    if q:
+        where.append("(name LIKE ? OR text LIKE ? OR mid LIKE ?)")
+        args.extend([_like(q), _like(q), _like(q)])
+    ws = (" WHERE " + " AND ".join(where)) if where else ""
+    try:
+        conn = store_conn()
+        try:
+            total = conn.execute("SELECT COUNT(*) FROM collab_annotations" + ws, args).fetchone()[0]
+            rows = conn.execute(
+                "SELECT id,token,mid,sid,name,color,text,anchor,ts,deleted FROM collab_annotations" +
+                ws + " ORDER BY ts DESC, id DESC LIMIT ? OFFSET ?",
+                args + [size, (page - 1) * size]).fetchall()
+        finally:
+            conn.close()
+    except Exception as e:
+        _log.warning("查询批注记录失败: %s", e)
+        return [], 0
+    names = _room_names([r["token"] for r in rows])
+    out = []
+    for r in rows:
+        d = _annot_row(r)
+        d.update({"token": r["token"], "deleted": bool(r["deleted"]),
+                  "room": names.get(r["token"], "")})
+        out.append(d)
+    return out, total
+
+
+def _room_names(tokens):
+    """批量取房间名（一次查询，避免逐行连库；json 解析在 Python 侧兼容双后端）。"""
+    tokens = [t for t in dict.fromkeys(tokens or []) if t]
+    out = {t: t[:8] for t in tokens}
+    if not tokens:
+        return out
+    try:
+        conn = store_conn()
+        try:
+            marks = ",".join("?" for _ in tokens)
+            rows = conn.execute(
+                "SELECT token, data FROM collab_rooms WHERE token IN (" + marks + ")",
+                tokens).fetchall()
+        finally:
+            conn.close()
+        for r in rows:
+            try:
+                d = json.loads(r["data"])
+                out[r["token"]] = d.get("name") or os.path.basename(d.get("path") or "") or r["token"][:8]
+            except Exception:
+                pass
+    except Exception:
+        pass
+    return out
+
+
+def _room_name(token):
+    """从 collab_rooms 里取单个房间名。"""
+    return _room_names([token]).get(token, token[:8] if token else "")
+
+
+def _purge_memory(kind, ids):
+    """后台删除记录后，同步从活跃房间内存里剔除，避免 welcome 又下发回来。"""
+    ids = set(ids)
+    if not ids:
+        return
+    for r in list(_rooms.values()):
+        if kind == "chat":
+            r.chat_log = [m for m in r.chat_log if m.get("mid") not in ids]
+        else:
+            r.annotations = [a for a in r.annotations if a.get("id") not in ids]
+
+
+def delete_chat_logs(mids):
+    mids = [str(x) for x in (mids or []) if x][:500]
+    if not mids:
+        return 0
+    n = 0
+    try:
+        with store_tx() as conn:
+            for mid in mids:
+                n += conn.execute("DELETE FROM collab_chat_log WHERE mid=?", (mid,)).rowcount
+    except Exception as e:
+        _log.warning("删除聊天记录失败: %s", e)
+    _purge_memory("chat", mids)
+    return n
+
+
+def delete_annotation_logs(ids):
+    ids = [str(x) for x in (ids or []) if x][:500]
+    if not ids:
+        return 0
+    n = 0
+    try:
+        with store_tx() as conn:
+            for aid in ids:
+                n += conn.execute("DELETE FROM collab_annotations WHERE id=?", (aid,)).rowcount
+    except Exception as e:
+        _log.warning("删除批注记录失败: %s", e)
+    _purge_memory("ann", ids)
+    return n
+
+
+def clear_chat_logs(token=None):
+    try:
+        with store_tx() as conn:
+            if token:
+                conn.execute("DELETE FROM collab_chat_log WHERE token=?", (token,))
+            else:
+                conn.execute("DELETE FROM collab_chat_log")
+    except Exception as e:
+        _log.warning("清空聊天记录失败: %s", e)
+        return 0
+    for r in list(_rooms.values()):
+        if not token or r.token == token:
+            r.chat_log = []
+    return 1
+
+
+def clear_annotation_logs(token=None):
+    try:
+        with store_tx() as conn:
+            if token:
+                conn.execute("DELETE FROM collab_annotations WHERE token=?", (token,))
+            else:
+                conn.execute("DELETE FROM collab_annotations")
+    except Exception as e:
+        _log.warning("清空批注记录失败: %s", e)
+        return 0
+    for r in list(_rooms.values()):
+        if not token or r.token == token:
+            r.annotations = []
+    return 1
+
+
+def records_stats():
+    """后台顶部统计：聊天 / 批注 / 房间数、今日消息数与房间下拉清单。"""
+    out = {"chats": 0, "annotations": 0, "rooms": 0, "today": 0, "room_list": []}
+    try:
+        conn = store_conn()
+        try:
+            out["chats"] = conn.execute("SELECT COUNT(*) FROM collab_chat_log").fetchone()[0]
+            out["annotations"] = conn.execute("SELECT COUNT(*) FROM collab_annotations").fetchone()[0]
+            out["rooms"] = conn.execute(
+                "SELECT COUNT(DISTINCT token) FROM collab_chat_log").fetchone()[0]
+            day = int(time.time() * 1000) - 86400 * 1000
+            out["today"] = conn.execute(
+                "SELECT COUNT(*) FROM collab_chat_log WHERE ts>=?", (day,)).fetchone()[0]
+            toks = conn.execute(
+                "SELECT DISTINCT token FROM collab_chat_log ORDER BY token").fetchall()
+            room_rows = conn.execute("SELECT token, data FROM collab_rooms").fetchall()
+        finally:
+            conn.close()
+        names = {}
+        for rr in room_rows:
+            try:
+                d = json.loads(rr["data"])
+                names[rr["token"]] = d.get("name") or os.path.basename(d.get("path") or "") or rr["token"][:8]
+            except Exception:
+                pass
+        out["room_list"] = [{"token": t["token"], "name": names.get(t["token"], t["token"][:8])}
+                            for t in toks]
+    except Exception as e:
+        _log.warning("统计协作记录失败: %s", e)
+    return out
+
 
 _save_lock = threading.Lock()
 _save_timer = None
@@ -308,6 +673,9 @@ class Room:
         self.author_info = {}                 # sid -> {"name","color"}：归属展示用
         self.version = 0                      # 已应用的广播操作数
         self.log = []                        # 顺序操作日志，index == version-1
+        # 聊天 / 批注：从库恢复（实时写入在 WS 收发处），内存副本用于推送与 welcome
+        self.chat_log = load_chat_log(token)
+        self.annotations = load_annotations(token)
         self.peers = {}                      # sid -> {"id","name","color","ws"}
         self.host_sid = None                 # 房主（邀请人）的 WS 连接 sid
         self.host_key = None                 # 房主认领密钥：只有创建者持有，访客无法冒充
@@ -458,6 +826,15 @@ def list_rooms():
     return out
 
 
+def list_online_rooms():
+    """后台实时房间：活跃房间清单 + 当前在线成员（进程内存，不落库）。"""
+    items = list_rooms()
+    for r in items:
+        room = _rooms.get(r["token"])
+        r["peers_info"] = room.peers_list() if room else []
+    return items
+
+
 def delete_room(token):
     with _rooms_lock:
         room = _rooms.pop(token, None)
@@ -475,6 +852,54 @@ def delete_room(token):
     record_preshare(room.path, room.baseline, room.token, room.created)
     _persist()
     return True
+
+
+def set_allowed_users(token, users):
+    """更新房间的加入白名单（按昵称匹配）。返回更新后的名单。
+
+    users 为 None 或空列表 = 取消限制（任何人可凭链接加入）。
+    房主鉴权由路由层负责；这里只做数据清洗与持久化。
+    """
+    clean = None
+    if users:
+        if isinstance(users, str):
+            users = users.replace("，", ",").split(",")
+        if isinstance(users, (list, tuple)):
+            clean = [str(u).strip() for u in users if str(u).strip()] or None
+    with _rooms_lock:
+        room = _rooms.get(token)
+        if not room:
+            return None
+        room.allowed_users = clean
+        allowed = room.allowed_users or []
+    _persist_soon()
+    return allowed
+
+
+def kick_peer(token, peer_id, host_key):
+    """房主踢出指定在线成员。返回 (ok, error, kicked_name, peers)。
+
+    校验：房间存在、host_key 正确、目标在线且不是房主本人。
+    实际断开 ws 与广播由路由层完成（ws 对象在路由层可见）。
+    """
+    with _rooms_lock:
+        room = _rooms.get(token)
+    if not room:
+        return False, "房间不存在或已结束", None, None
+    if not (host_key and room.host_key and host_key == room.host_key):
+        return False, "仅房主可以管理成员", None, None
+    with room.lock:
+        peer = room.peers.get(peer_id)
+        if not peer:
+            return False, "该成员已离线", None, None
+        if peer_id == room.host_sid:
+            return False, "不能移除房主本人", None, None
+        host_key_ws = peer.get("ws")
+        name = peer.get("name") or "协作者"
+        # 从在线表移除；其 ws 由路由层通知并关闭
+        room.peers.pop(peer_id, None)
+        peers = room.peers_list()
+    return True, None, {"name": name, "ws": host_key_ws}, peers
 
 
 def pick_color():

@@ -155,12 +155,21 @@
       _topRight = document.createElement("div");
       _topRight.className = "collab-topright";
       _topRight.innerHTML =
+        '<div class="collab-online" id="collabOnline"></div>' +
         '<div class="collab-legend" id="collabLegend"></div>' +
+        '<button class="collab-fab chat" id="collabChatBtn" data-tip-pos="bottom" ' +
+          'title="打开实时聊天"><i class="bi bi-chat-dots"></i><span>聊天</span>' +
+          '<span class="chat-unread" id="collabChatUnread" style="display:none"></span></button>' +
+        '<button class="collab-fab manage" id="collabMemberMgmt" data-tip-pos="bottom" ' +
+          'title="管理协作成员：增删白名单、踢出在线成员">' +
+          '<i class="bi bi-people-fill"></i><span>成员管理</span></button>' +
         '<button class="collab-fab stop" id="collabShareStop" data-tip-pos="bottom" ' +
           'title="停止分享当前文件：所有协作者断开，邀请链接失效">' +
           '<i class="bi bi-stop-circle"></i><span>停止分享</span></button>';
       document.body.appendChild(_topRight);
       _topRight.querySelector("#collabShareStop").onclick = (e) => _stopShareCurrent(e.currentTarget);
+      _topRight.querySelector("#collabMemberMgmt").onclick = (e) => _openMemberPanel(e.currentTarget);
+      _topRight.querySelector("#collabChatBtn").onclick = (e) => _toggleChatDock(e.currentTarget);
       return _topRight;
     }
     function _ensureFab() {
@@ -198,7 +207,21 @@
       // 「停止分享」与「版本对比」同条件显示：仅当前文件在协作中时出现
       const stop = _topRight && _topRight.querySelector("#collabShareStop");
       if (stop) stop.classList.toggle("on", on);
+      // 「聊天」按钮：协作中可见
+      const chatBtn = _topRight && _topRight.querySelector("#collabChatBtn");
+      if (chatBtn) {
+        chatBtn.classList.toggle("on", on);
+        if (!on) { _closeChatDock(); _clearChatUnread(); }
+      }
+      // 「成员管理」仅房主可见（且当前文件在协作中）
+      const mgmt = _topRight && _topRight.querySelector("#collabMemberMgmt");
+      if (mgmt) {
+        const hostOn = !!(on && s && s.isHost);
+        mgmt.classList.toggle("on", hostOn);
+        if (!hostOn) _closeMemberPanel();
+      }
       _updateLegend();
+      _updateOnline();
       _positionTopRight();
     }
 
@@ -1005,6 +1028,7 @@
         myId: null, myName: name, myColor: color,
         localVersion: 0, cm: null, marks: {}, applyingRemote: false,
         cursorTimer: null, pending: [], peers: [], peerInfo: {}, wantFocus: false, reloading: false,
+        chat: [], annotations: [], annWidgets: [], annDraft: {},
         opSeq: 0,     // 本会话发出的操作自增序号：回显按 id 精确出队
         editedBy: {},                  // 行级归属图例：谁改过当前文件（含「你」）
         tagMarks: [],                  // 改动处的「作者标签」书签（bookmark + widget）
@@ -1073,6 +1097,7 @@
       switch (m.type) {
         case "welcome":
           s.myId = m.yourId;
+          s.isHost = !!m.host;                 // 房主才可管理成员（增删白名单 / 踢人）
           s.localVersion = m.version;
           s.pending = [];                       // 重同步后重新记账
           s.room.path = m.path;
@@ -1080,11 +1105,21 @@
           s.peers = m.peers || [];
           s.peerInfo = {};
           _rememberPeers(s, s.peers);
+          s.chat = m.chat || [];               // 实时聊天历史（服务端 welcome 下发）
+          s.annotations = Array.isArray(m.annotations) ? m.annotations.slice() : [];
           s.editedBy = {};                     // 图例先清空，随后由 _paintAuthors 按服务端记录重建
           _attachToRoom(s, m.path, m.text, s.wantFocus, s.allowOpen);
           s.wantFocus = false;
           if (s.reloading) { s.reloading = false; toast("已载入最新内容", "ok"); }
+          _chatOnWelcome(s);
+          _annRefreshWidgets(s);
           _updateUI();
+          break;
+        case "chat":
+          _chatOnMessage(s, m);
+          break;
+        case "annotate":
+          _annOnMessage(s, m);
           break;
         case "op":
           s.localVersion = Math.max(s.localVersion, m.version);
@@ -1111,6 +1146,11 @@
         case "closed":
           toast(m.message || "房主已退出，协作已结束", "warn");
           _endSession(s.token, { stopRoom: false });
+          break;
+        case "kicked":
+          toast(m.message || "你已被房主移出协作", "warn");
+          _closeMemberPanel();
+          _endSession(s.token, { stopRoom: false });   // 房间不销毁，仅自己退出
           break;
         case "error":
           toast(m.message || "协作错误", "err");
@@ -1523,6 +1563,944 @@
       if (box.dataset.on !== "1") { box.classList.add("on"); box.dataset.on = "1"; }
     }
 
+    /* 右上角在线用户列表：显示当前协作房间的所有在线成员（含「你」）。
+       成员数据来自 s.peers（welcome/presence 消息实时维护），与「已改动」图例并列。 */
+    function _updateOnline() {
+      const box = $("collabOnline");
+      if (!box) return;
+      const s = _activeSess();
+      if (!s) {
+        if (box.dataset.on === "1") { box.classList.remove("on"); box.innerHTML = ""; box.dataset.on = "0"; box.dataset.sig = ""; }
+        return;
+      }
+      const list = (s.peers || []).slice();
+      if (s.myId && !list.some((p) => p.id === s.myId))
+        list.unshift({ id: s.myId, name: s.myName, color: s.myColor, host: false });
+      const html = '<span class="on-hd"><i class="bi bi-people-fill"></i><b>' + list.length + '</b> 人在线</span>' +
+        '<span class="on-list">' + list.map((p) =>
+          '<span class="on-p" title="' + esc(p.name || "协作者") +
+          (p.host ? "（房主）" : (p.viewer ? "（仅查看）" : "")) +
+          (p.id === s.myId ? "（你）" : "") + '">' +
+          '<span class="dot" style="background:' + esc(p.color || "#6cb6ff") + '">' +
+          esc(_initial(p.name)) + '</span>' + esc(p.name || "协作者") + '</span>').join("") + '</span>';
+      if (box.dataset.sig !== html) { box.innerHTML = html; box.dataset.sig = html; }
+      if (box.dataset.on !== "1") { box.classList.add("on"); box.dataset.on = "1"; }
+    }
+
+    /* ================= 悬浮可移动实时聊天窗 =================
+       独立于右上角按钮：一个可拖拽标题栏、可折叠、可关闭的浮层，位置记 localStorage。
+       消息走同一个 /ws/collab 的 chat 类型（与 collab.html 共用后端），按 token 分会话。 */
+    const CHAT_DOCK_KEY = "collab.chatDock";       // {left, top, collapsed}
+    let _chatDock = null, _chatDockToken = null, _chatUnread = 0;
+    let _pendingAnnotate = false;   // 右键「批注选中代码」：发出代码后自动展开批注框
+    const CHAT_QUICK_EMOJIS = [
+      "😀", "😃", "😄", "😁", "😆", "😅", "😂", "🤣", "😊", "😍",
+      "🥰", "😘", "😎", "🤩", "🤔", "👍", "👏", "🙌", "🎉", "❤️",
+      "🔥", "✨", "🚀", "🌈"
+    ];
+    const CHAT_MORE_EMOJIS = [
+      "😀", "😃", "😄", "😁", "😆", "😅", "😂", "🤣", "😊", "😇", "🙂", "🙃",
+      "😉", "😍", "🥰", "😘", "😋", "😜", "🤓", "🧐", "🤔", "🤗", "🤭", "😴",
+      "😭", "😡", "🥺", "😱", "🤯", "😎", "🤩", "🥳", "👍", "👎", "👏", "🙌",
+      "🤝", "💪", "🙏", "👌", "✌️", "🤞", "💯", "❤️", "🧡", "💛", "💚", "💙",
+      "💜", "🔥", "✨", "🎉", "🎂", "🌈", "☀️", "🌙", "⭐", "🚀", "🐱", "🐶",
+      "🌻", "🍀", "☕", "🍕", "⚽", "🎮", "💻", "📚"
+    ];
+    const CHAT_EMOJIS = Array.from(new Set(CHAT_QUICK_EMOJIS.concat(CHAT_MORE_EMOJIS)));
+    const CHAT_EMOJI_RE = /(\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*)/gu;
+    function _chatEmojiBtns(list, cls, attr) {
+      return list.map((e, i) => '<button type="button" class="' + cls + '" ' + attr + '="' + e +
+        '" style="--i:' + i + '" title="' + e + '"><span>' + e + '</span></button>').join("");
+    }
+    function _chatEmojiOnly(text) {
+      const t = (text || "").trim();
+      return !!t && t.replace(CHAT_EMOJI_RE, "").replace(/\s/g, "") === "";
+    }
+    function _chatRichText(text) {
+      const raw = String(text || "");
+      const rich = (t) => esc(t).replace(CHAT_EMOJI_RE, '<span class="icd-emoji">$1</span>');
+      const nl = raw.indexOf("\n");
+      const first = nl < 0 ? raw : raw.slice(0, nl);
+      // 一键发送的首行「📄 第 N–M 行 · X 字符」用红色标注
+      if (/^📄\s*第/.test(first)) {
+        const head = '<span class="icd-chat-loc" role="button" tabindex="0" title="点击在编辑器中选中对应代码">' + rich(first) + '</span>';
+        return nl < 0 ? head : head + "\n" + rich(raw.slice(nl + 1));
+      }
+      return rich(raw);
+    }
+
+    function _chatDockPref() {
+      try { return JSON.parse(localStorage.getItem(CHAT_DOCK_KEY) || "{}") || {}; } catch (e) { return {}; }
+    }
+    function _saveChatDockPref() {
+      if (!_chatDock) return;
+      const p = _chatDockPref();
+      p.left = _chatDock.style.left; p.top = _chatDock.style.top;
+      p.w = _chatDock.style.width; p.h = _chatDock.style.height;
+      p.collapsed = _chatDock.classList.contains("collapsed") ? 1 : 0;
+      try { localStorage.setItem(CHAT_DOCK_KEY, JSON.stringify(p)); } catch (e) {}
+    }
+    function _ensureChatDock() {
+      if (_chatDock) return _chatDock;
+      const dock = document.createElement("div");
+      dock.id = "ideChatDock";
+      dock.className = "ide-chat-dock";
+      dock.innerHTML =
+        '<div class="icd-hd">' +
+          '<i class="bi bi-chat-dots"></i><span class="icd-title">实时聊天</span>' +
+          '<span class="icd-sp"></span>' +
+          '<span class="icd-fold" title="折叠/展开"><i class="bi bi-dash-lg"></i></span>' +
+          '<span class="icd-close" title="关闭"><i class="bi bi-x-lg"></i></span>' +
+        '</div>' +
+        '<div class="icd-body">' +
+          '<div class="icd-msgs"><div class="icd-empty"><i class="bi bi-chat-square-dots"></i><br>还没有消息，打个招呼吧</div></div>' +
+          '<div class="icd-input-wrap">' +
+            '<div class="icd-input-box">' +
+              '<button type="button" class="icd-code-btn" id="icdCodeBtn" title="一键发送编辑器中选中的代码"><i class="bi bi-code-slash"></i></button>' +
+              '<button type="button" class="icd-emoji-btn" id="icdEmojiBtn" title="表情"><span>😜</span></button>' +
+              '<div class="icd-emoji-panel hidden" id="icdEmojiPanel">' +
+                _chatEmojiBtns(CHAT_EMOJIS, "emoji-item", "data-emoji") +
+              '</div>' +
+              '<textarea class="icd-input" rows="2" maxlength="2000" placeholder="Enter 发送 / Shift+Enter 换行"></textarea>' +
+            '</div>' +
+            '<button class="icd-send" title="发送"><i class="bi bi-send-fill"></i></button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="icd-resize" title="拖动调整窗口大小"></div>';
+      document.body.appendChild(dock);
+      _chatDock = dock;
+
+      // 折叠 / 关闭
+      dock.querySelector(".icd-fold").onclick = function () {
+        dock.classList.toggle("collapsed");
+        dock.classList.remove("hidden");
+        if (!dock.classList.contains("collapsed")) { _chatScrollBottom(); _chatInput().focus(); }
+        _saveChatDockPref();
+      };
+      dock.querySelector(".icd-close").onclick = function () { _closeChatDock(); };
+      // 发送
+      dock.querySelector(".icd-send").onclick = function () { _chatSend(); };
+      dock.querySelector("#icdCodeBtn").onclick = function () { _chatSendSelection(); };
+      _chatInput().addEventListener("keydown", function (e) {
+        if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); _chatSend(); }
+      });
+      // 表情：点输入区的小图标打开悬浮面板，点表情插入到光标处
+      dock.querySelectorAll("#icdEmojiPanel [data-emoji]").forEach(function (b) {
+        b.onclick = function () { _chatInsertEmoji(b.getAttribute("data-emoji")); };
+      });
+      const emojiBtn = dock.querySelector("#icdEmojiBtn");
+      const emojiPanel = dock.querySelector("#icdEmojiPanel");
+      emojiBtn.onclick = function (e) {
+        e.stopPropagation();
+        emojiPanel.classList.toggle("hidden");
+        emojiBtn.classList.toggle("on", !emojiPanel.classList.contains("hidden"));
+        if (!emojiPanel.classList.contains("hidden")) emojiPanel.scrollTop = 0;
+      };
+      document.addEventListener("click", function (e) {
+        if (emojiPanel.classList.contains("hidden")) return;
+        if (e.target.closest("#icdEmojiPanel") || e.target.closest("#icdEmojiBtn")) return;
+        emojiPanel.classList.add("hidden"); emojiBtn.classList.remove("on");
+      });
+      document.addEventListener("keydown", function (e) {
+        if (e.key === "Escape" && !emojiPanel.classList.contains("hidden")) {
+          emojiPanel.classList.add("hidden"); emojiBtn.classList.remove("on");
+        }
+      });
+      // 拖拽（仅标题栏）+ 右下角调整大小
+      _makeChatDockDraggable(dock, dock.querySelector(".icd-hd"));
+      _makeChatDockResizable(dock, dock.querySelector(".icd-resize"));
+
+      // 恢复位置 / 尺寸 / 折叠态
+      const p = _chatDockPref();
+      if (p.left && p.top) { dock.style.left = p.left; dock.style.top = p.top; dock.style.right = "auto"; }
+      else { dock.style.right = "20px"; dock.style.top = "120px"; }
+      if (p.w) dock.style.width = p.w;
+      if (p.h) dock.style.height = p.h;
+      if (p.collapsed) dock.classList.add("collapsed");
+      return dock;
+    }
+    function _chatInput() { return _chatDock && _chatDock.querySelector(".icd-input"); }
+    function _chatInsertEmoji(emoji) {
+      const inp = _chatInput();
+      if (!inp || !emoji) return;
+      const start = inp.selectionStart == null ? inp.value.length : inp.selectionStart;
+      const end = inp.selectionEnd == null ? inp.value.length : inp.selectionEnd;
+      inp.value = inp.value.slice(0, start) + emoji + inp.value.slice(end);
+      const pos = start + emoji.length;
+      inp.focus();
+      try { inp.setSelectionRange(pos, pos); } catch (e) {}
+    }
+    function _chatScrollBottom() {
+      const box = _chatDock && _chatDock.querySelector(".icd-msgs");
+      if (box) box.scrollTop = box.scrollHeight;
+    }
+    function _makeChatDockDraggable(dock, handle) {
+      let dragging = false, sx = 0, sy = 0, ox = 0, oy = 0;
+      handle.addEventListener("mousedown", function (e) {
+        if (e.target.closest(".icd-fold") || e.target.closest(".icd-close")) return;
+        dragging = true;
+        const r = dock.getBoundingClientRect();
+        dock.style.left = r.left + "px"; dock.style.top = r.top + "px"; dock.style.right = "auto";
+        sx = e.clientX; sy = e.clientY; ox = r.left; oy = r.top;
+        document.body.style.userSelect = "none";
+        e.preventDefault();
+      });
+      document.addEventListener("mousemove", function (e) {
+        if (!dragging) return;
+        const nx = Math.max(0, Math.min(window.innerWidth - dock.offsetWidth, ox + e.clientX - sx));
+        const ny = Math.max(0, Math.min(window.innerHeight - 40, oy + e.clientY - sy));
+        dock.style.left = nx + "px"; dock.style.top = ny + "px";
+      });
+      document.addEventListener("mouseup", function () {
+        if (!dragging) return;
+        dragging = false; document.body.style.userSelect = "";
+        _saveChatDockPref();
+      });
+    }
+    function _makeChatDockResizable(dock, handle) {
+      if (!handle) return;
+      let resizing = false, sx = 0, sy = 0, ow = 0, oh = 0, ol = 0, ot = 0;
+      handle.addEventListener("mousedown", function (e) {
+        resizing = true;
+        const r = dock.getBoundingClientRect();
+        ow = r.width; oh = r.height; ol = r.left; ot = r.top;
+        sx = e.clientX; sy = e.clientY;
+        dock.style.left = ol + "px"; dock.style.top = ot + "px"; dock.style.right = "auto";
+        document.body.style.userSelect = "none";
+        e.preventDefault(); e.stopPropagation();
+      });
+      document.addEventListener("mousemove", function (e) {
+        if (!resizing) return;
+        const minW = 280, minH = 240, pad = 12;
+        const nw = Math.max(minW, Math.min(window.innerWidth - pad * 2, ow + e.clientX - sx));
+        const nh = Math.max(minH, Math.min(window.innerHeight - pad * 2, oh + e.clientY - sy));
+        // 向右拉宽超出视口时，自动向左扩展（保持右边缘不越界），这样贴右也能拉大
+        let nl = ol;
+        if (nl + nw > window.innerWidth - pad) nl = window.innerWidth - pad - nw;
+        if (nl < pad) nl = pad;
+        dock.style.width = nw + "px";
+        dock.style.height = nh + "px";
+        dock.style.left = nl + "px";
+      });
+      document.addEventListener("mouseup", function () {
+        if (!resizing) return;
+        resizing = false; document.body.style.userSelect = "";
+        _saveChatDockPref();
+      });
+    }
+    function _toggleChatDock(btn) {
+      const s = _activeSess();
+      if (!s) { toast("当前文件未在协作中", "warn"); return; }
+      const dock = _ensureChatDock();
+      if (!dock.classList.contains("hidden") && _chatDockToken === s.token) {
+        _closeChatDock(); return;
+      }
+      _chatDockToken = s.token;
+      dock.classList.remove("hidden");
+      dock.classList.remove("collapsed");
+      _chatRenderHistory(s);
+      _clearChatUnread();
+      if (btn) btn.classList.add("on");
+      _chatScrollBottom();
+      try { _chatInput().focus(); } catch (e) {}
+      _saveChatDockPref();
+    }
+    function _closeChatDock() {
+      if (_chatDock) _chatDock.classList.add("hidden");
+      _chatDockToken = null;
+      const btn = _topRight && _topRight.querySelector("#collabChatBtn");
+      if (btn) btn.classList.remove("on");
+    }
+    function _clearChatUnread() {
+      _chatUnread = 0;
+      const u = _topRight && _topRight.querySelector("#collabChatUnread");
+      if (u) u.style.display = "none";
+    }
+    function _bumpChatUnread() {
+      const dock = _chatDock;
+      if (dock && !dock.classList.contains("hidden") && !dock.classList.contains("collapsed")) return;
+      _chatUnread++;
+      const u = _topRight && _topRight.querySelector("#collabChatUnread");
+      if (u) { u.textContent = _chatUnread > 99 ? "99+" : String(_chatUnread); u.style.display = ""; }
+    }
+    /* ---------------- 批注：解析锚点 / 渲染 / 收发 ---------------- */
+    function _annParseAnchor(text) {
+      const mm = /第\s*(\d+)(?::(\d+))?(?:\s*[–—-]\s*(\d+)(?::(\d+))?)?\s*行/.exec(String(text || ""));
+      if (!mm) return null;
+      return {
+        sl: parseInt(mm[1], 10) || 1,
+        sc: mm[2] ? (parseInt(mm[2], 10) || 1) : 1,
+        el: mm[3] ? (parseInt(mm[3], 10) || parseInt(mm[1], 10) || 1) : (parseInt(mm[1], 10) || 1),
+        ec: mm[4] ? (parseInt(mm[4], 10) || 1) : 0
+      };
+    }
+    function _annAnnsFor(s, mid) {
+      return (s.annotations || []).filter((a) => a.mid === mid);
+    }
+    function _annTime(ts) {
+      const d = ts ? new Date(ts) : new Date();
+      return ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2);
+    }
+    function _annOnMessage(s, m) {
+      if (!m) return;
+      if (m.action === "del") {
+        s.annotations = (s.annotations || []).filter((a) => a.id !== m.id);
+      } else if (m.id && !(s.annotations || []).some((a) => a.id === m.id)) {
+        s.annotations = s.annotations || [];
+        s.annotations.push(m);
+      }
+      if (_chatDockToken === s.token) {
+        const rows = _chatDock && _chatDock.querySelectorAll(".icd-msg");
+        if (rows) rows.forEach((row) => {
+          const mid = row.getAttribute("data-mid");
+          if (!mid) return;
+          const list = _annAnnsFor(s, mid);
+          const btn = row.querySelector(".icd-ann-btn");
+          if (btn) btn.innerHTML = '<i class="bi bi-chat-left-text"></i> 批注' + (list.length ? ' (' + list.length + ')' : '');
+          const host = row.querySelector(".icd-ann-host");
+          if (host && host.dataset.open) _annFillHost(s, row, mid, true);
+        });
+      }
+      _annRefreshWidgets(s);
+      if (m.action !== "del" && m.sid !== s.myId && _chatDockToken !== s.token) _bumpChatUnread();
+    }
+    function _annBox(s, mid) {
+      const n = _annAnnsFor(s, mid).length;
+      return '<button type="button" class="icd-ann-btn' + (n ? ' on' : '') + '">' +
+        '<i class="bi bi-chat-left-text"></i> 批注' + (n ? ' (' + n + ')' : '') + '</button>' +
+        '<div class="icd-ann-host"></div>';
+    }
+    function _annFillHost(s, row, mid, open) {
+      const host = row && row.querySelector(".icd-ann-host");
+      if (!host) return;
+      host.dataset.open = open ? "1" : "";
+      if (!open) { host.innerHTML = ""; return; }
+      const list = _annAnnsFor(s, mid);
+      let html = '<div class="icd-ann-box">';
+      list.forEach((a) => {
+        const canDel = a.sid === s.myId || (a.name && a.name === s.myName);
+        html += '<div class="icd-ann-item"><span class="ah">' + esc(a.name || "协作者") + '</span>' +
+          '<span class="at">' + _annTime(a.ts) + '</span>' +
+          (canDel ? '<button type="button" class="ax" data-aid="' + esc(a.id) + '" title="删除批注">✕</button>' : '') +
+          '<div>' + esc(a.text || "") + '</div></div>';
+      });
+      html += '<div class="icd-ann-form"><textarea rows="2" placeholder="每行一条批注，一次可写多条…">' + esc(s.annDraft[mid] || "") + '</textarea><button type="button" disabled>批量发送</button></div></div>';
+      host.innerHTML = html;
+      const input = host.querySelector("textarea");
+      // 只取表单里的发送按钮，不能误选到批注条目的删除按钮（.ax）
+      const sendBtn = host.querySelector(".icd-ann-form button");
+      const annLines = () => (input.value || "").split(/\r?\n/).map((t) => t.trim()).filter(Boolean).slice(0, 50);
+      const syncBtn = () => {
+        s.annDraft[mid] = input.value;
+        const n = annLines().length;
+        sendBtn.disabled = !n;
+        sendBtn.textContent = n > 1 ? ('批量发送 (' + n + ')') : '发送';
+      };
+      syncBtn();
+      const doSend = () => {
+        const lines = annLines();
+        if (!lines.length) return;
+        const loc = row.querySelector(".icd-chat-loc");
+        const anchor = _annParseAnchor(loc ? loc.textContent : "");
+        if (!anchor) { toast("该消息没有代码位置，无法批注", "warn"); return; }
+        if (!_isOpen(s)) { toast("连接断开，批注未发送", "warn"); return; }
+        try {
+          lines.forEach((t) => s.ws.send(JSON.stringify({ type: "annotate", mid: mid, anchor: anchor, text: t.slice(0, 1000) })));
+        } catch (e) { toast("发送失败", "err"); return; }
+        input.value = ""; syncBtn();
+      };
+      sendBtn.onclick = doSend;
+      // input 触发 syncBtn 会顺带保存草稿：别人发批注触发框体重建时，正在输入的多行内容不丢
+      input.oninput = syncBtn;
+      input.onkeydown = (e) => {
+        if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); doSend(); }
+        else if (e.key === "Escape") { host.dataset.open = ""; host.innerHTML = ""; }
+      };
+      host.querySelectorAll(".ax").forEach((x) => {
+        x.onclick = (e) => {
+          _annConfirmDel(s, x.getAttribute("data-aid"), x, e);
+        };
+      });
+    }
+    // 按批注锚点（起止行:列）在编辑器里精确高亮选中对应代码，并滚动定位
+    function _annSelectCodeByAnchor(s, anchor) {
+      const cm = s.cm && s.cm.cm ? s.cm.cm : (s.cm || (active && active.cm));
+      if (!cm || !anchor) return false;
+      const sl = Math.max(0, Math.min((parseInt(anchor.sl, 10) || 1) - 1, cm.lineCount() - 1));
+      const sc = Math.max(0, (parseInt(anchor.sc, 10) || 1) - 1);
+      const wantEl = (parseInt(anchor.el, 10) || 1) - 1;
+      const el = Math.max(sl, Math.min(wantEl, cm.lineCount() - 1));
+      const ec = anchor.ec ? Math.max(0, (parseInt(anchor.ec, 10) || 1) - 1) : null;
+      const endLine = cm.getLine(el) || "";
+      const endCh = ec === null ? endLine.length : Math.min(ec, endLine.length);
+      try {
+        cm.setSelection({ line: sl, ch: Math.min(sc, (cm.getLine(sl) || "").length) }, { line: el, ch: endCh });
+        cm.scrollIntoView({ line: sl, ch: sc });
+        cm.focus();
+      } catch (e) { return false; }
+      return true;
+    }
+    let _annConfirm = null, _annConfirmBound = false;
+    function _annCloseConfirm() {
+      if (_annConfirm) _annConfirm.classList.add("hidden");
+      _annFloatPinned = false;
+      _annScheduleFloatClose();
+    }
+    function _annConfirmDel(s, aid, anchorEl, evt) {
+      if (!aid || !s) return;
+      // 确认框显示期间固定住批注卡片，避免鼠标移到确认框时卡片自动隐藏
+      if (_annFloatTimer) { clearTimeout(_annFloatTimer); _annFloatTimer = null; }
+      _annFloatPinned = true;
+      if (!_annConfirm) {
+        _annConfirm = document.createElement("div");
+        _annConfirm.className = "cm-ann-confirm hidden";
+        _annConfirm.innerHTML = '<div class="cac-title">确定删除这条批注吗？删除后不可恢复。</div>' +
+          '<div class="cac-btns"><button type="button" class="cac-cancel">取消</button>' +
+          '<button type="button" class="cac-ok">确认删除</button></div>';
+        document.body.appendChild(_annConfirm);
+        _annConfirm.querySelector(".cac-cancel").onclick = _annCloseConfirm;
+        _annConfirm.querySelector(".cac-ok").onclick = () => {
+          const delId = _annConfirm.getAttribute("data-aid");
+          const ss = _annConfirmSess;
+          _annConfirm.classList.add("hidden");
+          _annFloatPinned = false;
+          if (delId && ss && _isOpen(ss)) ss.ws.send(JSON.stringify({ type: "annotate", action: "del", id: delId }));
+        };
+        if (!_annConfirmBound) {
+          _annConfirmBound = true;
+          document.addEventListener("keydown", (e) => { if (e.key === "Escape") _annCloseConfirm(); });
+          document.addEventListener("mousedown", (e) => {
+            if (_annConfirm && !_annConfirm.classList.contains("hidden") && e.target &&
+                !_annConfirm.contains(e.target)) _annCloseConfirm();
+          }, true);
+        }
+      }
+      _annConfirm.setAttribute("data-aid", aid);
+      _annConfirmSess = s;
+      _annConfirm.classList.remove("hidden");
+      const w = _annConfirm.offsetWidth, h = _annConfirm.offsetHeight;
+      let px = (evt && typeof evt.clientX === "number") ? evt.clientX : 0;
+      let py = (evt && typeof evt.clientY === "number") ? evt.clientY : 0;
+      if (!px && !py && anchorEl) {
+        const r = anchorEl.getBoundingClientRect();
+        px = r.right; py = r.bottom;
+      }
+      const left = Math.max(8, Math.min(px + 12, window.innerWidth - w - 8));
+      const top = Math.max(8, Math.min(py + 12, window.innerHeight - h - 8));
+      _annConfirm.style.left = left + "px";
+      _annConfirm.style.top = top + "px";
+    }
+    let _annConfirmSess = null;
+    let _annFloat = null, _annFloatTimer = null, _annFloatPinned = false, _annFloatBound = false, _annFloatSess = null;
+    function _annCloseFloat() {
+      if (_annFloatTimer) { clearTimeout(_annFloatTimer); _annFloatTimer = null; }
+      _annFloatPinned = false;
+      if (_annFloat) _annFloat.classList.add("hidden");
+    }
+    function _annScheduleFloatClose() {
+      if (_annFloatTimer) clearTimeout(_annFloatTimer);
+      _annFloatTimer = setTimeout(() => {
+        _annFloatTimer = null;
+        if (!_annFloatPinned && _annFloat) _annFloat.classList.add("hidden");
+      }, 180);
+    }
+    function _annEnsureFloat() {
+      if (_annFloat) return _annFloat;
+      _annFloat = document.createElement("div");
+      _annFloat.className = "cm-ann-float hidden";
+      document.body.appendChild(_annFloat);
+      _annFloat.addEventListener("mouseenter", () => {
+        if (_annFloatTimer) { clearTimeout(_annFloatTimer); _annFloatTimer = null; }
+      });
+      _annFloat.addEventListener("mouseleave", _annScheduleFloatClose);
+      _annFloat.addEventListener("click", (e) => {
+        const s = _annFloatSess;
+        if (!s) return;
+        if (e.target && e.target.closest && e.target.closest(".caf-add")) return;  // 添加框内点击不触发条目定位
+        const del = e.target && e.target.closest ? e.target.closest(".ax") : null;
+        if (del) {
+          _annConfirmDel(s, del.getAttribute("data-aid"), del, e);
+          return;
+        }
+        const item = e.target && e.target.closest ? e.target.closest(".caf-item[data-aid]") : null;
+        if (!item) return;
+        const a = (s.annotations || []).find((x) => x.id === item.getAttribute("data-aid"));
+        if (!a) return;
+        _annSelectCodeByAnchor(s, a.anchor);
+        _annLocateChat(s, a.mid);
+      });
+      if (!_annFloatBound) {
+        _annFloatBound = true;
+        document.addEventListener("keydown", (e) => { if (e.key === "Escape") _annCloseFloat(); });
+        window.addEventListener("resize", _annCloseFloat);
+        document.addEventListener("scroll", (e) => {
+          if (_annFloat && !_annFloat.classList.contains("hidden") &&
+              !(e.target && _annFloat.contains(e.target))) _annCloseFloat();
+        }, true);
+        document.addEventListener("mousedown", (e) => {
+          const t = e.target;
+          if (_annFloat && !_annFloat.classList.contains("hidden") && t &&
+              !_annFloat.contains(t) && !(t.closest && t.closest(".cm-ann-pill")) &&
+              !(t.closest && t.closest(".cm-ann-confirm"))) _annCloseFloat();
+        });
+      }
+      return _annFloat;
+    }
+    function _annLocateChat(s, mid) {
+      const dock = _ensureChatDock();
+      _chatDockToken = s.token;
+      dock.classList.remove("hidden"); dock.classList.remove("collapsed");
+      _chatRenderHistory(s);
+      const row = dock.querySelector('.icd-msg[data-mid="' + (mid || "") + '"]');
+      if (row) { row.scrollIntoView({ block: "center" }); _annFillHost(s, row, mid, true); }
+    }
+    function _annShowFloat(s, list, anchorEl, pinned, evt) {
+      if (!list || !list.length || !anchorEl) return;
+      const f = _annEnsureFloat();
+      if (_annFloatTimer) { clearTimeout(_annFloatTimer); _annFloatTimer = null; }
+      _annFloatPinned = !!pinned;
+      _annFloatSess = s;
+      let html = '<div class="caf-head">💬 批注 · ' + list.length + ' 条<span>点击定位代码</span></div>';
+      list.forEach((a) => {
+        const mine = a.sid === s.myId || (a.name && a.name === s.myName);
+        html += '<div class="caf-item" data-aid="' + esc(a.id) + '">' +
+          '<div class="caf-meta"><span class="caf-name">' + esc(a.name || "协作者") + '</span>' +
+          '<span class="caf-time">' + _annTime(a.ts) + '</span>' +
+          (mine ? '<button type="button" class="ax" data-aid="' + esc(a.id) + '" title="删除这条批注">删除</button>' : '') +
+          '</div><div class="caf-text">' + esc(a.text || "") + '</div></div>';
+      });
+      // 卡片内直接添加批注（每行一条，批量），复用该行第一条批注的 mid + 锚点
+      const mid0 = list[0].mid || "", anchor0 = list[0].anchor, draftKey = "float:" + mid0;
+      s.annDraft = s.annDraft || {};
+      html += '<div class="caf-add"><textarea rows="2" placeholder="添加批注（每行一条，一次可写多条）…">' +
+        esc(s.annDraft[draftKey] || "") + '</textarea>' +
+        '<button type="button" class="caf-add-btn" disabled>添加</button></div>';
+      f.innerHTML = html;
+      const addBox = f.querySelector(".caf-add");
+      if (addBox) {
+        const ta = addBox.querySelector("textarea"), ab = addBox.querySelector(".caf-add-btn");
+        const syncAdd = () => {
+          s.annDraft[draftKey] = ta.value;
+          const n = (ta.value || "").split(/\r?\n/).map((x) => x.trim())
+            .filter((x) => !!x).slice(0, 50).length;
+          ab.disabled = !n;
+          ab.textContent = n > 1 ? ("添加 (" + n + ")") : "添加";
+        };
+        ta.oninput = syncAdd;
+        ta.onkeydown = (e) => {
+          if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); if (!ab.disabled) ab.click(); }
+        };
+        ab.onclick = () => {
+          const lines = (ta.value || "").split(/\r?\n/).map((x) => x.trim())
+            .filter((x) => !!x).slice(0, 50);
+          if (!lines.length) return;
+          if (!_isOpen(s)) { toast("连接已断开，无法添加批注", "warn"); return; }
+          lines.forEach((t) => s.ws.send(JSON.stringify({ type: "annotate", mid: mid0, anchor: anchor0, text: t.slice(0, 1000) })));
+          s.annDraft[draftKey] = "";
+          ta.value = "";
+          syncAdd();
+          toast("已添加 " + lines.length + " 条批注", "ok");
+        };
+        syncAdd();
+      }
+      f.classList.remove("hidden");
+      const w = f.offsetWidth, h = f.offsetHeight;
+      let px, py;
+      if (evt && typeof evt.clientX === "number") {
+        px = evt.clientX; py = evt.clientY;
+      } else {
+        const r = anchorEl.getBoundingClientRect();
+        px = r.right; py = r.bottom;
+      }
+      const left = Math.max(8, Math.min(px + 12, window.innerWidth - w - 8));
+      const top = Math.max(8, Math.min(py + 12, window.innerHeight - h - 8));
+      f.style.left = left + "px";
+      f.style.top = top + "px";
+    }
+    function _annRefreshWidgets(s) {
+      _annCloseFloat();
+      const cm = s.cm && s.cm.cm ? s.cm.cm : s.cm;   // 兼容 tab.cm 包装
+      if (!cm || typeof cm.addLineWidget !== "function") return;
+      (s.annWidgets || []).forEach((w) => { try { cm.removeLineWidget(w); } catch (e) {} });
+      s.annWidgets = [];
+      const byLine = {};
+      (s.annotations || []).forEach((a) => {
+        if (!a.anchor) return;
+        const ln = Math.max(0, (parseInt(a.anchor.sl, 10) || 1) - 1);
+        if (ln >= cm.lineCount()) return;
+        (byLine[ln] = byLine[ln] || []).push(a);
+      });
+      Object.keys(byLine).forEach((k) => {
+        const ln = parseInt(k, 10), list = byLine[k];
+        const box = document.createElement("div");
+        box.className = "cm-ann-widget";
+        const pill = document.createElement("button");
+        pill.type = "button";
+        pill.className = "cm-ann-pill";
+        pill.title = "查看批注（点击也可定位代码）";
+        pill.innerHTML = '<b>' + list.length + '</b>';
+        // 对齐到批注锚点的起始列（首个字符）上方
+        let col = 999;
+        list.forEach((a) => {
+          const c = parseInt(a.anchor && a.anchor.sc, 10) || 1;
+          col = Math.min(col, c);
+        });
+        if (col === 999) col = 1;
+        let charW = 8;
+        try { charW = cm.defaultCharWidth ? cm.defaultCharWidth() : 8; } catch (e) {}
+        pill.style.left = Math.max(0, 4 + (col - 1) * charW) + "px";
+        pill.style.top = ln === 0 ? "1px" : "-19px";
+        pill.addEventListener("mouseenter", (e) => _annShowFloat(s, list, pill, false, e));
+        pill.addEventListener("mouseleave", _annScheduleFloatClose);
+        pill.addEventListener("focus", () => _annShowFloat(s, list, pill, false));
+        pill.addEventListener("blur", _annScheduleFloatClose);
+        pill.addEventListener("click", (e) => {
+          _annShowFloat(s, list, pill, true, e);
+          _annSelectCodeByAnchor(s, list[0].anchor);
+          _annLocateChat(s, list[0].mid);
+        });
+        box.appendChild(pill);
+        try { s.annWidgets.push(cm.addLineWidget(ln, box, { above: false, coverGutter: false })); } catch (e) {}
+      });
+    }
+    function _chatOnWelcome(s) {
+      const cur = _activeSess();
+      if (cur && cur.token === s.token && _chatDockToken === s.token) _chatRenderHistory(s);
+    }
+    function _chatOnMessage(s, m) {
+      // 只把「当前聊天窗对应的会话」的消息渲染进来；其它会话累加未读
+      if (_chatDockToken === s.token) {
+        _chatAppend(s, m);
+        const mine = m.id === s.myId;
+        if (!mine && _chatDock && (_chatDock.classList.contains("hidden") || _chatDock.classList.contains("collapsed"))) _bumpChatUnread();
+        // 右键「批注选中代码」：刚发出的代码回包到了，自动展开该消息的批注框并聚焦
+        if (m.type === "chat" && mine && m.mid && _pendingAnnotate) {
+          _pendingAnnotate = false;
+          const row = _chatDock && _chatDock.querySelector('.icd-msg[data-mid="' + m.mid + '"]');
+          if (row && typeof _annFillHost === "function") {
+            _annFillHost(s, row, m.mid, true);
+            const ta = row.querySelector(".icd-ann-form textarea");
+            if (ta) { ta.focus(); ta.scrollIntoView({ block: "nearest" }); }
+          }
+        }
+      } else {
+        const cur = _activeSess();
+        if (!cur || cur.token !== s.token) _bumpChatUnread();
+      }
+    }
+    function _chatRenderHistory(s) {
+      if (!_chatDock) return;
+      const box = _chatDock.querySelector(".icd-msgs");
+      if (!box) return;
+      box.innerHTML = '<div class="icd-empty"><i class="bi bi-chat-square-dots"></i><br>还没有消息，打个招呼吧</div>';
+      (s.chat || []).forEach((m) => _chatAppend(s, m, true));
+      _chatScrollBottom();
+    }
+    function _chatAppend(s, m, silent) {
+      if (!_chatDock) return;
+      const box = _chatDock.querySelector(".icd-msgs");
+      if (!box) return;
+      const empty = box.querySelector(".icd-empty");
+      if (empty) empty.remove();
+      // 刷新会换新连接 id，历史消息仍带旧 id；用昵称兜底，保持自己发的消息在右侧
+      const mine = m.id === s.myId || (silent && m.name && s.myName && m.name === s.myName);
+      const color = m.color || "#6cb6ff";
+      const ts = m.ts ? new Date(m.ts) : new Date();
+      const time = ("0" + ts.getHours()).slice(-2) + ":" + ("0" + ts.getMinutes()).slice(-2);
+      const mid = m.mid || "";
+      const row = document.createElement("div");
+      row.className = "icd-msg" + (mine ? " mine" : "");
+      if (mid) row.setAttribute("data-mid", mid);
+      row.innerHTML =
+        '<span class="icd-av" style="background:' + esc(color) + '">' + esc(_initial(m.name)) + '</span>' +
+        '<div class="icd-body2"><div class="icd-meta"><span class="icd-name">' + esc(m.name || "协作者") +
+        '</span><span class="icd-time">' + time + '</span></div>' +
+        '<div class="icd-bubble' + (_chatEmojiOnly(m.text) ? ' emoji-only' : '') + '">' +
+        _chatRichText(m.text) + '</div>' +
+        (mid ? _annBox(s, mid) : '') + '</div>';
+      if (mid) {
+        const annBtn = row.querySelector(".icd-ann-btn");
+        if (annBtn) annBtn.onclick = () => {
+          const host = row.querySelector(".icd-ann-host");
+          _annFillHost(s, row, mid, !host || !host.dataset.open);
+        };
+      }
+      // 点击黄色标注：按精确起止位置（行:列）选中对应字符串，兼容旧的「第 N–M 行」格式
+      const loc = row.querySelector(".icd-chat-loc");
+      if (loc) {
+        const jump = () => {
+          const mm = /第\s*(\d+)(?::(\d+))?(?:\s*[–—-]\s*(\d+)(?::(\d+))?)?\s*行/.exec(loc.textContent || "");
+          if (!mm) return;
+          const cm = active && active.cm;
+          if (!cm) { toast("当前没有打开的编辑器", "warn"); return; }
+          const sl = Math.max(0, parseInt(mm[1], 10) - 1);
+          let sc = mm[2] ? Math.max(0, parseInt(mm[2], 10) - 1) : 0;
+          let el = mm[3] ? Math.max(sl, parseInt(mm[3], 10) - 1) : sl;
+          let ec = mm[4] ? Math.max(0, parseInt(mm[4], 10) - 1) : (cm.getLine(el) || "").length;
+          el = Math.min(el, cm.lineCount() - 1);
+          sc = Math.min(sc, (cm.getLine(sl) || "").length);
+          ec = Math.min(ec, (cm.getLine(el) || "").length);
+          cm.setSelection({ line: sl, ch: sc }, { line: el, ch: ec });
+          cm.scrollIntoView({ line: sl, ch: sc });
+          cm.focus();
+        };
+        loc.addEventListener("click", jump);
+        loc.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") { e.preventDefault(); jump(); }
+        });
+      }
+      box.appendChild(row);
+      if (!silent) _chatScrollBottom();
+    }
+    function _chatSend() {
+      const inp = _chatInput();
+      if (!inp) return;
+      const text = (inp.value || "").trim();
+      if (!text) return;
+      const s = (_chatDockToken && S.sessions[_chatDockToken]) || _activeSess();
+      if (!s || !_isOpen(s)) { toast("连接断开，消息未发送", "warn"); return; }
+      try { s.ws.send(JSON.stringify({ type: "chat", text: text })); } catch (e) { toast("发送失败", "err"); return; }
+      inp.value = ""; inp.focus();
+    }
+    // 消息首行标注：精确起止位置（行 + 列）+ 字符数，点击可还原到具体字符串
+    function _chatSelectionHeader(cm, text) {
+      if (!cm) return "";
+      const t = (text || "").trim();
+      if (!t) return "";
+      let from, to;
+      try {
+        if (cm.somethingSelected && cm.somethingSelected()) {
+          from = cm.getCursor("from"); to = cm.getCursor("to");
+        } else {
+          const cur = cm.getCursor();
+          from = { line: cur.line, ch: 0 };
+          to = { line: cur.line, ch: (cm.getLine(cur.line) || "").length };
+        }
+      } catch (e) { return ""; }
+      const range = "第 " + ((from.line || 0) + 1) + ":" + ((from.ch || 0) + 1) +
+        "–" + ((to.line || 0) + 1) + ":" + ((to.ch || 0) + 1) + " 行";
+      return "📄 " + range + " · " + Array.from(t).length + " 字符";
+    }
+    // 把一段文本发到当前协作会话的聊天室（右键菜单 / 一键发送按钮共用）
+    function _chatSendSelectionText(text, header) {
+      text = String(text || "").trim();
+      if (!text) return;
+      const s = _activeSess();
+      if (!s || !_isOpen(s)) { toast("当前文件未在协作中", "warn"); return; }
+      const dock = _ensureChatDock();
+      _chatDockToken = s.token;
+      dock.classList.remove("hidden"); dock.classList.remove("collapsed");
+      _chatRenderHistory(s);
+      const prefix = header ? header + "\n" : "";
+      const room = 2000 - prefix.length;
+      if (text.length > room) text = text.slice(0, room);
+      const inp = _chatInput();
+      if (inp) inp.value = prefix + text;
+      _chatSend();
+      _clearChatUnread(); _chatScrollBottom(); _saveChatDockPref();
+    }
+    // 聊天输入区的一键发送：取当前激活编辑器里选中的代码（没选中则用当前行）
+    function _chatSendSelection() {
+      let text = "";
+      const cm = active && active.cm;
+      if (cm) {
+        text = cm.getSelection();
+        if (!text) text = cm.getLine(cm.getCursor().line) || "";
+      }
+      text = (text || "").trim();
+      if (!text) { toast("请先在编辑器中选中代码", "warn"); return; }
+      _chatSendSelectionText(text, _chatSelectionHeader(cm, text));
+    }
+    document.addEventListener("collab-send-chat", function (e) {
+      const text = String((e && e.detail) || "").trim();
+      _chatSendSelectionText(text, _chatSelectionHeader(active && active.cm, text));
+    });
+    // 右键「批注选中代码」：把选中代码发到聊天室（带行列标注），发出后自动展开那条消息的批注框
+    document.addEventListener("collab-annotate-selection", function (e) {
+      const text = String((e && e.detail) || "").trim();
+      if (!text) return;
+      _pendingAnnotate = true;
+      _chatSendSelectionText(text, _chatSelectionHeader(active && active.cm, text));
+      // 若发送被拦截（未在协作/连接断开），清掉标记，避免影响下一条普通消息
+      const s = _activeSess();
+      if (!s || !_isOpen(s)) _pendingAnnotate = false;
+    });
+
+    /* ================= 成员管理面板（房主）：白名单增删 + 踢出在线成员 ================= */
+    let _memberPanel = null;
+
+    function _closeMemberPanel() {
+      if (_memberPanel) { _memberPanel.remove(); _memberPanel = null; }
+    }
+
+    /* 打开面板：锚定在右上角按钮下方，异步拉取房间成员/白名单数据 */
+    function _openMemberPanel(btn) {
+      const s = _activeSess();
+      if (!s || !s.isHost) { toast("仅房主可管理成员", "warn"); return; }
+      if (_memberPanel) { _closeMemberPanel(); return; }
+      _memberPanel = document.createElement("div");
+      _memberPanel.className = "collab-mp";
+      _memberPanel.innerHTML =
+        '<div class="mp-hd"><i class="bi bi-people-fill"></i> 成员管理' +
+        '<button class="mp-x" title="关闭"><i class="bi bi-x-lg"></i></button></div>' +
+        '<div class="mp-bd"><div class="mp-loading">加载中…</div></div>';
+      document.body.appendChild(_memberPanel);
+      // 定位：贴在编辑区右上角容器下方
+      const r = btn.getBoundingClientRect();
+      const w = 340;
+      _memberPanel.style.top = Math.round(r.bottom + 8) + "px";
+      _memberPanel.style.right = Math.round(Math.max(10, window.innerWidth - r.right)) + "px";
+      _memberPanel.style.width = w + "px";
+      _memberPanel.querySelector(".mp-x").onclick = _closeMemberPanel;
+      _memberPanel._token = s.token;
+      // 点击面板外部关闭（延迟绑定，避免本次点击立即触发）
+      setTimeout(() => {
+        const outside = (ev) => {
+          if (!_memberPanel) { document.removeEventListener("mousedown", outside); return; }
+          if (!_memberPanel.contains(ev.target) && ev.target !== btn && !btn.contains(ev.target)) {
+            _closeMemberPanel();
+            document.removeEventListener("mousedown", outside);
+          }
+        };
+        document.addEventListener("mousedown", outside);
+      }, 0);
+      _loadMemberData();
+    }
+
+    /* 拉取 GET /members，渲染面板。token 变了（切换文件）则关闭旧面板 */
+    async function _loadMemberData() {
+      if (!_memberPanel) return;
+      const token = _memberPanel._token;
+      try {
+        const resp = await fetch("/api/collab/" + _enc(token) + "/members", { credentials: "same-origin" });
+        const d = await resp.json();
+        if (!_memberPanel || _memberPanel._token !== token) return;
+        if (!resp.ok || d.error) throw new Error(d.error || "加载失败");
+        _renderMemberPanel(d);
+      } catch (e) {
+        if (_memberPanel) _memberPanel.querySelector(".mp-bd").innerHTML =
+          '<div class="mp-loading">加载失败：' + esc(e.message || String(e)) + '</div>';
+      }
+    }
+
+    function _renderMemberPanel(d) {
+      if (!_memberPanel) return;
+      const s = _activeSess();
+      const url = location.origin + "/?collab=" + _enc(_memberPanel._token);
+      const allowed = d.allowedUsers || [];
+      const online = d.peers || [];
+      const peersHtml = online.length ? online.map((p) => {
+        const nm = p.name || "协作者";
+        const wlOn = allowed.indexOf(nm) >= 0;
+        const wlBtn = '<button class="mp-wl' + (wlOn ? " on" : "") + '" data-user="' + esc(nm) +
+          '" title="' + (wlOn ? "从白名单移除" : "加入白名单") + '">' +
+          '<i class="bi ' + (wlOn ? "bi-person-check-fill" : "bi-person-plus") + '"></i>' +
+          (wlOn ? "取消白名单" : "加白名单") + '</button>';
+        return '<div class="mp-member">' +
+          '<span class="mp-dot" style="background:' + esc(p.color || "#6cb6ff") + '">' +
+            esc(_initial(p.name)) + '</span>' +
+          '<span class="mp-name">' + esc(nm) +
+            (p.host ? '<b class="c-host-badge">· 房主</b>' : "") +
+            (p.viewer && !p.host ? ' <span class="c-view-badge">仅查看</span>' : "") +
+          '</span>' +
+          /* 房主不受白名单限制，也不显示白名单切换按钮 */
+          (p.host ? '' : wlBtn) +
+          (p.host ? '<span class="mp-self">不可移除</span>' :
+            '<button class="mp-kick" data-id="' + esc(p.id) + '" title="踢出该成员"><i class="bi bi-person-x"></i> 踢出</button>') +
+        '</div>';
+      }).join("") : '<div class="mp-empty">暂无其他在线成员</div>';
+      const allowedHtml = allowed.length ? allowed.map((u) =>
+        '<span class="mp-chip">' + esc(u) +
+        '<button class="mp-chip-x" data-user="' + esc(u) + '" title="移出白名单"><i class="bi bi-x"></i></button></span>'
+      ).join("") : '<span class="mp-hint">未限制（任何人凭链接可加入）</span>';
+
+      const bd = _memberPanel.querySelector(".mp-bd");
+      bd.innerHTML =
+        '<div class="mp-sec"><div class="mp-sec-hd"><i class="bi bi-people"></i> 在线成员（' + online.length + '）</div>' +
+          '<div class="mp-members">' + peersHtml + '</div></div>' +
+        '<div class="mp-sec"><div class="mp-sec-hd"><i class="bi bi-person-check"></i> 加入白名单' +
+          '<span class="mp-sub">仅名单内昵称可加入；留空=不限</span></div>' +
+          '<div class="mp-chips">' + allowedHtml + '</div>' +
+          '<div class="mp-add"><input class="mp-input" id="mpAddUser" placeholder="输入允许的用户名" maxlength="40">' +
+          '<button class="mp-addbtn" id="mpAddBtn"><i class="bi bi-plus-lg"></i> 添加</button></div></div>' +
+        '<div class="mp-sec"><div class="mp-sec-hd"><i class="bi bi-link-45deg"></i> 邀请链接</div>' +
+          '<div class="mp-add"><input class="mp-input" id="mpLink" readonly value="' + esc(url) + '">' +
+          '<button class="mp-addbtn" id="mpCopy"><i class="bi bi-clipboard"></i> 复制</button></div></div>';
+
+      // 行内白名单切换：点一下把该成员加入/移出白名单（昵称=名单项）
+      bd.querySelectorAll(".mp-wl").forEach((b) => {
+        b.onclick = () => {
+          const nm = b.dataset.user;
+          const wasOn = b.classList.contains("on");
+          const next = wasOn ? allowed.filter((u) => u !== nm) : allowed.concat([nm]);
+          _postAllowed(next, null, wasOn ? "已取消 " + nm + " 的白名单" : "已将 " + nm + " 加入白名单");
+        };
+      });
+
+      // 踢人
+      bd.querySelectorAll(".mp-kick").forEach((b) => {
+        b.onclick = () => {
+          const nm = b.closest(".mp-member").querySelector(".mp-name").textContent.trim();
+          uiConfirmPop(b, {
+            title: "踢出成员",
+            msg: "将「" + nm + "」移出本次协作并断开其连接，确定继续？",
+            okText: "踢出", danger: true,
+          }).then((ok) => {
+            if (!ok) return;
+            const token = _memberPanel && _memberPanel._token;
+            fetch("/api/collab/" + _enc(token) + "/kick", {
+              method: "POST", headers: { "Content-Type": "application/json" },
+              credentials: "same-origin",
+              body: JSON.stringify({ hostKey: (_hostKeys()[token] || ""), peerId: b.dataset.id }),
+            }).then(async (r) => {
+              const j = await r.json();
+              if (!r.ok || j.error) throw new Error(j.error || "踢出失败");
+              toast("已踢出：" + (j.name || nm), "ok");
+              _loadMemberData();
+            }).catch((e) => toast((e && e.message) || "踢出失败", "err"));
+          });
+        };
+      });
+
+      // 白名单添加 / 移除
+      const addUser = () => {
+        const inp = bd.querySelector("#mpAddUser");
+        const nm = (inp.value || "").trim();
+        if (!nm) { toast("请输入用户名", "warn"); return; }
+        const next = allowed.concat([nm]);
+        _postAllowed(next, inp);
+      };
+      bd.querySelector("#mpAddBtn").onclick = addUser;
+      bd.querySelector("#mpAddUser").onkeydown = (e) => { if (e.key === "Enter") addUser(); };
+      bd.querySelectorAll(".mp-chip-x").forEach((b) => {
+        b.onclick = () => _postAllowed(allowed.filter((u) => u !== b.dataset.user), null);
+      });
+
+      // 复制邀请链接
+      bd.querySelector("#mpCopy").onclick = () => { copyText(url); toast("邀请链接已复制", "ok"); };
+    }
+
+    /* POST 更新白名单，成功后局部刷新面板与房间列表。msg 可覆盖默认提示语 */
+    async function _postAllowed(users, inp, msg) {
+      if (!_memberPanel) return;
+      const token = _memberPanel._token;
+      try {
+        const resp = await fetch("/api/collab/" + _enc(token) + "/members", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({ hostKey: (_hostKeys()[token] || ""), allowedUsers: users }),
+        });
+        const d = await resp.json();
+        if (!resp.ok || d.error) throw new Error(d.error || "保存失败");
+        if (inp) inp.value = "";
+        toast(msg || (users.length ? "白名单已更新" : "已取消用户限制"), "ok");
+        _loadMemberData();
+        _refreshRooms();
+      } catch (e) {
+        toast((e && e.message) || "保存失败", "err");
+      }
+    }
+
     /* 从服务端重新拉取权威内容覆盖本地编辑器（修复两端不一致）。
        服务端 resync 会回发 welcome，welcome 处理会重置文本并聚焦该文件。 */
     function _reloadFromServer(s, path) {
@@ -1549,6 +2527,7 @@
         s.editedBy = {};
       }
       _updateLegend();                                   // 无会话时图例自动隐藏
+      _updateOnline();                                   // 在线用户列表同步隐藏
     }
 
     function _endSession(token, opts) {
@@ -1790,6 +2769,16 @@
       });
       toast("已恢复 " + owned.length + " 个协作房间（文件已打开时自动同步）", "ok");
     }
+
+    // 标签切换立即同步协作工具栏：activate() 在设置完 active 后广播 activeTabChanged，
+    // 这里同步收听，切到未共享文件即刻隐藏右上角在线成员/按钮，不再等 700ms 轮询。
+    try {
+      if (window.IDE && window.IDE.events && typeof window.IDE.events.on === "function") {
+        ["activeTabChanged", "fileClosed"].forEach((ev) => {
+          window.IDE.events.on(ev, () => { _syncFab(); });
+        });
+      }
+    } catch (e) {}
 
     // 悬浮对比按钮：跟随标签切换 / 窗口尺寸变化保持显示与定位
     // 顺带 700ms 兜底：带「协作中」标记的标签若还没载入（编辑器就绪较晚、绑定失效等），补一次

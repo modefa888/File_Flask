@@ -12,7 +12,9 @@
         </div>`;
         document.body.appendChild(_hoverPreview);
         let _hoverHideTimer = null;
-        let _hoverHideDelay = 220; // ms
+        let _hoverShowTimer = null;
+        let _hoverHideDelay = 120; // ms：移开后尽快收起，避免遮挡邻近卡片的操作按钮
+        let _hoverShowDelay = 320; // ms：停留片刻再弹出，鼠标划过时不再瞬间盖住别的卡片
 
         function _showHoverPreview(card, path, name, sizeStr, mtime) {
             clearTimeout(_hoverHideTimer);
@@ -71,10 +73,21 @@
         }
 
         function _hideHoverPreview() {
+            clearTimeout(_hoverHideTimer);
             _hoverHideTimer = setTimeout(() => {
                 _hoverPreview.classList.remove('visible');
                 _hoverPreview._path = null;
             }, _hoverHideDelay);
+        }
+
+        // 立即收起（用于指针移到菜单按钮/勾选框、打开操作菜单、页面滚动等场景）
+        function _hideHoverPreviewNow() {
+            clearTimeout(_hoverShowTimer);
+            _hoverShowTimer = null;
+            clearTimeout(_hoverHideTimer);
+            _hoverHideTimer = null;
+            _hoverPreview.classList.remove('visible');
+            _hoverPreview._path = null;
         }
 
         function _positionHoverPreview(card) {
@@ -93,6 +106,8 @@
 
         // 页面滚动/缩放时隐藏悬浮预览
         window.addEventListener('scroll', () => {
+            clearTimeout(_hoverShowTimer);
+            _hoverShowTimer = null;
             if (_hoverPreview.classList.contains('visible')) {
                 _hoverPreview.classList.remove('visible');
                 _hoverPreview._path = null;
@@ -118,10 +133,26 @@
                 if (card._boundHover) return;
                 card._boundHover = true;
                 card.addEventListener('mouseenter', (e) => {
-                    _showHoverPreview(card, absPath, name, sizeStr, mtime);
+                    // 指针直接落在“更多/勾选框”上时不弹预览
+                    if (e.target && e.target.closest && e.target.closest('.icon-more, .icon-check')) return;
+                    // 停留片刻再显示，鼠标快速划过卡片不会弹出遮挡相邻卡片
+                    clearTimeout(_hoverShowTimer);
+                    clearTimeout(_hoverHideTimer);
+                    _hoverShowTimer = setTimeout(() => {
+                        _hoverShowTimer = null;
+                        if (card.matches(':hover')) _showHoverPreview(card, absPath, name, sizeStr, mtime);
+                    }, _hoverShowDelay);
                 });
                 card.addEventListener('mouseleave', () => {
+                    clearTimeout(_hoverShowTimer);
+                    _hoverShowTimer = null;
                     _hideHoverPreview();
+                });
+                // 指针移到更多按钮 / 勾选框上时立刻收起预览，避免遮挡邻近卡片的菜单按钮
+                card.addEventListener('mouseover', (e) => {
+                    if (e.target && e.target.closest && e.target.closest('.icon-more, .icon-check')) {
+                        _hideHoverPreviewNow();
+                    }
                 });
             });
         }

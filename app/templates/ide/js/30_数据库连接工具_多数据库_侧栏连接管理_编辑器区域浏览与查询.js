@@ -301,7 +301,7 @@
   }
   function dbcItemHtml(c) {
     var k = dbcKind(c.kind);
-    return '<div class="dbc-item" data-id="' + escAttr(c.id) + '" title="' + escAttr(dbcSub(c)) + '">' +
+    return '<div class="dbc-item" data-id="' + escAttr(c.id) + '" data-kind="' + escAttr(c.kind || "sqlite") + '" title="' + escAttr(dbcSub(c)) + '">' +
       '<i class="bi ' + escAttr(k.icon || "bi-database") + ' dbc-ico"></i>' +
       '<div class="dbc-main">' +
         '<div class="dbc-name">' + esc(c.name) + '</div>' +
@@ -677,7 +677,8 @@
             '<button class="dbc-mini dbc-new-table" title="新建表 / 集合 / Key"><i class="bi bi-file-plus"></i></button>' +
             '<button class="dbc-mini dbc-refresh" title="刷新结构与数据"><i class="bi bi-arrow-clockwise"></i></button>' +
           "</div>" +
-          '<div class="dbc-tabs-sel">表 / 视图</div>' +
+          '<div class="dbc-tabs-sel"><span class="dbc-tabs-sel-t">表 / 视图</span><span class="dbc-tabs-cnt" hidden></span></div>' +
+          '<div class="dbc-side-find"><i class="bi bi-search"></i><input class="dbc-tbl-find" type="text" spellcheck="false" placeholder="筛选表 / 视图…"></div>' +
           '<div class="dbc-tables scroll-thin"></div>' +
         "</div>" +
         '<div class="dbc-main">' +
@@ -775,10 +776,48 @@
     // 非 SQL 库（Redis / MongoDB）没有「表 / SQL 语句」概念：左侧改为键 / 集合，右侧查询区改为命令 / JSON
     var isRedis = conn.kind === "redis", isMongo = conn.kind === "mongodb";
     var isNosql = isRedis || isMongo;
-    tab.host.querySelector(".dbc-tabs-sel").textContent = isRedis ? "键（Key）" : (isMongo ? "集合" : "表 / 视图");
+    tab.host.querySelector(".dbc-tabs-sel-t").textContent = isRedis ? "键（Key）" : (isMongo ? "集合" : "表 / 视图");
     tab.host.querySelector(".dbc-sql-btn-t").textContent = isRedis ? "命令" : (isMongo ? "查询" : "SQL");
     tab.host.querySelector(".dbc-sql-toggle").title =
       isRedis ? "显示 / 隐藏 Redis 命令区" : (isMongo ? "显示 / 隐藏 MongoDB 查询区" : "显示 / 隐藏 SQL 执行区");
+    /* 左侧表 / 集合 / 键列表：数量徽章 + 关键字筛选 */
+    var tabsCntEl = tab.host.querySelector(".dbc-tabs-cnt");
+    var tblFind = tab.host.querySelector(".dbc-tbl-find");
+    tblFind.placeholder = isRedis ? "筛选键…" : (isMongo ? "筛选集合…" : "筛选表 / 视图…");
+    function applyTableFilter() {
+      var kw = (tblFind.value || "").trim().toLowerCase();
+      var total = 0, shown = 0;
+      tabsBox.querySelectorAll(".dbc-table").forEach(function (it) {
+        total++;
+        var hit = !kw || String(it.dataset.name || "").toLowerCase().indexOf(kw) >= 0;
+        it.style.display = hit ? "" : "none";
+        if (hit) shown++;
+      });
+      if (tabsCntEl) {
+        tabsCntEl.hidden = !total;
+        tabsCntEl.textContent = kw ? shown + "/" + total : String(total);
+        tabsCntEl.title = kw ? "匹配 " + shown + " 项 / 共 " + total + " 项" : "共 " + total + " 项";
+        tabsCntEl.classList.toggle("on", !!kw && shown > 0);
+      }
+      var tip = tabsBox.querySelector(".dbc-filter-empty");
+      if (total && kw && !shown) {
+        if (!tip) {
+          tip = document.createElement("div");
+          tip.className = "dbc-empty dbc-filter-empty";
+          tabsBox.appendChild(tip);
+        }
+        tip.textContent = "没有匹配的" + (isRedis ? "键" : (isMongo ? "集合" : "表 / 视图"));
+      } else if (tip) {
+        tip.remove();
+      }
+    }
+    tblFind.addEventListener("input", applyTableFilter);
+    tblFind.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && tblFind.value) {
+        e.preventDefault(); e.stopPropagation();
+        tblFind.value = ""; applyTableFilter();
+      }
+    });
     if (isNosql) {
       tab.host.querySelector(".dbc-sql-title").innerHTML =
         '<i class="bi bi-terminal"></i>' + (isRedis ? "Redis 命令" : "MongoDB 查询");
@@ -915,6 +954,7 @@
             }).join("")
           : '<div class="dbc-empty">' + (isRedis ? "这个库里没有 key" : (isMongo ? "这个库里没有集合" : "这个库里没有表")) +
             "<br>点左上角「＋」新建</div>";
+        applyTableFilter();                    // 保留当前筛选词 / 刷新数量徽章
         if (isMongo) fillCounts(seq);
         tabsBox.querySelectorAll(".dbc-table").forEach(function (it) {
           it.onclick = function () {
@@ -958,6 +998,7 @@
           return loadSchema();
         }
         tabsBox.innerHTML = err(e);
+        if (tabsCntEl) { tabsCntEl.hidden = true; tabsCntEl.classList.remove("on"); }
       }
     }
 
@@ -2352,6 +2393,7 @@
 
     dbSel.onchange = function () {
       state.db = dbSel.value; state.table = ""; state.schema = "";
+      tblFind.value = "";                    // 换库时清掉上一库的筛选词
       dbcSaveState(conn.id, { db: state.db, table: "", schema: "" });
       loadSchema();
     };

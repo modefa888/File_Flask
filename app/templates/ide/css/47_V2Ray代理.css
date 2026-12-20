@@ -512,11 +512,24 @@
   border-color: rgba(240, 97, 109, .62);
   color: #ffb1b8;
 }
-/* 更新中：按钮图标旋转（转 ::before 字形本身，盒子不动，避免图标偏移抖动） */
+/* 更新中：图标统一换成上面的纯 CSS 圆环（.v2-spin），避免旋转字体图标被裁剪 / 偏移；
+   如仍有地方沿用旧的 .bi.spin，改为旋转固定 1em 方盒的 .bi 元素本身而非 ::before 字形 */
+.v2v-btn .bi.spin, .v2v-tab .bi.spin {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1em;
+  height: 1em;
+  line-height: 1;
+  vertical-align: 0;
+  animation: v2Spin 1s linear infinite;
+}
 .v2v-btn .bi.spin::before, .v2v-tab .bi.spin::before {
   display: inline-block;
-  transform-origin: 50% 50%;
-  animation: v2Spin 1s linear infinite;
+  line-height: 1;
+  vertical-align: 0;
+  transform: none;
+  animation: none;
 }
 @keyframes v2Spin { to { transform: rotate(360deg); } }
 .v2v-head-ops .v2v-btn.danger {

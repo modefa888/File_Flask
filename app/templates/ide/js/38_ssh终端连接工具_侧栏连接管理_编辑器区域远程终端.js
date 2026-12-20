@@ -310,8 +310,10 @@
       const open = !!tab0;                                  // 标签存在（可能是刷新后保留的未连接占位）
       const focused = !!(tab0 && tab0.host.classList.contains("active"));   // 当前正在前台看的那个
       const online = !!(tab0 && tab0.sshSid && SESS[tab0.sshSid]);
+      const connecting = !!(tab0 && tab0.sshConnecting);
       const item = document.createElement("div");
-      item.className = "ssh-item" + (open ? " open" : "") + (focused ? " active" : "");
+      item.className = "ssh-item" + (open ? " open" : "") + (focused ? " active" : "") +
+        (connecting ? " connecting" : "");
       item.dataset.id = c.id;
       item.innerHTML =
         '<div class="ssh-main">' +
@@ -325,7 +327,9 @@
         '<div class="ssh-acts">' +
           (online
             ? '<button data-act="open" title="断开并关闭终端" class="ssh-stop"><i class="bi bi-stop-fill"></i></button>'
-            : '<button data-act="open" title="' + (open ? "连接（标签已保留，当前未连接）" : "连接并打开终端") + '"><i class="bi bi-play-fill"></i></button>') +
+            : connecting
+              ? '<button data-act="open" title="连接中…（点击查看进度）" class="ssh-connecting-btn"><i class="bi bi-arrow-repeat"></i></button>'
+              : '<button data-act="open" title="' + (open ? "连接（标签已保留，当前未连接）" : "连接并打开终端") + '"><i class="bi bi-play-fill"></i></button>') +
           '<button data-act="edit" title="编辑"><i class="bi bi-pencil-square"></i></button>' +
           '<button data-act="dup" title="复制连接"><i class="bi bi-files"></i></button>' +
           '<button data-act="del" title="删除"><i class="bi bi-trash"></i></button>' +
@@ -356,7 +360,7 @@
       // connectSsh 内部已覆盖三种情况——已连接 → 切到对应终端标签；只剩刷新恢复的
       // 占位标签 → 复用该标签建连；没打开过 → 新建标签并建连。
       // 右侧操作按钮各有自己的点击逻辑，这里用 closest 挡住冒泡，避免「点删除」顺带连一次。
-      item.title = open ? "点击切换到该终端" : "点击连接并在右侧打开终端";
+      item.title = connecting ? "连接中…（点击查看进度）" : (open ? "点击切换到该终端" : "点击连接并在右侧打开终端");
       item.onclick = (e) => {
         if (e.target.closest && e.target.closest(".ssh-acts")) return;
         connectSsh(c);
@@ -455,22 +459,133 @@
     }
   }
 
+  /* 打开（或复用）一个 SSH 标签页，只建标签不建连：连接过程先在页内展示进度 */
+  function sshEnsureTab(c) {
+    const path = SSH_VIEW_PREFIX + c.id;
+    const exist = findTab(path);
+    if (exist) return exist;
+    const host = document.createElement("div");
+    host.className = "cm-host ssh-host";
+    // 标签名清掉控制字符（\u0000 会被浏览器画成方框），空则退回 user@host
+    let tn = String(c.name == null ? "" : c.name).replace(/[\u0000-\u001f\u007f]/g, "").trim();
+    if (!tn || /^ssh:/.test(tn)) tn = (c.user || "root") + "@" + (c.host || "远程主机");
+    const tab = {
+      path: path, name: tn, host: host,
+      // 图标颜色与左侧「终端连接」活动栏图标同源（--ide-c-ssh）
+      iconHtml: '<i class="bi bi-hdd-network" style="color:var(--ide-c-ssh)"></i>',
+      isSshTerm: true, connId: c.id,
+      // 必须带编辑组：mountHost 按 group 找容器，缺了 host 永远挂不进编辑区（页面一片空白）
+      group: (typeof curGroup === "number" && curGroup >= 0) ? curGroup : 0,
+    };
+    tabs.push(tab);
+    renderTabsAll();
+    renderSshList();
+    return tab;
+  }
+
+  /* 连接中 / 连接失败页的顶栏：标题 + 状态 + 关闭按钮 */
+  function sshConnBar(tab, c, statusText) {
+    const bar = document.createElement("div");
+    bar.className = "ssh-term-bar";
+    bar.innerHTML = '<span class="ssh-term-t"><i class="bi bi-hdd-network"></i> ' +
+      esc(tab.name) + ' · ' + esc(c.user || "root") + '@' + esc(c.host) + ':' + esc(String(c.port || 22)) + '</span>';
+    const st = document.createElement("span");
+    st.className = "ssh-term-st";
+    st.style.marginLeft = "auto";
+    st.textContent = statusText;
+    const closeBtn = document.createElement("button");
+    closeBtn.className = "ssh-term-x";
+    closeBtn.innerHTML = '<i class="bi bi-x-lg"></i>';
+    closeBtn.title = "关闭标签";
+    closeBtn.onclick = () => {
+      if (typeof closeTab === "function") closeTab(tab);
+      else tab.host.innerHTML = "";
+    };
+    bar.appendChild(st);
+    bar.appendChild(closeBtn);
+    return { bar, st };
+  }
+  /* 连接尚未建立时关闭标签：标记取消（请求返回后释放后端会话）并刷新侧栏 / 会话记录 */
+  function sshConnBindClose(tab) {
+    tab.onBeforeClose = () => {
+      tab.sshCancelled = true;
+      tab.sshConnecting = false;
+      setTimeout(sshSessionSave, 0);
+      setTimeout(renderSshList, 0);
+    };
+  }
+  function buildSshLoading(tab, c) {
+    tab.host.innerHTML = "";
+    const wrap = document.createElement("div");
+    wrap.className = "ssh-term-wrap";
+    const head = sshConnBar(tab, c, "连接中…");
+    const body = document.createElement("div");
+    body.className = "ssh-connecting";
+    body.innerHTML =
+      '<div class="ssh-conn-ring"></div>' +
+      '<div class="ssh-conn-t">正在连接 ' + esc((c.user || "root") + "@" + c.host + ":" + (c.port || 22)) + '</div>' +
+      '<div class="ssh-conn-s">正在建立 SSH 会话，连接成功后会自动进入终端</div>' +
+      '<div class="ssh-conn-bar"><span></span></div>';
+    wrap.appendChild(head.bar);
+    wrap.appendChild(body);
+    tab.host.appendChild(wrap);
+    sshConnBindClose(tab);
+  }
+  function buildSshConnError(tab, c, msg) {
+    tab.host.innerHTML = "";
+    const wrap = document.createElement("div");
+    wrap.className = "ssh-term-wrap";
+    const head = sshConnBar(tab, c, "连接失败");
+    head.st.classList.add("bad");
+    head.st.onclick = () => { if (!tab.sshConnecting) connectSsh(c); };
+    const body = document.createElement("div");
+    body.className = "ssh-connecting ssh-conn-err";
+    body.innerHTML =
+      '<div class="ssh-conn-err-ico"><i class="bi bi-wifi-off"></i></div>' +
+      '<div class="ssh-conn-t">连接 ' + esc((c.user || "root") + "@" + c.host + ":" + (c.port || 22)) + ' 失败</div>' +
+      '<div class="ssh-conn-err-m">' + esc(msg || "连接失败") + '</div>' +
+      '<div class="ssh-conn-err-act"><button class="g-btn ssh-retry"><i class="bi bi-arrow-clockwise"></i> 重试连接</button></div>';
+    const retry = body.querySelector(".ssh-retry");
+    if (retry) retry.onclick = () => { if (!tab.sshConnecting) connectSsh(c); };
+    wrap.appendChild(head.bar);
+    wrap.appendChild(body);
+    tab.host.appendChild(wrap);
+    sshConnBindClose(tab);
+  }
+
   async function connectSsh(c) {
-    const tab = findTab(SSH_VIEW_PREFIX + c.id);
-    if (tab && tab.sshSid && SESS[tab.sshSid]) { activate(tab); return; }   // 已连接：聚焦
-    toast("正在连接 " + (c.user || "root") + "@" + c.host + " …", "info");
-    const r = await api("/api/ssh/open", { method: "POST", body: JSON.stringify({ id: c.id }) });
-    if (r.error) { toast("连接失败：" + r.error, "err"); return; }
-    if (tab) {                                     // 复用刷新后保留的占位标签
-      tab.onUserClick = null;
-      tab.onActivate = null;
-      tab.sshPlaceholder = false;
-      tab.host.innerHTML = "";
-      buildSshTerm(tab, c, r.id, r.home, r.cwd, r.sysinfo);
-      activate(tab);
-    } else {
-      openSshTermTab(c, r.id, r.home, r.cwd, r.sysinfo);
+    const existing = findTab(SSH_VIEW_PREFIX + c.id);
+    if (existing && existing.sshSid && SESS[existing.sshSid]) { activate(existing); return; }   // 已连接：聚焦
+    if (existing && existing.sshConnecting) { activate(existing); return; }                    // 正在连接：聚焦进度页
+    const tab = existing || sshEnsureTab(c);
+    tab.onUserClick = null;                        // 复用刷新后保留的占位标签：解除占位行为
+    tab.onActivate = null;
+    tab.sshPlaceholder = false;
+    tab.sshCancelled = false;
+    tab.sshConnecting = true;
+    buildSshLoading(tab, c);                       // 先打开对应标签页，在页内显示连接进度
+    activate(tab);
+    renderSshList();                               // 侧栏项转为「已打开 / 连接中」
+    sshSessionSave();
+    let r;
+    try { r = await api("/api/ssh/open", { method: "POST", body: JSON.stringify({ id: c.id }) }); }
+    catch (e) { r = { error: (e && e.message) || "请求失败" }; }
+    const closed = tab.sshCancelled || (typeof tabs !== "undefined" && tabs.indexOf(tab) < 0);
+    if (r && !r.error && closed) {                 // 等待期间标签被关掉：释放刚建立的后端会话
+      api("/api/ssh/close", { method: "POST", body: JSON.stringify({ id: r.id }) });
+      tab.sshConnecting = false;
+      return;
     }
+    if (closed) { tab.sshConnecting = false; return; }
+    tab.sshConnecting = false;
+    if (!r || r.error) {                           // 失败：在标签内给出原因与重试入口
+      buildSshConnError(tab, c, (r && r.error) || "连接失败");
+      renderSshList();
+      toast("连接失败：" + ((r && r.error) || "连接失败"), "err");
+      return;
+    }
+    tab.host.innerHTML = "";                       // 清掉进度页，换成真正的终端
+    buildSshTerm(tab, c, r.id, r.home, r.cwd, r.sysinfo);
     sshSessionSave();
   }
 

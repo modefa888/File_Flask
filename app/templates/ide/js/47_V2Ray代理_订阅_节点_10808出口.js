@@ -2051,7 +2051,7 @@
         '<span class="v2v-flex"></span>' +
         '<button class="v2v-btn" data-act="refresh-all-subs"' +
         (V2.subAllBusy || !V2.subs.length ? " disabled" : "") + ' title="逐个重新拉取全部订阅">' +
-        '<i class="bi bi-cloud-download' + (V2.subAllBusy ? " spin" : "") + '"></i>' +
+        '<i class="' + (V2.subAllBusy ? "v2-spin" : "bi bi-cloud-download") + '"></i>' +
         (V2.subAllBusy ? "更新中…" : "刷新全部订阅") + "</button>" +
         '<button class="v2v-btn primary" data-act="new-sub"' +
         (formOpen && !editing ? " disabled" : "") + ' title="展开新建订阅表单">' +
@@ -2074,7 +2074,7 @@
           '<div class="v2v-ops">' +
             '<button class="v2v-btn" data-act="refresh-sub" data-id="' + escA(s.id) + '"' +
               (V2.subBusy[s.id] || V2.subAllBusy ? " disabled" : "") + '>' +
-              '<i class="bi bi-arrow-repeat' + (V2.subBusy[s.id] ? " spin" : "") + '"></i>' +
+              '<i class="' + (V2.subBusy[s.id] ? "v2-spin" : "bi bi-arrow-repeat") + '"></i>' +
               (V2.subBusy[s.id] ? "更新中…" : "刷新") + "</button>" +
             '<button class="v2v-btn ico" data-act="edit-sub" data-id="' + escA(s.id) + '" title="编辑"><i class="bi bi-pencil"></i></button>' +
             '<button class="v2v-btn ico danger" data-act="del-sub" data-id="' + escA(s.id) + '" title="删除"><i class="bi bi-trash"></i></button>' +
@@ -2187,8 +2187,8 @@
       ' title="只探测当前选择的 ' + escA(v2CoreName(kind)) + ' 内核">' +
       '<i class="bi bi-search"></i>重新探测</button>' +
       '<button class="v2v-btn" data-act="ver-list"' + (busy || V2.versBusy ? " disabled" : "") +
-      '><i class="bi ' + (V2.versBusy ? "bi-arrow-repeat spin"
-        : (V2.vers ? "bi-chevron-up" : "bi-list-stars")) + '"></i>' +
+      '><i class="' + (V2.versBusy ? "v2-spin"
+        : "bi " + (V2.vers ? "bi-chevron-up" : "bi-list-stars")) + '"></i>' +
       (V2.vers ? "收起版本列表" : "查看其他版本") + "</button>" +
       '<span class="v2v-plat"><i class="bi bi-pc-display"></i>当前平台 · ' + esc(plat) + "</span>" +
       "</div>" + v2ProgHtml();
@@ -2265,7 +2265,7 @@
             act = '<button class="v2v-btn sm" data-act="ver-install" data-ver="' + escA(v.version) +
               '" data-kind="' + escA(vKind) + '"' + (busy ? " disabled" : "") +
               ' title="下载安装该版本（不自动切换）">' +
-              '<i class="bi ' + (V2.instVer === v.version ? "bi-arrow-repeat spin" : "bi-cloud-arrow-down") +
+              '<i class="' + (V2.instVer === v.version ? "v2-spin" : "bi bi-cloud-arrow-down") +
               '"></i>' + (V2.instVer === v.version ? "安装中…" : "安装") + "</button>";
           }
           return '<div class="v2v-core' + (isCur || inst ? " ok" : "") + '">' +
@@ -3653,7 +3653,7 @@
         document.querySelectorAll('#v2View [data-act="ver-install"]').forEach(b => {
           b.disabled = true;
           if (b.dataset.ver === V2.instVer) {
-            b.innerHTML = '<i class="bi bi-arrow-repeat spin"></i>安装中…';
+            b.innerHTML = '<i class="v2-spin"></i>安装中…';
           }
         });
         v2JobRun("download", "/api/v2ray/core/install-version",

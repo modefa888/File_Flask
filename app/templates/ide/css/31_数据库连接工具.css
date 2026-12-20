@@ -616,3 +616,312 @@
   html.theme-light .dbc-sel-opt.kb { background: #f1f3f6; color: #11151b; }
   html.theme-light .dbc-sel-opt.on { background: #e8f1fb; color: #0550ae; }
   html.theme-light .dbc-sel-opt > .bi { color: #0098ff; }
+
+  /* ==================================================================
+     视觉优化：在保持原有功能 / DOM 结构与交互不变的前提下，
+     统一圆角、间距、悬停反馈与焦点环，并补齐表列表筛选与数量徽章样式。
+     ================================================================== */
+
+  /* ---------- 左侧「数据库」连接面板 ---------- */
+  #dbconnPanel .dbc-list {
+    padding: 2px 0 12px;
+    scrollbar-width: thin;
+    scrollbar-color: #45484d transparent;
+  }
+  #dbconnPanel .dbc-list::-webkit-scrollbar { width: 8px; }
+  #dbconnPanel .dbc-list::-webkit-scrollbar-thumb {
+    background: #3d4045; border-radius: 99px; border: 2px solid transparent; background-clip: padding-box;
+  }
+  #dbconnPanel .dbc-list::-webkit-scrollbar-thumb:hover { background: #55595f; background-clip: padding-box; }
+  #dbcHint {
+    margin: 0 0 10px; padding: 8px 10px; border-radius: 7px;
+    background: rgba(255, 255, 255, .035); border: 1px solid #333438;
+    color: #8f959c; font-size: 11px; line-height: 1.65;
+  }
+  #dbcList > .ph {
+    margin-top: 4px; padding: 22px 12px; text-align: center; line-height: 1.8;
+    font-size: 12px; color: #8a8f96; border: 1px dashed #3a3c40; border-radius: 9px;
+    background: rgba(255, 255, 255, .015);
+  }
+  .dbc-group { margin-bottom: 10px; }
+  .dbc-group:last-child { margin-bottom: 0; }
+  .dbc-group-h {
+    gap: 6px; padding: 6px 7px; margin-bottom: 2px; border-radius: 6px;
+    font-size: 11px; font-weight: 600; letter-spacing: .3px; color: #9aa1a9;
+  }
+  .dbc-group-h:hover { background: #2d3033; color: #f0f2f4; }
+  .dbc-group-caret { font-size: 8px; color: #777d84; transition: transform .15s ease, color .15s ease; }
+  .dbc-group-h:hover .dbc-group-caret { color: #b8bec5; }
+  .dbc-group-ico { font-size: 12px; }
+  .dbc-group-n {
+    min-width: 18px; height: 17px; line-height: 17px; padding: 0 6px; border-radius: 9px;
+    background: #34373b; color: #b7bdc5; font-size: 10px; font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .dbc-group-body { padding-left: 4px; display: flex; flex-direction: column; gap: 2px; }
+  .dbc-group.collapsed .dbc-group-body { display: none; }
+  /* 不同类型连接 / 分组图标的识别色 */
+  .dbc-group[data-kind="mysql"] .dbc-group-ico,
+  .dbc-item[data-kind="mysql"]:not(.active) .dbc-ico { color: #e59b3c; }
+  .dbc-group[data-kind="postgres"] .dbc-group-ico,
+  .dbc-item[data-kind="postgres"]:not(.active) .dbc-ico { color: #6ba6de; }
+  .dbc-group[data-kind="sqlite"] .dbc-group-ico,
+  .dbc-item[data-kind="sqlite"]:not(.active) .dbc-ico { color: #4ec9b0; }
+  .dbc-group[data-kind="redis"] .dbc-group-ico,
+  .dbc-item[data-kind="redis"]:not(.active) .dbc-ico { color: #e57373; }
+  .dbc-group[data-kind="mongodb"] .dbc-group-ico,
+  .dbc-item[data-kind="mongodb"]:not(.active) .dbc-ico { color: #6fcf7f; }
+  .dbc-item {
+    gap: 9px; padding: 7px 8px; margin-bottom: 0;
+    border-radius: 7px; border: 1px solid transparent;
+    transition: background .13s ease, border-color .13s ease, box-shadow .13s ease;
+  }
+  .dbc-item:hover { background: #2c2f31; border-color: #3a3d40; }
+  .dbc-item.open { background: #262a2e; box-shadow: inset 2px 0 0 #3a6ea5; }
+  .dbc-item.open:hover { background: #2b3034; border-color: #3d4144; }
+  .dbc-item.active { background: #0b4f80; border-color: #1a78b8; box-shadow: inset 2px 0 0 #4db8ff; }
+  .dbc-item.active:hover { background: #0d5a91; border-color: #2a8bd0; }
+  .dbc-ico {
+    flex: none; display: inline-flex; align-items: center; justify-content: center;
+    width: 28px; height: 28px; border-radius: 7px; font-size: 14px;
+    background: rgba(255, 255, 255, .055); border: 1px solid rgba(255, 255, 255, .04);
+    transition: background .13s ease, border-color .13s ease;
+  }
+  .dbc-item:hover .dbc-ico { background: rgba(255, 255, 255, .09); }
+  .dbc-item.active .dbc-ico {
+    color: #9fd0ff; background: rgba(255, 255, 255, .14); border-color: rgba(255, 255, 255, .12);
+  }
+  .dbc-main { display: flex; flex-direction: column; gap: 1px; }
+  .dbc-name { font-size: 12.5px; font-weight: 500; color: #e4e7ea; }
+  .dbc-sub { font-size: 10.5px; color: #858b92; }
+  .dbc-act {
+    display: inline-flex; align-items: center; justify-content: center;
+    border-radius: 5px; transition: background .13s ease, color .13s ease;
+  }
+  .dbc-act:hover { background: rgba(255, 255, 255, .12); color: #ffffff; }
+  .dbc-newdb { color: #8fc7f0; }
+  .dbc-newdb:hover { color: #cfe8ff; }
+
+  /* ---------- 新建 / 编辑连接弹窗 ---------- */
+  /* 连接编辑弹窗用 540px 更紧凑；表结构弹窗（.dbc-dz）保持原来的 760px 宽度 */
+  .ide-modal.dbc-modal { width: 540px; max-width: calc(100vw - 32px); }
+  .ide-modal.dbc-modal.dbc-dz { width: 760px; }
+  .dbc-modal .m-title {
+    padding: 13px 18px; gap: 10px; font-size: 13.5px; letter-spacing: .2px;
+    border-bottom: 1px solid #343538; background: #28292b;
+  }
+  .dbc-modal .m-title > .bi {
+    flex: none; width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center;
+    border-radius: 7px; background: rgba(79, 193, 255, .13); color: #4fc1ff; font-size: 14px;
+  }
+  .dbc-modal .m-body { padding: 16px 18px 10px; }
+  .dbc-modal .dbc-row { gap: 10px; margin-bottom: 11px; }
+  .dbc-lb { width: 46px; text-align: right; font-size: 12px; color: #9fa5ac; }
+  .dbc-modal .dbc-row .dbc-in {
+    box-sizing: border-box; flex: 1; width: auto; min-width: 0; height: 34px;
+    padding: 0 10px; border-radius: 6px;
+    background: #1c1c1e; border: 1px solid #3b3c40; color: #e8eaed;
+    font-size: 12.5px; font-family: inherit;
+    transition: border-color .14s ease, box-shadow .14s ease, background-color .14s ease;
+  }
+  .dbc-modal .dbc-row .dbc-in:hover { border-color: #4a4c51; }
+  .dbc-modal .dbc-row .dbc-in:focus {
+    border-color: #0e7ad1; box-shadow: 0 0 0 3px rgba(14, 122, 209, .18); outline: none;
+  }
+  .dbc-modal .dbc-row .dbc-in::placeholder { color: #6b7077; }
+  .dbc-kinds { gap: 7px; }
+  .dbc-kind {
+    height: 30px; padding: 0 12px 0 10px; gap: 6px; border-radius: 8px;
+    background: #2c2d30; border: 1px solid #3c3d41; color: #c9ced4;
+    font-size: 12px; font-weight: 500;
+    transition: background .14s ease, border-color .14s ease, color .14s ease, box-shadow .14s ease;
+  }
+  .dbc-kind .bi { font-size: 13px; }
+  .dbc-kind:hover { background: #35373a; border-color: #4a4c51; color: #ffffff; }
+  .dbc-kind.on {
+    background: #0d4d7d; border-color: #1d7fc0; color: #ffffff;
+    box-shadow: 0 0 0 2px rgba(14, 122, 209, .18);
+  }
+  .dbc-kind[data-k="mysql"] > .bi { color: #e59b3c; }
+  .dbc-kind[data-k="postgres"] > .bi { color: #6ba6de; }
+  .dbc-kind[data-k="sqlite"] > .bi { color: #4ec9b0; }
+  .dbc-kind[data-k="redis"] > .bi { color: #e57373; }
+  .dbc-kind[data-k="mongodb"] > .bi { color: #6fcf7f; }
+  .dbc-kind.on > .bi { color: #cfe8ff; }
+  .dbc-tip {
+    padding: 9px 11px; margin-top: 4px; border-radius: 7px; gap: 7px;
+    background: #1c2c38; border-color: #2b4354; color: #85bfe3;
+    font-size: 11.5px; line-height: 1.6;
+  }
+  .dbc-tip .bi { color: #5fb3e6; margin-top: 1px; }
+  .dbc-msg { min-height: 18px; margin-top: 10px; font-size: 12px; line-height: 1.5; color: #8f959c; }
+  .dbc-modal .m-foot {
+    padding: 12px 18px 15px; gap: 8px;
+    border-top: 1px solid #333438; background: #232426;
+  }
+  .dbc-modal .m-foot button {
+    box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center;
+    height: 32px; padding: 0 18px; border-radius: 6px;
+    font-size: 12.5px; font-weight: 500;
+    transition: background .14s ease, border-color .14s ease, color .14s ease, transform .08s ease;
+  }
+  .dbc-modal .m-foot button:active:not(:disabled) { transform: translateY(1px); }
+  .dbc-modal .m-foot .m-ok { background: #0d7ec4; color: #ffffff; box-shadow: 0 1px 2px rgba(0, 0, 0, .3); }
+  .dbc-modal .m-foot .m-ok:hover { background: #1090dd; }
+  .dbc-modal .m-foot .m-cancel { background: #35373b; color: #c6cbd1; }
+  .dbc-modal .m-foot .m-cancel:hover { background: #41444a; color: #ffffff; }
+  .dbc-modal .m-foot .dbc-test {
+    background: transparent; border: 1px solid #3f4145; border-radius: 6px;
+    padding: 0 14px; color: #b9bfc6;
+  }
+  .dbc-modal .m-foot .dbc-test:hover:not(:disabled) { background: #2d2f32; border-color: #55585d; color: #ffffff; }
+
+  /* ---------- 编辑器区域：数据库视图 ---------- */
+  .dbc-side {
+    width: clamp(210px, 21vw, 260px);
+    background: #202122; border-right-color: #2e2e2f;
+  }
+  .dbc-side-hd {
+    gap: 6px; padding: 9px 10px;
+    border-bottom-color: #2e2e2f; background: rgba(255, 255, 255, .015);
+  }
+  .dbc-side-hd .dbc-mini {
+    flex: none; width: 27px; height: 27px; padding: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  .dbc-side .dbc-sel-btn { height: 27px; border-radius: 6px; background: #2a2b2d; border-color: #3a3b3f; }
+  .dbc-tabs-sel {
+    display: flex; align-items: center; gap: 6px;
+    padding: 10px 11px 6px; font-size: 11px; font-weight: 600;
+    letter-spacing: .4px; color: #8c939a;
+  }
+  .dbc-tabs-cnt {
+    margin-left: auto; display: inline-flex; align-items: center; justify-content: center;
+    box-sizing: border-box; min-width: 20px; height: 18px; padding: 0 6px;
+    border-radius: 9px; background: #32353a; color: #aab1b9;
+    font-size: 10px; font-weight: 600; line-height: 1; letter-spacing: 0;
+    font-variant-numeric: tabular-nums;
+  }
+  .dbc-tabs-cnt[hidden] { display: none; }
+  .dbc-tabs-cnt.on { background: rgba(14, 122, 209, .28); color: #9fd0ff; }
+  .dbc-side-find {
+    display: flex; align-items: center; gap: 6px; box-sizing: border-box;
+    height: 30px; margin: 0 8px 8px; padding: 0 8px;
+    background: #1b1c1e; border: 1px solid #33353a; border-radius: 7px;
+    transition: border-color .14s ease, box-shadow .14s ease, background-color .14s ease;
+  }
+  .dbc-side-find:focus-within { border-color: #0e7ad1; box-shadow: 0 0 0 3px rgba(14, 122, 209, .15); }
+  .dbc-side-find > .bi { flex: none; font-size: 12px; color: #747b83; transition: color .14s ease; }
+  .dbc-side-find:focus-within > .bi { color: #6db8ee; }
+  .dbc-side .dbc-tbl-find {
+    flex: 1; min-width: 0; width: 100%; height: 100%; box-sizing: border-box;
+    margin: 0; padding: 0; border: 0; outline: none; background: transparent;
+    box-shadow: none; color: #e4e7ea; font-size: 12px; font-family: inherit;
+  }
+  .dbc-side .dbc-tbl-find::placeholder { color: #6b7178; }
+  .dbc-tables {
+    padding: 0 8px 12px;
+    scrollbar-width: thin; scrollbar-color: #45484d transparent;
+  }
+  .dbc-tables::-webkit-scrollbar { width: 8px; }
+  .dbc-tables::-webkit-scrollbar-thumb {
+    background: #3d4045; border-radius: 99px; border: 2px solid transparent; background-clip: padding-box;
+  }
+  .dbc-table {
+    gap: 7px; padding: 7px 8px; margin-bottom: 1px; border-radius: 6px;
+    border: 1px solid transparent; color: #cfd4d9; font-size: 12.5px;
+    transition: background .12s ease, border-color .12s ease, color .12s ease;
+  }
+  .dbc-table:hover { background: #2b2e31; border-color: #383b3f; }
+  .dbc-table.on { background: #0b4f80; border-color: #1a78b8; color: #ffffff; box-shadow: inset 2px 0 0 #4db8ff; }
+  .dbc-table .bi { color: #8996a3; font-size: 13px; }
+  .dbc-table.on .bi { color: #bfe3ff; }
+  .dbc-tc:not(:empty) {
+    padding: 1px 6px; border-radius: 8px; background: rgba(255, 255, 255, .06);
+    color: #959da6; font-size: 10px; line-height: 15px; font-variant-numeric: tabular-nums;
+  }
+  .dbc-table.on .dbc-tc:not(:empty) { background: rgba(255, 255, 255, .16); color: #e6f3ff; }
+  .dbc-to { display: inline-flex; align-items: center; justify-content: center; border-radius: 5px; }
+  .dbc-to:hover { background: rgba(255, 255, 255, .14); color: #ffffff; }
+  .dbc-filter-empty {
+    margin-top: 4px; padding: 20px 10px; border: 1px dashed #35373b; border-radius: 8px;
+    font-size: 12px;
+  }
+
+  .dbc-bar {
+    gap: 8px; padding: 8px 14px;
+    background: #212223; border-bottom-color: #2e2e2f;
+  }
+  .dbc-cur { font-size: 13px; font-weight: 600; color: #f0f2f4; letter-spacing: .1px; }
+  .dbc-mini {
+    height: 26px; min-width: 26px; padding: 0 8px; border-radius: 6px;
+    transition: background .13s ease, border-color .13s ease, color .13s ease;
+  }
+  .dbc-grid-wrap { background: #1e1e1e; scrollbar-width: thin; scrollbar-color: #45484d transparent; }
+  .dbc-grid-wrap::-webkit-scrollbar { width: 10px; height: 10px; }
+  .dbc-grid-wrap::-webkit-scrollbar-thumb {
+    background: #3d4045; border-radius: 99px; border: 2px solid transparent; background-clip: padding-box;
+  }
+  .dbc-grid th {
+    padding: 8px 12px; font-size: 11.5px; letter-spacing: .2px;
+    background: #25272a; color: #9fd0ff; border-bottom-color: #3a3b3f; border-right-color: #2e2e2f;
+  }
+  .dbc-grid td {
+    padding: 6px 12px; line-height: 1.5; color: #d8dce0;
+    border-bottom-color: #292a2c; border-right-color: #262729;
+  }
+  .dbc-grid tbody tr:hover td { background: #27292c; }
+  .dbc-grid tbody tr.on td { background: #0b4f80; color: #ffffff; }
+  .dbc-pager {
+    gap: 7px; padding: 8px 14px;
+    background: #202122; border-top-color: #2e2e2f; color: #8f959c;
+  }
+  .dbc-pg-info { font-variant-numeric: tabular-nums; }
+  .dbc-limit { height: 26px; border-radius: 6px; background: #2c2d30; border-color: #3a3b3f; color: #cfd4d9; }
+  .dbc-pg-in { height: 26px; border-radius: 6px; background: #2c2d30; border-color: #3a3b3f; color: #cfd4d9; }
+  .dbc-pg-in:focus { border-color: #0e7ad1; box-shadow: 0 0 0 3px rgba(14, 122, 209, .15); }
+  .dbc-empty { padding: 26px 18px; color: #838a92; font-size: 12.5px; line-height: 1.8; }
+
+  /* SQL 查询窗 / 行详情窗 */
+  .dbc-sql {
+    border-radius: 10px; border-color: #3f4145;
+    box-shadow: 0 18px 46px rgba(0, 0, 0, .58);
+  }
+  .dbc-sql-head {
+    gap: 8px; padding: 8px 10px 8px 14px;
+    border-bottom-color: #383a3e; background: rgba(255, 255, 255, .018);
+  }
+  .dbc-sql-title { font-size: 12.5px; letter-spacing: .2px; }
+  .dbc-sql-ai { gap: 8px; padding: 10px 14px 0; }
+  .dbc-sql-ai-input {
+    height: 30px; padding: 0 10px; border-radius: 6px;
+    background: #1b1c1e; border-color: #3b3d41; color: #e6e9ec;
+    transition: border-color .14s ease, box-shadow .14s ease;
+  }
+  .dbc-sql-ai-input:focus { border-color: #0e7ad1; box-shadow: 0 0 0 3px rgba(14, 122, 209, .16); }
+  .dbc-sql-input {
+    box-sizing: border-box; width: calc(100% - 28px); margin: 9px 14px 0; padding: 9px 11px;
+    border-radius: 7px; background: #1b1c1e; border-color: #3b3d41; color: #e6e9ec;
+    line-height: 1.55; transition: border-color .14s ease, box-shadow .14s ease;
+  }
+  .dbc-sql-input:focus { border-color: #0e7ad1; box-shadow: 0 0 0 3px rgba(14, 122, 209, .16); }
+  .dbc-sql-bar { gap: 8px; padding: 8px 14px 11px; }
+  .dbc-sql .dbc-mini { border-radius: 6px; border-color: #414347; color: #b9bfc6; }
+  .dbc-undopz, .dbc-pz { border-radius: 8px; }
+
+  .dbc-mini:focus-visible, .dbc-to:focus-visible, .dbc-act:focus-visible,
+  .dbc-kind:focus-visible, .dbc-modal .m-foot button:focus-visible,
+  .dbc-table:focus-visible {
+    outline: 2px solid #2b8fd6; outline-offset: 1px;
+  }
+
+  @media (max-width: 760px) {
+    .dbc-side { width: 196px; }
+    .dbc-bar { padding: 7px 10px; }
+    .dbc-pager { padding: 7px 10px; }
+  }
+  @media (max-width: 560px) {
+    .dbc-modal .dbc-row { flex-direction: column; align-items: stretch; gap: 4px; }
+    .dbc-lb { width: auto; text-align: left; }
+    .dbc-modal .dbc-row .dbc-in { width: 100%; }
+  }

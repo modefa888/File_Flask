@@ -101,7 +101,11 @@
                     updateSelectedCount(); updateBatchDeleteBtn();
                 });
                 // 更多按钮
-                if (moreBtn && !isParentRow) moreBtn.addEventListener('click', (e) => { e.stopPropagation(); showActionMenu(moreBtn, absPath, moreBtn.dataset.isDir === 'true'); });
+                if (moreBtn && !isParentRow) moreBtn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    if (typeof _hideHoverPreviewNow === 'function') _hideHoverPreviewNow();
+                    showActionMenu(moreBtn, absPath, moreBtn.dataset.isDir === 'true');
+                });
             });
             updateSelectedCount(); updateBatchDeleteBtn();
         }

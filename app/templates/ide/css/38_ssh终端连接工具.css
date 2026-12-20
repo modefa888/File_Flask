@@ -149,6 +149,62 @@ html.theme-light #sshconnPanel .ssh-tools .g-ico:hover { background: #e7ebef; bo
 html.theme-light .ssh-offline { background: #ffffff; color: #333333; }
 html.theme-light .ssh-offline-s { color: #7a7f87; }
 
+/* 点击连接后先打开标签页：页内显示连接进度 / 失败原因与重试入口 */
+.ssh-item.connecting .ssh-acts button[data-act="open"] { color: #e0a458; }
+.ssh-item.connecting .ssh-acts button[data-act="open"] .bi {
+  display: inline-block; animation: sshConnSpin .9s linear infinite;
+}
+.ssh-item.connecting .ssh-acts button[data-act="open"]:hover { color: #ffd08a; }
+@keyframes sshConnSpin { to { transform: rotate(360deg); } }
+.ssh-connecting {
+  flex: 1; min-height: 0; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 11px;
+  background: #1e1e1e; color: #cfcfcf; padding: 24px; text-align: center;
+}
+.ssh-conn-ring {
+  width: 42px; height: 42px; border-radius: 50%; box-sizing: border-box;
+  border: 3px solid rgba(77, 163, 255, .18); border-top-color: #4da3ff;
+  animation: sshConnSpin .8s linear infinite;
+}
+.ssh-conn-t { font-size: 13.5px; font-weight: 600; color: #e8eaed; }
+.ssh-conn-s { font-size: 12px; color: #9aa0a6; line-height: 1.6; }
+.ssh-conn-bar {
+  position: relative; width: min(320px, 72%); height: 4px; margin-top: 4px;
+  border-radius: 99px; background: rgba(255, 255, 255, .08); overflow: hidden;
+}
+.ssh-conn-bar > span {
+  position: absolute; top: 0; bottom: 0; left: 0; width: 36%; border-radius: inherit;
+  background: linear-gradient(90deg, #4da3ff, #8ccdff);
+  animation: sshConnBar 1.25s ease-in-out infinite;
+}
+@keyframes sshConnBar {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(290%); }
+}
+.ssh-conn-err-ico { font-size: 34px; line-height: 1; color: #ff6b6b; }
+.ssh-conn-err-m {
+  max-width: min(560px, 86%); padding: 8px 12px; border-radius: 7px;
+  background: rgba(255, 107, 107, .08); border: 1px solid rgba(255, 107, 107, .26);
+  color: #e59a9a; font-size: 12px; line-height: 1.65; word-break: break-word;
+  text-align: left; white-space: pre-wrap;
+}
+.ssh-conn-err-act { display: flex; gap: 8px; margin-top: 4px; }
+.ssh-conn-err-act .g-btn {
+  display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 14px;
+  border: 1px solid #3a6ea5; border-radius: 6px; background: #0d5a91; color: #ffffff;
+  font-size: 12px; cursor: pointer;
+}
+.ssh-conn-err-act .g-btn:hover { background: #1170b5; border-color: #4a8bc9; }
+html.theme-light .ssh-connecting { background: #ffffff; color: #333333; }
+html.theme-light .ssh-conn-t { color: #1f2328; }
+html.theme-light .ssh-conn-s { color: #7a7f87; }
+html.theme-light .ssh-conn-ring { border-color: rgba(0, 120, 212, .16); border-top-color: #0078d4; }
+html.theme-light .ssh-conn-bar { background: rgba(0, 0, 0, .08); }
+html.theme-light .ssh-conn-bar > span { background: linear-gradient(90deg, #0078d4, #4da3ff); }
+html.theme-light .ssh-conn-err-m { background: #fdf3f2; border-color: #f0c9c5; color: #c0392b; }
+html.theme-light .ssh-conn-err-act .g-btn { background: #0d7ec4; border-color: #0d7ec4; }
+html.theme-light .ssh-conn-err-act .g-btn:hover { background: #0a6aa8; border-color: #0a6aa8; }
+
 /* 首次连接：MOTD 中文说明卡片 */
 .ssh-motd {
   flex: none; margin: 8px 10px 0;

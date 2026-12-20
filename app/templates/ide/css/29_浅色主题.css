@@ -2608,3 +2608,125 @@ html.theme-light .ide-chat-dock .icd-bubble .icd-chat-loc { color: #a06a00; }
 :where(html.theme-light) #fmPanel .fm-remote-item.active .fm-remote-sub { color: #0b5c9a; opacity: .9; }
 /* 分组小标题（远程服务器）：与数据库面板的分组标题同色 */
 :where(html.theme-light) .fmv-rhd { color: #5a5a5a; }
+
+/* ---------- 数据库连接工具视觉优化（31_数据库连接工具 的浅色补充） ---------- */
+:where(html.theme-light) #dbconnPanel .dbc-list { scrollbar-color: #c8cdd3 transparent; }
+:where(html.theme-light) #dbconnPanel .dbc-list::-webkit-scrollbar-thumb {
+  background: #cfd4da; background-clip: padding-box;
+}
+:where(html.theme-light) #dbconnPanel .dbc-list::-webkit-scrollbar-thumb:hover {
+  background: #b7bec6; background-clip: padding-box;
+}
+:where(html.theme-light) #dbcHint {
+  background: #f5f7f9; border-color: #e3e7ec; color: #6b7480;
+}
+:where(html.theme-light) #dbcList > .ph {
+  border-color: #d8dde3; background: #fafbfc; color: #8a9199;
+}
+:where(html.theme-light) .dbc-group-h { color: #5a626b; }
+:where(html.theme-light) .dbc-group-h:hover { background: #f0f2f4; color: #1f2328; }
+:where(html.theme-light) .dbc-group-caret { color: #8a9199; }
+:where(html.theme-light) .dbc-group-h:hover .dbc-group-caret { color: #4a525a; }
+/* 连接类型识别色（浅色下加深一档，保证在白底上的对比度） */
+:where(html.theme-light) .dbc-group[data-kind="mysql"] .dbc-group-ico,
+:where(html.theme-light) .dbc-item[data-kind="mysql"]:not(.active) .dbc-ico { color: #c07200; }
+:where(html.theme-light) .dbc-group[data-kind="postgres"] .dbc-group-ico,
+:where(html.theme-light) .dbc-item[data-kind="postgres"]:not(.active) .dbc-ico { color: #1a6fb5; }
+:where(html.theme-light) .dbc-group[data-kind="sqlite"] .dbc-group-ico,
+:where(html.theme-light) .dbc-item[data-kind="sqlite"]:not(.active) .dbc-ico { color: #0e8a78; }
+:where(html.theme-light) .dbc-group[data-kind="redis"] .dbc-group-ico,
+:where(html.theme-light) .dbc-item[data-kind="redis"]:not(.active) .dbc-ico { color: #c0392b; }
+:where(html.theme-light) .dbc-group[data-kind="mongodb"] .dbc-group-ico,
+:where(html.theme-light) .dbc-item[data-kind="mongodb"]:not(.active) .dbc-ico { color: #2e8b47; }
+:where(html.theme-light) .dbc-item.open:hover { background: #e8edf3; border-color: #d8e0e8; }
+:where(html.theme-light) .dbc-item.active:hover { background: #c3dcf4; border-color: #98bde4; }
+:where(html.theme-light) .dbc-ico { background: #eef1f4; border-color: #e2e6ea; }
+:where(html.theme-light) .dbc-item:hover .dbc-ico { background: #e6ebf0; }
+:where(html.theme-light) .dbc-item.active .dbc-ico {
+  background: rgba(0, 95, 184, .12); border-color: rgba(0, 95, 184, .18);
+}
+:where(html.theme-light) .dbc-act:hover { background: #e4e6e8; color: #1f2328; }
+:where(html.theme-light) .dbc-newdb { color: #005fb8; }
+:where(html.theme-light) .dbc-newdb:hover { color: #0b3d63; }
+
+/* 连接弹窗（浅色） */
+:where(html.theme-light) .dbc-modal .m-title {
+  background: #f6f7f9; border-bottom-color: #e4e7eb; color: #1f2328;
+}
+:where(html.theme-light) .dbc-modal .m-title > .bi {
+  background: rgba(0, 152, 255, .1); color: #005fb8;
+}
+:where(html.theme-light) .dbc-lb { color: #6b7480; }
+:where(html.theme-light) .dbc-modal .dbc-row .dbc-in {
+  background: #ffffff; border-color: #cecece; color: #1f2328;
+}
+:where(html.theme-light) .dbc-modal .dbc-row .dbc-in:hover { border-color: #b4bac2; }
+:where(html.theme-light) .dbc-modal .dbc-row .dbc-in:focus {
+  border-color: #0098ff; box-shadow: 0 0 0 3px rgba(0, 152, 255, .15);
+}
+:where(html.theme-light) .dbc-modal .dbc-row .dbc-in::placeholder { color: #9aa2ab; }
+:where(html.theme-light) .dbc-kind:hover { border-color: #cccccc; }
+:where(html.theme-light) .dbc-kind.on { box-shadow: 0 0 0 2px rgba(0, 152, 255, .16); }
+:where(html.theme-light) .dbc-kind[data-k="mysql"] > .bi { color: #c07200; }
+:where(html.theme-light) .dbc-kind[data-k="postgres"] > .bi { color: #1a6fb5; }
+:where(html.theme-light) .dbc-kind[data-k="sqlite"] > .bi { color: #0e8a78; }
+:where(html.theme-light) .dbc-kind[data-k="redis"] > .bi { color: #c0392b; }
+:where(html.theme-light) .dbc-kind[data-k="mongodb"] > .bi { color: #2e8b47; }
+:where(html.theme-light) .dbc-kind.on > .bi { color: #0b3d63; }
+:where(html.theme-light) .dbc-tip .bi { color: #2b6a94; }
+:where(html.theme-light) .dbc-modal .m-foot {
+  background: #f6f7f9; border-top-color: #e0e3e7;
+}
+:where(html.theme-light) .dbc-modal .m-foot .dbc-test {
+  background: transparent; border-color: #c9ced5; color: #4a5560;
+}
+:where(html.theme-light) .dbc-modal .m-foot .dbc-test:hover:not(:disabled) {
+  background: #e9edf1; border-color: #aab2bc; color: #1f2328;
+}
+
+/* 数据库视图（浅色） */
+:where(html.theme-light) .dbc-side-hd { background: rgba(0, 0, 0, .015); }
+:where(html.theme-light) .dbc-tabs-cnt { background: #e8ecf0; color: #5b6570; }
+:where(html.theme-light) .dbc-tabs-cnt.on { background: #d5e8fb; color: #0b5c9a; }
+:where(html.theme-light) .dbc-side-find {
+  background: #ffffff; border-color: #d5dae0;
+}
+:where(html.theme-light) .dbc-side-find:focus-within {
+  border-color: #0098ff; box-shadow: 0 0 0 3px rgba(0, 152, 255, .15);
+}
+:where(html.theme-light) .dbc-side-find > .bi { color: #8a929b; }
+:where(html.theme-light) .dbc-side-find:focus-within > .bi { color: #0078d4; }
+:where(html.theme-light) .dbc-side .dbc-tbl-find { color: #1f2328; }
+:where(html.theme-light) .dbc-side .dbc-tbl-find::placeholder { color: #9aa2ab; }
+:where(html.theme-light) .dbc-tables { scrollbar-color: #c8cdd3 transparent; }
+:where(html.theme-light) .dbc-tables::-webkit-scrollbar-thumb {
+  background: #cfd4da; background-clip: padding-box;
+}
+:where(html.theme-light) .dbc-table { border-color: transparent; }
+:where(html.theme-light) .dbc-table:hover { border-color: #e2e6ea; }
+:where(html.theme-light) .dbc-table.on {
+  background: #cde3f8; border-color: #a8c8e8; color: #0b3d63;
+  box-shadow: inset 2px 0 0 #005fb8;
+}
+:where(html.theme-light) .dbc-table .bi { color: #7a8590; }
+:where(html.theme-light) .dbc-table.on .bi { color: #0b3d63; }
+:where(html.theme-light) .dbc-tc:not(:empty) { background: #e9edf1; color: #6b7580; }
+:where(html.theme-light) .dbc-table.on .dbc-tc:not(:empty) {
+  background: rgba(11, 92, 154, .14); color: #0b5c9a;
+}
+:where(html.theme-light) .dbc-filter-empty { border-color: #dde2e7; }
+:where(html.theme-light) .dbc-bar { background: #f4f5f7; }
+:where(html.theme-light) .dbc-pager { background: #f4f5f7; }
+:where(html.theme-light) .dbc-grid-wrap {
+  background: #ffffff; scrollbar-color: #c8cdd3 transparent;
+}
+:where(html.theme-light) .dbc-grid-wrap::-webkit-scrollbar-thumb {
+  background: #cfd4da; background-clip: padding-box;
+}
+:where(html.theme-light) .dbc-sql-head { background: #f0f3f6; }
+:where(html.theme-light) .dbc-sql-ai-input:focus {
+  border-color: #0098ff; box-shadow: 0 0 0 3px rgba(0, 152, 255, .14);
+}
+:where(html.theme-light) .dbc-sql-input:focus {
+  border-color: #0098ff; box-shadow: 0 0 0 3px rgba(0, 152, 255, .14);
+}

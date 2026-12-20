@@ -8,9 +8,27 @@
             tip.className = 'ide-tip';
             document.body.appendChild(tip);
             let cur = null, timer = null;
+            let mouseX = 0, mouseY = 0, followMouse = false;
+
+            // 媒体集合面板内的提示跟随鼠标位置显示
+            function placeByMouse() {
+                tip.classList.add('show');
+                const tr = tip.getBoundingClientRect();
+                const vw = document.documentElement.clientWidth, vh = document.documentElement.clientHeight;
+                const offX = 14, offY = 18;
+                let left = mouseX + offX;
+                let top = mouseY + offY;
+                if (left + tr.width > vw - 8) left = mouseX - tr.width - offX;
+                if (left < 8) left = 8;
+                if (top + tr.height > vh - 8) top = mouseY - tr.height - offY;
+                if (top < 8) top = 8;
+                tip.style.left = Math.round(left) + 'px';
+                tip.style.top = Math.round(top) + 'px';
+            }
 
             function hide() {
                 clearTimeout(timer); timer = null;
+                followMouse = false;
                 tip.classList.remove('show');
                 if (cur) {
                     // 还原 title（期间若被代码改成了新文案，则不覆盖）
@@ -27,6 +45,13 @@
                 if (el.dataset.tipText === undefined) el.dataset.tipText = text;
                 el.removeAttribute('title');
                 tip.textContent = text;
+                const inMediaPanel = !!(el.closest && el.closest('.media-viz-panel, .media-card-menu, .media-settings-modal'));
+                if (inMediaPanel) {
+                    followMouse = true;
+                    placeByMouse();
+                    return;
+                }
+                followMouse = false;
                 tip.classList.add('show');
                 // 默认显示在元素下方，贴边时自动翻转/夹取
                 const r = el.getBoundingClientRect(), tr = tip.getBoundingClientRect();
@@ -38,7 +63,13 @@
                 tip.style.top = Math.round(top) + 'px';
             }
 
+            document.addEventListener('mousemove', (e) => {
+                mouseX = e.clientX; mouseY = e.clientY;
+                if (followMouse && tip.classList.contains('show')) placeByMouse();
+            }, { passive: true });
+
             document.addEventListener('mouseover', (e) => {
+                if (e.clientX || e.clientY) { mouseX = e.clientX; mouseY = e.clientY; }
                 const el = e.target && e.target.closest ? e.target.closest('[title]') : null;
                 if (!el || el === cur) return;
                 hide();

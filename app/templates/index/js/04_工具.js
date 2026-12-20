@@ -287,3 +287,79 @@
             if (item.is_dir) return `<span class="file-type-badge dir">📁 目录</span>`;
             return `<span class="file-type-badge">${item.type || '未知'}</span>`;
         }
+
+        // ========== Markdown 预览渲染 ==========
+        // 复用 SimpleMDE 内置的 marked，避免再引入一个前端库；脚本按需加载，
+        // 加载完成前调用会排队。渲染结果做基础清理，防止 md 内嵌脚本/事件属性。
+        (function () {
+            const _pending = [];
+            let _loading = false;
+
+            function _mdEsc(s) {
+                return String(s == null ? '' : s)
+                    .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+                    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+            }
+
+            function _mdClean(html) {
+                const box = document.createElement('template');
+                box.innerHTML = html;
+                box.content.querySelectorAll('script,style,iframe,object,embed,link,meta,base,form,svg,math,video,audio,source,track').forEach(n => n.remove());
+                box.content.querySelectorAll('*').forEach(el => {
+                    Array.from(el.attributes).forEach(attr => {
+                        const name = attr.name.toLowerCase();
+                        const val = attr.value.trim().toLowerCase();
+                        if (name.indexOf('on') === 0 ||
+                            name === 'srcdoc' || name === 'style' ||
+                            ((name === 'href' || name === 'src' || name === 'xlink:href' || name === 'formaction') &&
+                             (val.indexOf('javascript:') === 0 || val.indexOf('data:text/html') === 0))) {
+                            el.removeAttribute(attr.name);
+                        }
+                    });
+                });
+                box.content.querySelectorAll('a[href]').forEach(a => {
+                    if (/^https?:\/\//i.test(a.getAttribute('href') || '')) {
+                        a.setAttribute('target', '_blank');
+                        a.setAttribute('rel', 'noopener noreferrer');
+                    }
+                });
+                return box.innerHTML;
+            }
+
+            function _mdPaint(text, done) {
+                try {
+                    const Ctor = window.SimpleMDE;
+                    if (!Ctor || typeof Ctor.prototype.markdown !== 'function') throw new Error('no renderer');
+                    const html = Ctor.prototype.markdown.call({ options: {} }, String(text == null ? '' : text)) || '';
+                    if (!html) throw new Error('empty render');
+                    done('<div class="md-rendered">' + _mdClean(html) + '</div>');
+                } catch (e) {
+                    done('<pre class="md-raw">' + _mdEsc(text) + '</pre>');
+                }
+            }
+
+            window._mdRenderAsync = function (text) {
+                const src = String(text == null ? '' : text);
+                return new Promise(resolve => {
+                    if (window.SimpleMDE && typeof window.SimpleMDE.prototype.markdown === 'function') {
+                        _mdPaint(src, resolve);
+                        return;
+                    }
+                    _pending.push({ src, resolve });
+                    if (_loading) return;
+                    _loading = true;
+                    const tag = document.createElement('script');
+                    tag.src = '/static/vendor/simplemde/simplemde.min.js';
+                    tag.onload = () => {
+                        _loading = false;
+                        _pending.splice(0).forEach(item => _mdPaint(item.src, item.resolve));
+                    };
+                    tag.onerror = () => {
+                        _loading = false;
+                        _pending.splice(0).forEach(item =>
+                            item.resolve('<pre class="md-raw">' + _mdEsc(item.src) + '</pre>'));
+                    };
+                    document.head.appendChild(tag);
+                });
+            };
+        })();

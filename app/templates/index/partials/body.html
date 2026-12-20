@@ -23,37 +23,40 @@
                     <span id="liveClockDate">--</span>
                     <span id="liveClockTime" class="time">--</span>
                 </span>
-                <button class="btn btn-outline-secondary btn-sm btn-icon-only trash-btn-wrap" id="deleteHistoryBtn"
-                    title="删除历史（回收站）">
+                <button class="btn btn-outline-secondary btn-sm btn-icon-only tb-sort-btn" id="favPanelBtn" data-tb-key="fav"
+                    title="收藏夹"><i class="bi bi-star"></i></button>
+                <button class="btn btn-outline-secondary btn-sm btn-icon-only tb-sort-btn" id="vaultBtn" data-tb-key="vault"
+                    title="保险箱（私密文件加密存放）"><i class="bi bi-shield-lock"></i></button>
+                <button class="btn btn-outline-secondary btn-sm btn-icon-only tb-sort-btn" id="mediaPanelBtn" data-tb-key="media"
+                    title="媒体集合（视频/音频/图片）"><i class="bi bi-collection-play"></i></button>
+                <button class="btn btn-outline-secondary btn-sm btn-icon-only tb-sort-btn" id="sharePanelBtn" data-tb-key="share"
+                    title="分享记录管理"><i class="bi bi-share"></i></button>
+                <button class="btn btn-outline-secondary btn-sm btn-icon-only tb-sort-btn" id="uploadRecordsBtn" data-tb-key="upload"
+                    title="上传记录（侧边查看）"><i class="bi bi-cloud-arrow-up"></i></button>
+                <button class="btn btn-outline-secondary btn-sm btn-icon-only tb-sort-btn" id="dupPanelBtn" data-tb-key="dup"
+                    type="button" title="文件去重（侧边查看）"><i class="bi bi-files"></i></button>
+                <button class="btn btn-outline-secondary btn-sm btn-icon-only tb-sort-btn" id="dcmpPanelBtn" data-tb-key="dcmp"
+                    type="button" title="目录对比（侧边查看）"><i class="bi bi-file-earmark-diff"></i></button>
+                <button class="btn btn-outline-secondary btn-sm btn-icon-only tb-sort-btn" id="verPanelBtn" data-tb-key="ver"
+                    type="button" title="版本历史（保存前自动留快照）"><i class="bi bi-clock-history"></i></button>
+                <button class="btn btn-outline-secondary btn-sm btn-icon-only trash-btn-wrap tb-sort-btn" id="deleteHistoryBtn"
+                    data-tb-key="delhist" title="删除历史（回收站）">
                     <i class="bi bi-clock-history"></i>
                     <span class="delhist-count-badge empty" id="delhistCountBadge">0</span>
                 </button>
-                <button class="btn btn-outline-secondary btn-sm btn-icon-only" id="favPanelBtn" title="收藏夹"><i
-                        class="bi bi-star"></i></button>
-                <button class="btn btn-outline-secondary btn-sm btn-icon-only" id="vaultBtn"
-                    title="保险箱（私密文件加密存放）"><i class="bi bi-shield-lock"></i></button>
-                <button class="btn btn-outline-secondary btn-sm btn-icon-only" id="mediaPanelBtn"
-                    title="媒体集合（视频/音频/图片）"><i class="bi bi-collection-play"></i></button>
-                <button class="btn btn-outline-secondary btn-sm btn-icon-only" id="sharePanelBtn"
-                    title="分享记录管理"><i class="bi bi-share"></i></button>
-                <button class="btn btn-outline-secondary btn-sm btn-icon-only" id="uploadRecordsBtn"
-                    title="上传记录（侧边查看）"><i class="bi bi-cloud-arrow-up"></i></button>
-                <button class="btn btn-outline-secondary btn-sm btn-icon-only" id="refreshBtn" title="刷新"><i
-                        class="bi bi-arrow-clockwise"></i></button>
-                <a class="btn btn-outline-primary btn-sm btn-icon-only" href="/admin#workbuddy"
-                    title="WorkBuddy 积分与每日签到"><i class="bi bi-coin"></i></a>
-                <button class="btn btn-outline-secondary btn-sm btn-icon-only" id="dupPanelBtn"
-                    type="button" title="文件去重（侧边查看）"><i class="bi bi-files"></i></button>
-                <button class="btn btn-outline-secondary btn-sm btn-icon-only" id="dcmpPanelBtn"
-                    type="button" title="目录对比（侧边查看）"><i class="bi bi-file-earmark-diff"></i></button>
-                <button class="btn btn-outline-secondary btn-sm btn-icon-only" id="verPanelBtn"
-                    type="button" title="版本历史（保存前自动留快照）"><i class="bi bi-clock-history"></i></button>
+                <button class="btn btn-outline-secondary btn-sm btn-icon-only tb-sort-btn" id="refreshBtn" data-tb-key="refresh"
+                    title="刷新"><i class="bi bi-arrow-clockwise"></i></button>
+                <a class="btn btn-outline-primary btn-sm btn-icon-only tb-sort-btn" id="workbuddyBtn" data-tb-key="workbuddy"
+                    href="/admin#workbuddy" title="WorkBuddy 积分与每日签到"><i class="bi bi-coin"></i></a>
                 <div class="user-menu-wrap" id="userMenuWrap">
                     <button class="btn btn-outline-dark btn-sm btn-icon-only" id="userMenuBtn" type="button"
                         title="账户" aria-haspopup="true" aria-expanded="false"><i
                             class="bi bi-person-circle"></i></button>
                     <div class="user-menu-pop" id="userMenuPop" hidden>
                         <div class="ump-head"><i class="bi bi-person-circle"></i><span>当前账户</span></div>
+                        <button class="ump-item" id="userResetSortBtn" type="button"><i
+                                class="bi bi-arrow-counterclockwise"></i> 恢复默认图标顺序</button>
+                        <div class="ump-sep"></div>
                         <button class="ump-item danger" id="userLogoutBtn" type="button"><i
                                 class="bi bi-box-arrow-right"></i> 注销</button>
                     </div>
@@ -80,7 +83,7 @@
                     </div>
                     <div class="d-flex gap-1">
                         <button class="btn btn-outline-secondary btn-sm quick-btn" id="homeBtn" title="主页"><i
-                                class="bi bi-house"></i><span class="btn-txt"> 主页</span></button>
+                                class="bi bi-house"></i></button>
                         <button class="btn-hidden-toggle" id="hiddenToggleBtn" type="button"
                             title="显示隐藏文件（以 . 开头）" aria-pressed="false"><i class="bi bi-eye-slash"></i></button>
                     </div>

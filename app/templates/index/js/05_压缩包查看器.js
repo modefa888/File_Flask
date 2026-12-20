@@ -328,7 +328,17 @@
                     if (_TEXT_EXTS.has(ext)) {
                         const bytes = Uint8Array.from(atob(data.content), c => c.charCodeAt(0));
                         const decoded = new TextDecoder('utf-8').decode(bytes);
-                        _showInlineZipPreview(entry, `<pre>${_escapeHtml(decoded)}</pre>`, data.size_str);
+                        if (ext === 'md' || ext === 'markdown') {
+                            _showInlineZipPreview(entry,
+                                '<div id="zipMdTarget" class="md-loading">正在渲染 Markdown…</div>',
+                                data.size_str, decoded);
+                            window._mdRenderAsync(decoded).then(html => {
+                                const target = document.getElementById('zipMdTarget');
+                                if (target) target.innerHTML = html;
+                            });
+                        } else {
+                            _showInlineZipPreview(entry, `<pre>${_escapeHtml(decoded)}</pre>`, data.size_str);
+                        }
                     } else if (_IMAGE_EXTS.has(ext)) {
                         _showInlineZipPreview(entry, `<img src="data:${data.content_type || 'image/png'};base64,${data.content}" style="max-width:100%;max-height:60vh;object-fit:contain;border-radius:6px;" />`, data.size_str);
                     } else if (_VIDEO_EXTS.has(ext)) {
@@ -341,22 +351,43 @@
                 .catch(err => { showToast('错误', err.message, 'danger'); });
         }
 
-        function _showInlineZipPreview(entry, inner, sizeStr) {
+        function _showInlineZipPreview(entry, inner, sizeStr, mdSource) {
             const body = document.getElementById('zipBody');
             if (!body) return;
             const name = entry.split('/').pop();
+            const isMd = mdSource != null;
             body.innerHTML = `
             <div class="zip-inline">
                 <div class="zip-inline-bar">
                     <button class="btn zip-inline-back" id="zipBackBtn"><i class="bi bi-arrow-left"></i> 返回列表</button>
                     <span class="zip-inline-name" title="${_escAttr(name)}">${_escHtml(name)}</span>
                     <span class="zip-inline-size">${sizeStr || ''}</span>
+                    ${isMd ? `<button class="btn zip-inline-md-toggle" id="zipMdToggleBtn"><i class="bi bi-code-slash"></i> 源码</button>` : ''}
                     <button class="btn zip-inline-dl" data-zip-entry="${_escAttr(entry)}"><i class="bi bi-download"></i> 下载</button>
                 </div>
                 <div class="zip-inline-stage">${inner}</div>
             </div>`;
             body.querySelector('#zipBackBtn').addEventListener('click', () => _renderZipList(_currentZipEntries, _currentZipEntry));
             body.querySelector('[data-zip-entry]').addEventListener('click', (e) => { e.stopPropagation(); _downloadZipEntry(entry); });
+            if (isMd) {
+                const btn = body.querySelector('#zipMdToggleBtn');
+                let showingSource = false;
+                btn.addEventListener('click', () => {
+                    const stage = body.querySelector('.zip-inline-stage');
+                    if (!stage) return;
+                    showingSource = !showingSource;
+                    if (showingSource) {
+                        stage.innerHTML = `<pre>${_escapeHtml(mdSource)}</pre>`;
+                        btn.innerHTML = '<i class="bi bi-card-text"></i> 渲染';
+                    } else {
+                        stage.innerHTML = '<div class="md-loading">正在渲染 Markdown…</div>';
+                        window._mdRenderAsync(mdSource).then(html => {
+                            if (stage.isConnected) stage.innerHTML = html;
+                        });
+                        btn.innerHTML = '<i class="bi bi-code-slash"></i> 源码';
+                    }
+                });
+            }
         }
 
         function _downloadZipEntry(entry) {

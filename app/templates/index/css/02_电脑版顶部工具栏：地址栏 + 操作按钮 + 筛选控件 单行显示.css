@@ -2139,6 +2139,8 @@
             color: #344054; font-size: 12.5px; text-align: left; cursor: pointer;
         }
         .ump-item:hover { background: #f2f4f7; }
+        .ump-item i { width: 16px; text-align: center; }
+        .ump-sep { height: 1px; background: #eef1f6; margin: 4px 2px; }
         .ump-item.danger { color: #d1242f; }
         .ump-item.danger:hover { background: #fdecee; }
         .ucp-title { font-weight: 600; color: #1f2328; padding: 6px 10px 2px; }

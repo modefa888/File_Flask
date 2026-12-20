@@ -58,6 +58,17 @@
     var i = name.lastIndexOf(".");
     return i >= 0 ? name.slice(i + 1).toLowerCase() : "";
   }
+  // tar.gz 这类双扩展名不能只看 extOf()，统一按完整文件名判断
+  function isTarArchiveName(name) {
+    var n = String(name || "").toLowerCase();
+    return /\.tar(\.(gz|bz2|xz))?$/.test(n) || /\.(tgz|tbz|tbz2|txz)$/.test(n);
+  }
+  function isViewableArchiveName(name) {
+    return /\.(zip|rar)$/i.test(String(name || "")) || isTarArchiveName(name);
+  }
+  function isExtractableArchiveName(name) {
+    return /\.zip$/i.test(String(name || "")) || isTarArchiveName(name);
+  }
   function isDir(item) { return !!item.is_dir; }
   function joinPath(base, name) {
     if (!base || base === "/") return "/" + name;

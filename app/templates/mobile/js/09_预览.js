@@ -68,7 +68,7 @@
       return;
     }
     // 压缩包：直接打开压缩包查看器（浏览/解压/下载包内文件）
-    if (ext === "zip" || ext === "rar") {
+    if (isViewableArchiveName(item.name)) {
       mask.classList.remove("show");
       body.innerHTML = "";
       openZipViewer(item);

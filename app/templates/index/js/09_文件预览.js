@@ -149,6 +149,9 @@
             const extLabel = ext ? ext.toUpperCase() : '未知';
             const fileName = absPath.split('/').pop();
             const isTextFile = _TEXT_EXTS.has(ext) || _isDotfileText(absPath);
+            const isMarkdown = ext === 'md' || ext === 'markdown';
+            let _mdRaw = '';
+            let _mdSourceMode = false;
             const isVideoFile = _VIDEO_EXTS.has(ext);
             const isImageFile = _IMAGE_EXTS.has(ext);
             const isIptvFile = _IPTV_EXTS.has(ext);
@@ -163,6 +166,7 @@
                             </div>
                             <div class="preview-actions">
                                 ${isTextFile ? `<button class="btn" id="previewEditBtn" style="background:#2563eb;color:white;padding:4px 10px;border-radius:6px;border:none;cursor:pointer;font-size:0.78rem;display:flex;align-items:center;gap:4px;"><i class="bi bi-pencil-square"></i> 编辑</button>` : ''}
+                                ${isMarkdown ? `<button class="btn" id="previewMdToggleBtn" title="切换渲染 / 源码"><i class="bi bi-code-slash"></i> 源码</button>` : ''}
                                 <button class="btn btn-copy" id="previewCopyBtn"><i class="bi bi-clipboard"></i> 复制</button>
                                 <button class="btn btn-share-preview" id="previewShareBtn" title="分享此文件"><i class="bi bi-share"></i></button>
                                 <button class="btn btn-collapse-preview" id="previewMinBtn" title="收起（后台继续播放）"><i class="bi bi-arrows-angle-contract"></i></button>
@@ -180,6 +184,24 @@
             document.getElementById('previewShareBtn').addEventListener('click', () => openShareDialog(absPath));
             document.getElementById('previewCloseBtn').addEventListener('click', _confirmClosePreview);
             document.getElementById('previewCopyBtn').addEventListener('click', _copyPreview);
+            if (isMarkdown) {
+                document.getElementById('previewMdToggleBtn').addEventListener('click', () => {
+                    const target = document.getElementById('mdRenderTarget');
+                    const btn = document.getElementById('previewMdToggleBtn');
+                    if (!target || !btn) return;
+                    _mdSourceMode = !_mdSourceMode;
+                    if (_mdSourceMode) {
+                        target.innerHTML = `<pre>${_escapeHtml(_mdRaw)}</pre>`;
+                        btn.innerHTML = '<i class="bi bi-card-text"></i> 渲染';
+                    } else {
+                        target.innerHTML = '<div class="md-loading">正在渲染 Markdown…</div>';
+                        window._mdRenderAsync(_mdRaw).then(html => {
+                            if (target.isConnected) target.innerHTML = html;
+                        });
+                        btn.innerHTML = '<i class="bi bi-code-slash"></i> 源码';
+                    }
+                });
+            }
             if (isTextFile) {
                 document.getElementById('previewEditBtn').addEventListener('click', () => {
                     closePreview();
@@ -455,10 +477,22 @@
                         </div>`;
                         _bindSqliteViewer(body, absPath, data.tables);
                     } else {
-                        body.className = 'preview-body preview-text';
+                        body.className = 'preview-body preview-text' + (isMarkdown ? ' preview-markdown' : '');
                         const bytes = Uint8Array.from(atob(data.content), c => c.charCodeAt(0));
                         const decoded = new TextDecoder('utf-8').decode(bytes);
-                        body.innerHTML = `<pre>${_escapeHtml(decoded)}</pre>`;
+                        if (isMarkdown) {
+                            _mdRaw = decoded;
+                            _mdSourceMode = false;
+                            // 隐藏 pre 保留原文，供顶部「复制」按钮继续使用
+                            body.innerHTML = `<pre style="display:none">${_escapeHtml(decoded)}</pre>` +
+                                '<div id="mdRenderTarget" class="md-loading">正在渲染 Markdown…</div>';
+                            window._mdRenderAsync(decoded).then(html => {
+                                const target = document.getElementById('mdRenderTarget');
+                                if (target) target.innerHTML = html;
+                            });
+                        } else {
+                            body.innerHTML = `<pre>${_escapeHtml(decoded)}</pre>`;
+                        }
                         document.getElementById('previewCopyBtn').style.display = '';
                     }
                     // 若用户在内容就绪前就点了「收起」，此时再绑定一次媒体（胶囊控制 + 歌词同步）

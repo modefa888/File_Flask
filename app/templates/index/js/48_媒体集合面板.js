@@ -1,7 +1,7 @@
         // ========== 媒体集合面板（视频/音频/图片，基于索引聚合） ==========
         let _mediaPanelRef = null;
         let _mediaCollapsedBtn = null;
-        const _mediaState = { type: 'all', keyword: '', exts: [], page: 1, page_size: 20, min_size: 0, max_size: 0, total: 0, total_pages: 0, loading: false };
+        const _mediaState = { type: 'all', keyword: '', exts: [], page: 1, page_size: 18, min_size: 0, max_size: 0, total: 0, total_pages: 0, loading: false };
         const _MEDIA_TYPE_META = {
             video: { label: '视频', icon: 'bi-file-play', color: '#dc2626' },
             audio: { label: '音频', icon: 'bi-file-music', color: '#7c3aed' },
@@ -161,7 +161,7 @@
             _mediaState.keyword = '';
             _mediaState.exts = [];
             _mediaState.page = 1;
-            _mediaState.page_size = 20;
+            _mediaState.page_size = 18;
             _mediaState.min_size = 0;
             _mediaState.max_size = 0;
 
@@ -171,7 +171,7 @@
             <div class="media-viz-panel">
                 <div class="panel-header">
                     <span class="panel-title"><i class="bi bi-collection-play"></i> 媒体集合</span>
-                    <div style="display:flex;gap:6px;">
+                    <div class="panel-actions">
                         <button class="panel-close" id="mediaRefreshBtn" title="刷新"><i class="bi bi-arrow-clockwise"></i></button>
                         <button class="panel-close" id="mediaMinBtn" title="收起"><i class="bi bi-arrows-angle-contract"></i></button>
                         <button class="panel-close" id="mediaCloseBtn" title="关闭"><i class="bi bi-x-lg"></i></button>
@@ -224,7 +224,8 @@
                         <button class="idx-btn" id="mediaNextBtn" title="下一页">下一页 <i class="bi bi-chevron-right"></i></button>
                         <span class="mp-sep"></span>
                         <select class="form-select form-select-sm media-page-size" id="mediaPageSize" title="每页条数">
-                            <option value="20" selected>20 / 页</option>
+                            <option value="18" selected>18 / 页</option>
+                            <option value="20">20 / 页</option>
                             <option value="40">40 / 页</option>
                             <option value="60">60 / 页</option>
                             <option value="100">100 / 页</option>
@@ -340,7 +341,7 @@
             overlay.querySelector('#mediaPrevBtn').addEventListener('click', () => _gotoMediaPage(_mediaState.page - 1));
             overlay.querySelector('#mediaNextBtn').addEventListener('click', () => _gotoMediaPage(_mediaState.page + 1));
             overlay.querySelector('#mediaPageSize').addEventListener('change', (e) => {
-                _mediaState.page_size = parseInt(e.target.value, 10) || 20;
+                _mediaState.page_size = parseInt(e.target.value, 10) || 18;
                 _mediaState.page = 1;
                 _loadMediaCollection(true);
             });
@@ -735,12 +736,15 @@
             const r = btn.getBoundingClientRect();
             const mw = el.offsetWidth;
             const mh = el.offsetHeight;
-            let left = Math.min(r.right - mw, window.innerWidth - mw - 8);
-            if (left < 8) left = 8;
+            // 优先向右下方向展开：左边缘对齐按钮，空间不足时再翻到左侧/上方
+            let left = r.left;
+            if (left + mw > window.innerWidth - 8) left = r.right - mw;
+            left = Math.max(8, Math.min(left, window.innerWidth - mw - 8));
             let top = r.bottom + 6;
-            if (top + mh > window.innerHeight - 8) top = Math.max(8, r.top - mh - 6);
-            el.style.left = left + 'px';
-            el.style.top = top + 'px';
+            if (top + mh > window.innerHeight - 8) top = r.top - mh - 6;
+            top = Math.max(8, top);
+            el.style.left = Math.round(left) + 'px';
+            el.style.top = Math.round(top) + 'px';
         }
 
         function _closeMediaCardMenu() {

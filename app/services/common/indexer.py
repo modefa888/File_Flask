@@ -56,6 +56,13 @@ _INDEX_SCANNING_DETAIL_LOCK = threading.Lock()
 _INDEX_CHART_CACHE = {"time": 0.0, "data": None}
 _INDEX_CHART_LOCK = threading.Lock()
 
+# 媒体集合查询结果缓存：面板反复打开 / 切分类 / 翻页都是同样查询，
+# 3.8GB 索引库上每次 COUNT + ORDER BY 代价高，这里用短 TTL 挡住重复查询。
+_MEDIA_COLLECTION_CACHE = {}
+_MEDIA_COLLECTION_LOCK = threading.Lock()
+_MEDIA_COLLECTION_EXPIRY = 30
+_MEDIA_COLLECTION_MAX = 64
+
 
 
 
@@ -1314,6 +1321,23 @@ def _query_media_collection(media_type="all", keyword="", page=1, page_size=48,
         if efs:
             exts = efs
 
+    # 同一组条件的重复请求直接走短 TTL 缓存（打开面板 / 切分类 / 翻页很常见）
+    try:
+        cache_key = (
+            media_type, (keyword or "").strip().lower(), int(page), int(page_size),
+            int(min_size or 0), int(max_size or 0),
+            tuple(sorted((str(k), int((v[0] or 0)), int((v[1] or 0)))
+                         for k, v in (cat_filters or {}).items())),
+            tuple(sorted(exts)),
+        )
+    except (TypeError, ValueError):
+        cache_key = None
+    if cache_key is not None:
+        with _MEDIA_COLLECTION_LOCK:
+            hit = _MEDIA_COLLECTION_CACHE.get(cache_key)
+            if hit and time.time() - hit[0] < _MEDIA_COLLECTION_EXPIRY:
+                return hit[1]
+
     placeholders = ",".join("?" * len(exts))
     where = f"ext IN ({placeholders})"
     params = list(exts)
@@ -1357,12 +1381,22 @@ def _query_media_collection(media_type="all", keyword="", page=1, page_size=48,
     try:
         total = conn.execute(f"SELECT COUNT(*) FROM index_files WHERE {where}", params).fetchone()[0]
         offset = (page - 1) * page_size
-        # 仅取本页数据，硬上限防止异常参数拖垮服务
-        rows = conn.execute(
-            f"""SELECT abs_path, name, ext, size, mtime FROM index_files
-               WHERE {where} ORDER BY size DESC LIMIT ? OFFSET ?""",
-            params + [min(page_size, 200), offset]
-        ).fetchall()
+        # 仅取本页数据，硬上限防止异常参数拖垮服务。
+        # 强制走 (ext, size DESC) 索引：否则 SQLite 会先按 idx_ext 捞出几十万行
+        # 再建临时 B 树排序，冷盘上就是几十秒。旧库未建该索引时回退普通查询。
+        page_params = params + [min(page_size, 200), offset]
+        page_sql = (f"""SELECT abs_path, name, ext, size, mtime FROM index_files INDEXED BY idx_ext_size
+                        WHERE {where} ORDER BY size DESC LIMIT ? OFFSET ?""")
+        try:
+            rows = conn.execute(page_sql, page_params).fetchall()
+        except sqlite3.OperationalError as e:
+            if "idx_ext_size" not in str(e):
+                raise
+            rows = conn.execute(
+                f"""SELECT abs_path, name, ext, size, mtime FROM index_files
+                    WHERE {where} ORDER BY size DESC LIMIT ? OFFSET ?""",
+                page_params
+            ).fetchall()
     finally:
         conn.close()
 
@@ -1380,7 +1414,7 @@ def _query_media_collection(media_type="all", keyword="", page=1, page_size=48,
             "parent": os.path.dirname(abs_path),
         })
     total_pages = (total + page_size - 1) // page_size if total else 0
-    return {
+    result = {
         "items": items,
         "total": total,
         "page": page,
@@ -1388,6 +1422,13 @@ def _query_media_collection(media_type="all", keyword="", page=1, page_size=48,
         "total_pages": total_pages,
         "has_more": page < total_pages,
     }
+    if cache_key is not None:
+        with _MEDIA_COLLECTION_LOCK:
+            if len(_MEDIA_COLLECTION_CACHE) >= _MEDIA_COLLECTION_MAX:
+                # 简单淘汰最早插入的一项，避免长期运行内存无限增长
+                _MEDIA_COLLECTION_CACHE.pop(next(iter(_MEDIA_COLLECTION_CACHE)), None)
+            _MEDIA_COLLECTION_CACHE[cache_key] = (time.time(), result)
+    return result
 
 
 def _invalidate_detail_cache():
@@ -1398,3 +1439,5 @@ def _invalidate_detail_cache():
         _INDEX_SCANNING_DETAIL["data"] = None
     with _INDEX_CHART_LOCK:
         _INDEX_CHART_CACHE["data"] = None
+    with _MEDIA_COLLECTION_LOCK:
+        _MEDIA_COLLECTION_CACHE.clear()

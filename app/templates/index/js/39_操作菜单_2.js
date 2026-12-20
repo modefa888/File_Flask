@@ -29,6 +29,11 @@
             // 加入保险箱：加密搬进保险箱（原位置删除），下次查看需输入密码
             items.push({ icon: 'bi bi-shield-lock', label: '加入保险箱', action: 'vault-add', cls: '' });
 
+            // 分享：仅文件可分享（文件夹暂不支持）
+            if (!isDir) {
+                items.push({ icon: 'bi bi-share', label: '分享', action: 'share', cls: '' });
+            }
+
             if (!isDir) {
                 const ext = _menuExt;
                 items.push({ icon: 'bi bi-folder-symlink', label: '打开所在文件夹', action: 'open-parent', cls: '' });
@@ -137,6 +142,9 @@
                 case 'properties': showPropertiesDialog(absPath); break;
                 case 'vault-add':
                     if (typeof window.fmAddToVault === 'function') window.fmAddToVault(absPath);
+                    break;
+                case 'share':
+                    if (typeof openShareDialog === 'function') openShareDialog(absPath);
                     break;
                 case 'move': showMoveCopyDialog(absPath, 'move'); break;
                 case 'copy-to': showMoveCopyDialog(absPath, 'copy'); break;

@@ -33,3 +33,30 @@
             -webkit-user-select: none;
             user-select: none;
         }
+
+        /* ===== 顶部工具栏图标按钮拖动排序 ===== */
+        .navbar .tb-sort-btn {
+            cursor: grab;
+            -webkit-user-select: none;
+            user-select: none;
+            -webkit-user-drag: none;
+            touch-action: none;
+            transition: transform 0.16s ease, box-shadow 0.16s ease, background 0.16s ease, color 0.16s ease;
+        }
+
+        .navbar .tb-sort-btn.tb-sort-dragging {
+            cursor: grabbing !important;
+            transform: scale(1.16);
+            background: #e7eefc !important;
+            color: #1d4ed8 !important;
+            box-shadow: 0 6px 16px rgba(37, 99, 235, 0.3) !important;
+            position: relative;
+            z-index: 20;
+            opacity: 0.94;
+        }
+
+        body.tb-sort-active {
+            -webkit-user-select: none;
+            user-select: none;
+            cursor: grabbing;
+        }

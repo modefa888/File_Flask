@@ -2,6 +2,39 @@
         const _SHARE_EXPIRE_TEXT = { '1h': '1 小时', '1d': '1 天', '7d': '7 天', '30d': '30 天', forever: '永久有效' };
         let _sharePanelRef = null;
 
+        // ---------- 分享记录类型分类 ----------
+        const _SHARE_TYPE_META = {
+            all: { label: '全部', icon: 'bi-grid' },
+            video: { label: '视频', icon: 'bi-camera-video' },
+            audio: { label: '音频', icon: 'bi-music-note' },
+            image: { label: '图片', icon: 'bi-file-image' },
+            doc: { label: '文档', icon: 'bi-file-text' },
+            archive: { label: '压缩包', icon: 'bi-file-earmark-zip' },
+            other: { label: '其他', icon: 'bi-three-dots' },
+        };
+        const _SHARE_TYPE_EXTS = {
+            video: new Set(['mp4', 'webm', 'mkv', 'avi', 'mov', 'm4v', 'ogg', 'flv', 'wmv', 'rmvb', 'mpg', 'mpeg', '3gp', 'ts']),
+            audio: new Set(['mp3', 'wav', 'ogg', 'flac', 'aac', 'm4a', 'opus', 'wma', 'ape', 'mp2']),
+            image: new Set(['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'bmp', 'ico', 'avif', 'tif', 'tiff']),
+            doc: new Set(['md', 'markdown', 'txt', 'log', 'json', 'xml', 'yml', 'yaml', 'csv', 'ini', 'conf', 'env',
+                'py', 'js', 'ts', 'css', 'html', 'htm', 'sh', 'bat', 'c', 'cpp', 'h', 'java', 'go', 'rs',
+                'sql', 'toml', 'pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'rtf', 'epub']),
+            archive: new Set(['zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'xz', 'tgz', 'iso']),
+        };
+        const _SHARE_TYPE_ORDER = ['video', 'audio', 'image', 'doc', 'archive', 'other'];
+        let _shareTypeFilter = 'all';
+        let _shareItemsCache = [];
+
+        /* 按文件名扩展名判断分享记录的分类 */
+        function _shareTypeOf(it) {
+            if (it && it.is_dir) return 'other';
+            const ext = _extOf((it && (it.name || it.abs_path)) || '');
+            for (const k of Object.keys(_SHARE_TYPE_EXTS)) {
+                if (_SHARE_TYPE_EXTS[k].has(ext)) return k;
+            }
+            return 'other';
+        }
+
         /* 取扩展名，给统一图标用 */
         function _extOf(name) {
             const n = String(name || '');
@@ -232,6 +265,7 @@
             const container = document.getElementById('sharePanel');
             if (!container) return;
             if (_sharePanelRef) return;
+            _shareTypeFilter = 'all';
             container.innerHTML = `
                 <div class="share-overlay">
                     <div class="share-panel">
@@ -239,6 +273,7 @@
                             <span class="panel-title"><i class="bi bi-share"></i> 分享记录<span class="share-total" id="shareTotal"></span></span>
                             <button class="panel-close" title="关闭"><i class="bi bi-x-lg"></i></button>
                         </div>
+                        <div class="share-type-bar" id="shareTypeBar"></div>
                         <div class="panel-body" id="sharePanelBody">
                             <div class="share-empty"><i class="bi bi-hourglass-split"></i>加载中...</div>
                         </div>
@@ -252,6 +287,12 @@
             container.querySelector('.panel-close').addEventListener('click', closeSharePanel);
             overlay.addEventListener('click', (e) => { if (e.target === overlay) closeSharePanel(); });
             container.querySelector('#shareRefreshBtn').addEventListener('click', _loadSharePanelList);
+            container.querySelector('#shareTypeBar').addEventListener('click', (e) => {
+                const btn = e.target.closest('.share-type-tab');
+                if (!btn || btn.dataset.type === _shareTypeFilter) return;
+                _shareTypeFilter = btn.dataset.type;
+                _renderSharePanelList();
+            });
             _loadSharePanelList();
         }
 
@@ -261,17 +302,60 @@
             _sharePanelRef = null;
         }
 
+        // 顶部分类页签：只显示有数据的分类，并带各自数量
+        function _renderShareTypeBar(items) {
+            const bar = document.getElementById('shareTypeBar');
+            if (!bar) return;
+            if (!items.length) {
+                bar.innerHTML = '';
+                bar.style.display = 'none';
+                return;
+            }
+            const counts = { all: items.length };
+            _SHARE_TYPE_ORDER.forEach(k => { counts[k] = 0; });
+            items.forEach(it => { counts[_shareTypeOf(it)] += 1; });
+            // 当前筛选的分类删空后回到「全部」
+            if (_shareTypeFilter !== 'all' && !counts[_shareTypeFilter]) _shareTypeFilter = 'all';
+            const tabs = ['all'].concat(_SHARE_TYPE_ORDER.filter(k => counts[k] > 0));
+            bar.innerHTML = tabs.map(k => {
+                const m = _SHARE_TYPE_META[k];
+                return `<button class="share-type-tab${k === _shareTypeFilter ? ' active' : ''}" data-type="${k}">
+                    <i class="bi ${m.icon}"></i>${m.label}<span class="st-count">${counts[k]}</span>
+                </button>`;
+            }).join('');
+            bar.style.display = '';
+        }
+
         async function _loadSharePanelList() {
             const body = document.getElementById('sharePanelBody');
             if (!body) return;
             const items = await _fetchShares();
+            _shareItemsCache = items;
             const totalEl = document.getElementById('shareTotal');
             if (totalEl) totalEl.textContent = items.length ? items.length + ' 条' : '';
+            _renderShareTypeBar(items);
             if (!items.length) {
                 body.innerHTML = '<div class="share-empty"><i class="bi bi-share"></i>还没有创建过分享</div>';
                 return;
             }
-            body.innerHTML = items.map(it => {
+            _renderSharePanelList();
+        }
+
+        function _renderSharePanelList() {
+            const body = document.getElementById('sharePanelBody');
+            if (!body) return;
+            const items = _shareItemsCache || [];
+            const list = _shareTypeFilter === 'all'
+                ? items
+                : items.filter(it => _shareTypeOf(it) === _shareTypeFilter);
+            document.querySelectorAll('#shareTypeBar .share-type-tab').forEach(b => {
+                b.classList.toggle('active', b.dataset.type === _shareTypeFilter);
+            });
+            if (!list.length) {
+                body.innerHTML = '<div class="share-empty"><i class="bi bi-inbox"></i>该分类下还没有分享记录</div>';
+                return;
+            }
+            body.innerHTML = list.map(it => {
                 const stateText = _shareStateText(it.state);
                 const limit = it.max_views ? ` / ${it.max_views}` : '';
                 return `

@@ -1,4 +1,4 @@
-"""ZIP 压缩包查看 / 下载 / 解压 / 嵌套读取路由。"""
+"""ZIP / RAR / TAR 压缩包查看、下载与解压路由。"""
 import os
 import io
 import json
@@ -6,6 +6,7 @@ import shutil
 import tempfile
 import mimetypes
 import subprocess
+import tarfile
 import threading
 import time
 import uuid
@@ -38,6 +39,154 @@ _ARCHIVE_SEM = threading.Semaphore(4)
 def _run_archive_worker(fn, args=()):
     with _ARCHIVE_SEM:
         fn(*args)
+
+
+# tar 系按后缀识别，避免把普通 .gz 文本文件误当成 tar 包
+_TAR_NAME_SUFFIXES = (
+    ".tar.gz", ".tar.bz2", ".tar.xz",
+    ".tgz", ".tbz", ".tbz2", ".txz", ".tar",
+)
+_ARCHIVE_NAME_SUFFIXES = _TAR_NAME_SUFFIXES + (".zip", ".rar")
+_ARCHIVE_MAX_MEMBERS = 50000
+
+
+def _archive_kind(path):
+    """按文件名判断归档类型：zip / rar / tar；不支持返回 None。"""
+    lower = (path or "").lower()
+    if lower.endswith(_TAR_NAME_SUFFIXES):
+        return "tar"
+    if lower.endswith(".zip"):
+        return "zip"
+    if lower.endswith(".rar"):
+        return "rar"
+    return None
+
+
+def _archive_basename(path):
+    """去掉完整归档后缀，用于默认解压目录名（.tar.gz 不能只去掉 .gz）。"""
+    name = os.path.basename(path or "") or "解压结果"
+    lower = name.lower()
+    for suffix in _ARCHIVE_NAME_SUFFIXES:
+        if lower.endswith(suffix) and len(name) > len(suffix):
+            return name[:-len(suffix)]
+    return os.path.splitext(name)[0] or name
+
+
+def _safe_member_name(name):
+    """规范化归档成员名：统一分隔符，去掉 .，拒绝 .. / 空名；仅在目标目录内使用。"""
+    text = (name or "").replace("\\", "/")
+    if "\x00" in text:
+        return ""
+    parts = [p for p in text.strip("/").split("/") if p and p != "."]
+    if not parts or any(p == ".." for p in parts):
+        return ""
+    return "/".join(parts)
+
+
+def _archive_dest(target, rel):
+    """把安全的相对成员名映射为目标目录内的绝对路径，越界返回 None。"""
+    safe = _safe_member_name(rel)
+    if not safe:
+        return None
+    dest = os.path.abspath(os.path.join(target, safe))
+    if dest != target and not dest.startswith(target + os.sep):
+        return None
+    return dest
+
+
+def _tar_members(path):
+    """读取 tar/tar.gz/tar.bz2/tar.xz 头部，返回统一的成员清单。"""
+    members, seen = [], set()
+    with tarfile.open(path, "r:*") as tf:
+        for m in tf:
+            if len(members) >= _ARCHIVE_MAX_MEMBERS:
+                raise RuntimeError("压缩包成员过多（超过 %d 个），无法在线浏览" % _ARCHIVE_MAX_MEMBERS)
+            name = _safe_member_name(m.name)
+            if not name or name in seen:
+                continue
+            seen.add(name)
+            size = int(m.size or 0)
+            members.append({
+                "name": name, "size": 0 if m.isdir() else size,
+                "compressed": size, "is_dir": m.isdir(),
+            })
+    return members
+
+
+def _archive_entries(members, dir_param):
+    """把全量成员整理成当前目录的直接子项，字段与 zip 分支保持一致。"""
+    current = _safe_member_name(dir_param)
+    prefix = current + "/" if current else ""
+    dirs, files = {}, {}
+
+    def _dir_item(name):
+        return {
+            "name": name, "size": 0, "compressed": 0,
+            "is_dir": True, "icon": "bi-folder-fill",
+            "type": "directory", "ext": "", "is_empty": True,
+        }
+
+    for m in members:
+        name = m["name"]
+        if not name.startswith(prefix):
+            continue
+        rest = name[len(prefix):]
+        if not rest:
+            continue
+        if "/" in rest:
+            top, child = rest.split("/", 1)
+            item = dirs.setdefault(top, _dir_item(top))
+            if child:
+                item["is_empty"] = False
+            if not m["is_dir"]:
+                item["size"] += int(m["size"] or 0)
+                item["compressed"] += int(m["compressed"] or 0)
+            continue
+        if m["is_dir"]:
+            dirs.setdefault(rest, _dir_item(rest))
+            continue
+        ext = rest.rsplit(".", 1)[-1].lower() if "." in rest else ""
+        files[rest] = {
+            "name": rest, "size": int(m["size"] or 0),
+            "compressed": int(m["compressed"] or 0), "is_dir": False,
+            "icon": _ext_icon(ext), "type": "file", "ext": ext,
+        }
+
+    dedup = {}
+    for item in list(dirs.values()) + list(files.values()):
+        old = dedup.get(item["name"])
+        if old is None or (item.get("is_empty") is False and old.get("is_empty") is not False):
+            dedup[item["name"]] = item
+    return list(dedup.values())
+
+
+def _find_tar_info(tf, entry_name):
+    wanted = _safe_member_name(entry_name)
+    if not wanted:
+        raise KeyError(entry_name)
+    for m in tf.getmembers():
+        if _safe_member_name(m.name) == wanted:
+            return m
+    raise KeyError(entry_name)
+
+
+def _read_tar_member(path, entry_name, limit):
+    """读取 tar 成员用于在线预览，返回 (data, error)。"""
+    with tarfile.open(path, "r:*") as tf:
+        info = _find_tar_info(tf, entry_name)
+        if not info.isfile():
+            return None, "该成员不是普通文件，无法预览"
+        size = int(info.size or 0)
+        if size > limit:
+            return None, "文件过大（%s），无法在线预览，请下载后查看" % format_size(size)
+        src = tf.extractfile(info)
+        if src is None:
+            return None, "无法读取该成员"
+        with src:
+            data = src.read(limit + 1)
+    if len(data) > limit:
+        return None, "文件过大，无法在线预览，请下载后查看"
+    return data, None
 
 
 def _mark_canceled(task, lock, remove_path=None, cache_dir=None):
@@ -123,6 +272,75 @@ def _unzip_worker(task_id, zip_path, target, dest_dir):
         with _UNZIP_LOCK:
             task["status"] = "error"
             task["error"] = str(e)
+
+
+def _tar_worker(task_id, tar_path, target, dest_dir):
+    """后台解压 tar/tar.gz/tar.bz2/tar.xz：只写普通文件，跳过链接与越界成员。"""
+    task = _UNZIP_TASKS.get(task_id)
+    if not task:
+        return
+    try:
+        count = 0
+        with tarfile.open(tar_path, "r:*") as tf:
+            for member in tf:
+                task_checkpoint(task, _UNZIP_LOCK)
+                rel = _safe_member_name(member.name)
+                if not rel or not member.isfile():
+                    continue
+                dest_file = _archive_dest(target, rel)
+                if not dest_file:
+                    continue
+                os.makedirs(os.path.dirname(dest_file), exist_ok=True)
+                size = int(member.size or 0)
+                with _UNZIP_LOCK:
+                    task["current"] = rel
+                    base = task["done_bytes"]
+                src = tf.extractfile(member)
+                if src is None:
+                    continue
+                with src, open(dest_file, "wb") as out:
+                    remaining = size
+                    while remaining > 0:
+                        task_checkpoint(task, _UNZIP_LOCK)
+                        chunk = src.read(min(512 * 1024, remaining))
+                        if not chunk:
+                            break
+                        out.write(chunk)
+                        remaining -= len(chunk)
+                        with _UNZIP_LOCK:
+                            task["done_bytes"] = base + (size - remaining)
+                with _UNZIP_LOCK:
+                    task["done_files"] += 1
+                    task["done_bytes"] = base + size
+                count += 1
+        _invalidate_list_cache(target)
+        _invalidate_list_cache(dest_dir)
+        with _UNZIP_LOCK:
+            task["status"] = "done"
+            task["result"] = {"path": target, "name": os.path.basename(target), "files": count}
+        _add_archive_record("unzip", os.path.basename(target), dest_dir, "%d 个文件" % count)
+    except TaskCanceled:
+        _mark_canceled(task, _UNZIP_LOCK, remove_path=target, cache_dir=dest_dir)
+    except (tarfile.ReadError, EOFError):
+        with _UNZIP_LOCK:
+            task["status"] = "error"
+            task["error"] = "无效的 tar 压缩包"
+    except Exception as e:
+        with _UNZIP_LOCK:
+            task["status"] = "error"
+            task["error"] = str(e)
+
+
+def _tar_stats(path):
+    """统计 tar 内可解压的普通文件数与总字节数（只读头部，用于进度条）。"""
+    total_files, total_bytes = 0, 0
+    with tarfile.open(path, "r:*") as tf:
+        for member in tf:
+            if not _safe_member_name(member.name) or not member.isfile():
+                continue
+            total_files += 1
+            total_bytes += int(member.size or 0)
+    return total_files, total_bytes
 
 
 def _unrar_bin():
@@ -334,14 +552,37 @@ def api_zip_contents():
     zip_path = request.args.get("path", "")
     dir_param = request.args.get("dir", "")
     if not zip_path:
-        return jsonify({"error": "未指定 zip 文件路径"}), 400
+        return jsonify({"error": "未指定压缩包文件路径"}), 400
     zip_path = os.path.abspath(os.path.normpath(zip_path))
     if not os.path.isfile(zip_path):
         return jsonify({"error": "文件不存在"}), 400
-    if not (zip_path.lower().endswith('.zip') or zip_path.lower().endswith('.rar')):
-        return jsonify({"error": "不是 zip/rar 文件"}), 400
+    kind = _archive_kind(zip_path)
+    if not kind:
+        return jsonify({"error": "不是 zip/rar/tar 文件"}), 400
     dir_param = dir_param.strip().rstrip('/')
     lower = zip_path.lower()
+
+    if kind == 'tar':
+        try:
+            members = _tar_members(zip_path)
+            entries = _archive_entries(members, dir_param)
+            zip_size = os.path.getsize(zip_path)
+            total_uncompressed = sum(e['size'] for e in entries if not e['is_dir'])
+            return jsonify({
+                "success": True,
+                "zip_path": zip_path,
+                "zip_name": os.path.basename(zip_path),
+                "zip_size": zip_size,
+                "zip_size_str": format_size_safe(zip_size),
+                "total_uncompressed": total_uncompressed,
+                "total_uncompressed_str": format_size_safe(total_uncompressed),
+                "entry_count": len(entries),
+                "entries": entries,
+            })
+        except (tarfile.ReadError, EOFError):
+            return jsonify({"error": "无效的 tar 压缩包"}), 400
+        except Exception as e:
+            return jsonify({"error": str(e)}), 500
 
     if lower.endswith('.rar'):
         try:
@@ -538,7 +779,7 @@ def api_zip_contents():
 
 @bp.route("/api/zip/file")
 def api_zip_file():
-    """从 zip 文件中下载单个文件"""
+    """从 zip / tar 压缩包中下载单个文件"""
     _log.info("GET /api/zip/file")
     zip_path = request.args.get("zip_path", "")
     entry_name = request.args.get("entry", "")
@@ -547,6 +788,42 @@ def api_zip_file():
     zip_path = os.path.abspath(os.path.normpath(zip_path))
     if not os.path.isfile(zip_path):
         return jsonify({"error": "zip 文件不存在"}), 400
+
+    if _archive_kind(zip_path) == 'tar':
+        try:
+            with tarfile.open(zip_path, "r:*") as tf:
+                info = _find_tar_info(tf, entry_name)
+                if not info.isfile():
+                    return jsonify({"error": "该成员不是普通文件，无法下载"}), 400
+                size = int(info.size or 0)
+            content_type, _ = mimetypes.guess_type(entry_name)
+            content_type = content_type or 'application/octet-stream'
+            download_name = os.path.basename(_safe_member_name(entry_name)) or 'download'
+
+            def _tar_gen():
+                with tarfile.open(zip_path, "r:*") as archive:
+                    member = _find_tar_info(archive, entry_name)
+                    src = archive.extractfile(member)
+                    if src is None:
+                        return
+                    with src:
+                        while True:
+                            chunk = src.read(512 * 1024)
+                            if not chunk:
+                                break
+                            yield chunk
+
+            resp = FlaskResponse(_tar_gen(), mimetype=content_type)
+            resp.headers['Content-Length'] = str(size)
+            resp.headers['Content-Disposition'] = (
+                f'attachment; filename*="UTF-8\'\'{quote(download_name)}"; filename="{quote(download_name)}"')
+            return resp
+        except KeyError:
+            return jsonify({"error": f"文件中没有: {entry_name}"}), 404
+        except (tarfile.ReadError, EOFError):
+            return jsonify({"error": "无效的 tar 压缩包"}), 400
+        except Exception as e:
+            return jsonify({"error": str(e)}), 500
 
     if zip_path.lower().endswith('.rar'):
         try:
@@ -657,7 +934,7 @@ def api_zip_extract():
 
 @bp.route("/api/zip/preview")
 def api_zip_preview():
-    """读取 zip 中单个文件（base64 内联，用于在线预览）"""
+    """读取 zip / tar 压缩包中单个文件（base64 内联，用于在线预览）"""
     _log.info("GET /api/zip/preview")
     zip_path = request.args.get("zip_path", "")
     entry_name = request.args.get("entry", "")
@@ -666,6 +943,30 @@ def api_zip_preview():
     zip_path = os.path.abspath(os.path.normpath(zip_path))
     if not os.path.isfile(zip_path):
         return jsonify({"error": "zip 文件不存在"}), 400
+
+    if _archive_kind(zip_path) == 'tar':
+        try:
+            import base64
+            data, error = _read_tar_member(zip_path, entry_name, _ZIP_PREVIEW_LIMIT)
+            if error:
+                return jsonify({"error": error}), 400
+            ext = (entry_name.split('.')[-1] if '.' in entry_name else '').lower()
+            content_type, _ = mimetypes.guess_type(entry_name)
+            content_type = content_type or 'application/octet-stream'
+            return jsonify({
+                "success": True,
+                "ext": ext,
+                "content_type": content_type,
+                "size": len(data),
+                "size_str": format_size(len(data)),
+                "content": base64.b64encode(data).decode("utf-8"),
+            })
+        except KeyError:
+            return jsonify({"error": f"文件中没有: {entry_name}"}), 404
+        except (tarfile.ReadError, EOFError):
+            return jsonify({"error": "无效的 tar 压缩包"}), 400
+        except Exception as e:
+            return jsonify({"error": str(e)}), 500
 
     if zip_path.lower().endswith('.rar'):
         try:
@@ -987,19 +1288,20 @@ def api_zip_create_progress():
 
 @bp.route("/api/zip/unzip", methods=["POST"])
 def api_zip_unzip():
-    """解压 zip 到磁盘：流式逐成员写盘（内存占用恒定，GB 级压缩包也不会卡死）。"""
+    """解压 zip / tar 压缩包到磁盘：流式逐成员写盘。"""
     _log.info("POST /api/zip/unzip")
     data = request.get_json(silent=True) or {}
     zip_path = os.path.abspath(os.path.normpath((data.get("path") or "").strip()))
-    if not zip_path.lower().endswith(".zip") or not os.path.isfile(zip_path):
-        return jsonify({"error": "不是有效的 zip 文件"}), 400
+    kind = _archive_kind(zip_path)
+    if kind not in ("zip", "tar") or not os.path.isfile(zip_path):
+        return jsonify({"error": "不是有效的 zip/tar 文件"}), 400
 
     dest_dir = (data.get("dest_dir") or "").strip() or os.path.dirname(zip_path)
     dest_dir = os.path.abspath(os.path.normpath(dest_dir))
     if not os.path.isdir(dest_dir):
         return jsonify({"error": "目标目录不存在"}), 400
 
-    name_hint = (data.get("name") or "").strip() or os.path.basename(zip_path)[:-4] or "解压结果"
+    name_hint = (data.get("name") or "").strip() or _archive_basename(zip_path)
     target = os.path.join(dest_dir, name_hint)
     counter = 1
     while os.path.exists(target):
@@ -1007,6 +1309,39 @@ def api_zip_unzip():
         counter += 1
     target = os.path.abspath(target)
     target_prefix = target + os.sep
+
+    if kind == "tar":
+        try:
+            count = 0
+            with tarfile.open(zip_path, "r:*") as tf:
+                for member in tf:
+                    rel = _safe_member_name(member.name)
+                    if not rel or not member.isfile():
+                        continue
+                    dest_file = _archive_dest(target, rel)
+                    if not dest_file:
+                        continue
+                    os.makedirs(os.path.dirname(dest_file), exist_ok=True)
+                    src = tf.extractfile(member)
+                    if src is None:
+                        continue
+                    with src, open(dest_file, "wb") as out:
+                        while True:
+                            chunk = src.read(512 * 1024)
+                            if not chunk:
+                                break
+                            out.write(chunk)
+                    count += 1
+            _invalidate_list_cache(target)
+            _invalidate_list_cache(dest_dir)
+            _add_archive_record("unzip", os.path.basename(target), dest_dir, "%d 个文件" % count)
+            return jsonify({
+                "success": True, "path": target, "name": os.path.basename(target), "files": count,
+            })
+        except (tarfile.ReadError, EOFError):
+            return jsonify({"error": "无效的 tar 压缩包"}), 400
+        except Exception as e:
+            return jsonify({"error": str(e)}), 500
 
     try:
         import zipfile
@@ -1051,18 +1386,19 @@ def api_zip_unzip_start():
     _log.info("POST /api/zip/unzip/start")
     data = request.get_json(silent=True) or {}
     zip_path = os.path.abspath(os.path.normpath((data.get("path") or "").strip()))
-    lower = zip_path.lower()
-    is_zip = lower.endswith(".zip") and os.path.isfile(zip_path)
-    is_rar = lower.endswith(".rar") and os.path.isfile(zip_path)
+    kind = _archive_kind(zip_path)
+    is_zip = kind == "zip" and os.path.isfile(zip_path)
+    is_rar = kind == "rar" and os.path.isfile(zip_path)
+    is_tar = kind == "tar" and os.path.isfile(zip_path)
     if is_rar and not _unrar_bin():
         return jsonify({"error": "系统未安装 unrar，无法解压 RAR"}), 400
-    if not (is_zip or is_rar) or not os.path.isfile(zip_path):
-        return jsonify({"error": "不是有效的 zip/rar 文件"}), 400
+    if not (is_zip or is_rar or is_tar) or not os.path.isfile(zip_path):
+        return jsonify({"error": "不是有效的 zip/rar/tar 文件"}), 400
     dest_dir = (data.get("dest_dir") or "").strip() or os.path.dirname(zip_path)
     dest_dir = os.path.abspath(os.path.normpath(dest_dir))
     if not os.path.isdir(dest_dir):
         return jsonify({"error": "目标目录不存在"}), 400
-    name_hint = (data.get("name") or "").strip() or os.path.basename(zip_path)[:-4] or "解压结果"
+    name_hint = (data.get("name") or "").strip() or _archive_basename(zip_path)
     password = (data.get("password") or "").strip()
     target = os.path.join(dest_dir, name_hint)
     counter = 1
@@ -1071,6 +1407,29 @@ def api_zip_unzip_start():
         counter += 1
     target = os.path.abspath(target)
     # 仅读目录统计总字节与成员文件数（不解码，开销小），用于进度计算
+    if is_tar:
+        try:
+            total_files, total_bytes = _tar_stats(zip_path)
+        except (tarfile.ReadError, EOFError):
+            return jsonify({"error": "无效的 tar 压缩包"}), 400
+        except Exception as e:
+            return jsonify({"error": str(e)}), 500
+        task_id = uuid.uuid4().hex[:16]
+        with _UNZIP_LOCK:
+            now = time.time()
+            for k in [k for k, v in _UNZIP_TASKS.items() if now - v.get("started_at", 0) > 1800]:
+                _UNZIP_TASKS.pop(k, None)
+            _UNZIP_TASKS[task_id] = {
+                "status": "running", "total_files": total_files, "total_bytes": total_bytes,
+                "done_files": 0, "done_bytes": 0, "current": "", "error": "",
+                "started_at": time.time(),
+            }
+        threading.Thread(target=_run_archive_worker,
+                         args=(_tar_worker, (task_id, zip_path, target, dest_dir)),
+                         daemon=True).start()
+        return jsonify({"success": True, "task_id": task_id,
+                        "total_files": total_files, "total_bytes": total_bytes})
+
     if is_rar:
         total_files, total_bytes = 0, 0
         exe = shutil.which("unrar")

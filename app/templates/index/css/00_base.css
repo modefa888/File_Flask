@@ -302,3 +302,65 @@
             height: 100%;
             display: block;
         }
+
+        /* ===== Markdown 渲染预览（独立 md 文件 / 压缩包内 README.md 共用） ===== */
+        .md-loading {
+            padding: 16px;
+            color: #64748b;
+            font-size: 0.85rem;
+        }
+        .md-raw {
+            margin: 0;
+            white-space: pre-wrap;
+            word-break: break-word;
+        }
+        .md-rendered {
+            font-size: 14px;
+            line-height: 1.7;
+            color: #243044;
+            overflow-wrap: anywhere;
+        }
+        .md-rendered > :first-child { margin-top: 0; }
+        .md-rendered h1, .md-rendered h2, .md-rendered h3,
+        .md-rendered h4, .md-rendered h5, .md-rendered h6 {
+            margin: 1.1em 0 0.5em;
+            line-height: 1.35;
+        }
+        .md-rendered h1 { font-size: 1.7rem; padding-bottom: 0.3em; border-bottom: 1px solid #e2e8f0; }
+        .md-rendered h2 { font-size: 1.4rem; padding-bottom: 0.25em; border-bottom: 1px solid #e2e8f0; }
+        .md-rendered h3 { font-size: 1.2rem; }
+        .md-rendered p { margin: 0 0 0.8em; }
+        .md-rendered ul, .md-rendered ol { margin: 0 0 0.8em; padding-left: 1.6em; }
+        .md-rendered li { margin: 0.15em 0; }
+        .md-rendered a { color: #2563eb; text-decoration: none; }
+        .md-rendered a:hover { text-decoration: underline; }
+        .md-rendered img { max-width: 100%; height: auto; }
+        .md-rendered code {
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-size: 0.88em;
+            background: #f1f5f9;
+            padding: 1px 5px;
+            border-radius: 4px;
+        }
+        .md-rendered pre {
+            background: #f1f5f9;
+            padding: 12px 14px;
+            border-radius: 8px;
+            overflow: auto;
+            margin: 0 0 0.9em;
+        }
+        .md-rendered pre code { background: none; padding: 0; }
+        .md-rendered blockquote {
+            margin: 0 0 0.9em;
+            padding: 6px 12px;
+            border-left: 3px solid #cbd5e1;
+            background: #f8fafc;
+            color: #64748b;
+        }
+        .md-rendered table { width: 100%; border-collapse: collapse; margin: 0 0 0.9em; }
+        .md-rendered th, .md-rendered td { border: 1px solid #e2e8f0; padding: 6px 10px; text-align: left; }
+        .md-rendered th { background: #f8fafc; }
+        .md-rendered hr { border: 0; border-top: 1px solid #e2e8f0; margin: 18px 0; }
+        .preview-body.preview-markdown { display: block; padding: 18px 22px; overflow: auto; }
+        .zip-inline-stage .md-rendered { padding: 16px 20px; }
+        .zip-inline-md-toggle { padding: 3px 9px; font-size: 0.78rem; }

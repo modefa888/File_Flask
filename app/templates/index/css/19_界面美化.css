@@ -113,6 +113,11 @@
             transition: background .16s ease, border-color .16s ease, color .16s ease, transform .16s ease, box-shadow .16s ease;
         }
 
+        /* 主页按钮只显示图标，不显示边框 */
+        #homeBtn {
+            border: 0;
+        }
+
         .quick-btn:hover,
         .btn-select-mode:hover {
             border-color: #bfdbfe;

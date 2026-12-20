@@ -19,6 +19,8 @@ _INDEX_SCHEMA = """
     );
     CREATE INDEX IF NOT EXISTS idx_name ON index_files(name);
     CREATE INDEX IF NOT EXISTS idx_ext ON index_files(ext);
+    -- 媒体集合按大小倒序分页：让 (ext, size) 有序可读，避免每次对几十万行建临时排序表
+    CREATE INDEX IF NOT EXISTS idx_ext_size ON index_files(ext, size DESC);
     CREATE INDEX IF NOT EXISTS idx_parent ON index_files(parent_dir);
     CREATE TABLE IF NOT EXISTS index_meta (
         key TEXT PRIMARY KEY,
@@ -82,6 +84,7 @@ def _create_index_files_indexes(conn, on_step=None):
     """
     steps = (
         ("idx_ext", "ext"),
+        ("idx_ext_size", "ext + size"),
         ("idx_name", "name"),
         ("idx_parent", "parent_dir"),
         ("idx_abs_path", "abs_path（唯一）"),
@@ -96,6 +99,8 @@ def _create_index_files_indexes(conn, on_step=None):
             conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_abs_path ON index_files(abs_path)")
         elif name == "idx_ext":
             conn.execute("CREATE INDEX IF NOT EXISTS idx_ext ON index_files(ext)")
+        elif name == "idx_ext_size":
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_ext_size ON index_files(ext, size DESC)")
         elif name == "idx_name":
             conn.execute("CREATE INDEX IF NOT EXISTS idx_name ON index_files(name)")
         else:

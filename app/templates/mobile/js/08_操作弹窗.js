@@ -59,10 +59,10 @@
     if (!inMediaPage) {
       addBtn("压缩为 ZIP", "📦", "", function () { doCompress(item); });
     }
-    if (ext === "zip" || ext === "rar") {
+    if (isViewableArchiveName(item.name)) {
       addBtn("查看压缩包", "📦", "", function () { openZipViewer(item); });
     }
-    if (ext === "zip") {
+    if (isExtractableArchiveName(item.name)) {
       addBtn("解压到当前目录", "📂", "", function () { doUnzip(item); });
     }
     addBtn("属性", "ℹ️", "", function () { showProperties(item); });

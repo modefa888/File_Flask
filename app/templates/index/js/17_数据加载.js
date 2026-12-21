@@ -30,13 +30,26 @@
             if (icon) icon.className = showHidden ? 'bi bi-eye' : 'bi bi-eye-slash';
         }
 
+        // 底部提示条：当前文件夹加载耗时（请求 + 解析 + 渲染）
+        function _formatLoadDuration(ms) {
+            if (!(ms >= 0)) return '--';
+            return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(2)} s`;
+        }
+        function _setLoadDuration(val) {
+            const el = document.getElementById('loadDurationVal');
+            if (!el) return;
+            el.textContent = val == null ? '…' : (typeof val === 'number' ? _formatLoadDuration(val) : val);
+        }
+
         async function loadFiles(path, _fromFallback) {
+            const _loadT0 = performance.now();
             _closeMenus();
             _abortPendingFetch();
             updateHiddenToggleUI();
             const ctrl = new AbortController();
             _currentFetchController = ctrl;
             _setLoading(true, path);
+            _setLoadDuration(null);
             try {
                 const hiddenParam = showHidden ? '&hidden=1' : '';
                 const url = path
@@ -61,6 +74,7 @@
                         }
                     }
                     showToast('错误', data.error, 'danger');
+                    _setLoadDuration('失败');
                     // 显示错误行到表格
                     const tbody = document.getElementById('fileBody');
                     if (tbody) {
@@ -70,6 +84,7 @@
                 }
                 if (data.items == null) {
                     showToast('错误', '服务器返回数据异常', 'danger');
+                    _setLoadDuration('失败');
                     return;
                 }
                 const _prevPath = currentPath;
@@ -124,6 +139,7 @@
                 }
                 localStorage.setItem(STORAGE_KEY, currentPath);
                 applyFiltersAndSort();
+                _setLoadDuration(performance.now() - _loadT0);
                 _startSizePoll(currentPath);   // 有目录还在后台算大小 → 轮询原地补上，不整页刷新
                 document.getElementById('selectAll').checked = false;
                 document.getElementById('selectAll').indeterminate = false;
@@ -145,6 +161,7 @@
                     }
                 }
                 showToast('错误', '加载文件列表失败: ' + msg, 'danger');
+                _setLoadDuration('失败');
             }
         }
 

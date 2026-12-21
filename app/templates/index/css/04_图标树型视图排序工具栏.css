@@ -173,10 +173,17 @@
             border-radius: 4px;
         }
 
-        /* 无封面（文件夹/普通文件图标）：白色药丸角标，图标整体上移避让不重叠 */
+        /* 无封面（文件夹/普通文件图标）：角标相对卡片左上角定位，更靠左 */
+        .icon-thumb:not([data-thumb-path]) {
+            position: static;
+            overflow: visible;
+        }
+
         .icon-thumb:not([data-thumb-path]) .icon-size {
-            right: 2px;
-            bottom: 2px;
+            right: auto;
+            bottom: auto;
+            top: 8px;
+            left: 8px;
             background: #fff;
             border: 1px solid #e2e8f0;
             box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
@@ -185,8 +192,13 @@
             border-radius: 999px;
         }
 
+        /* 选择模式左上角有复选框，角标右移避让 */
+        body.select-mode .icon-thumb:not([data-thumb-path]) .icon-size {
+            left: 28px;
+        }
+
         .icon-thumb:not([data-thumb-path]) .thumb-icon {
-            transform: translateY(-7px);
+            transform: translateY(7px);
         }
 
         /* 视频徽标已占用右下角：大小角标移到左下角 */
@@ -194,6 +206,20 @@
             right: auto;
             left: 4px;
         }
+
+        /* 按文件大小分级配色：<1KB 灰 / <1MB 蓝 / <100MB 绿 / <1GB 橙 / >=1GB 红 */
+        .icon-thumb:not([data-thumb-path]) .icon-size.size-tier-xs { color: #64748b; }
+        .icon-thumb:not([data-thumb-path]) .icon-size.size-tier-sm { color: #2563eb; border-color: #bfdbfe; }
+        .icon-thumb:not([data-thumb-path]) .icon-size.size-tier-md { color: #059669; border-color: #a7f3d0; }
+        .icon-thumb:not([data-thumb-path]) .icon-size.size-tier-lg { color: #d97706; border-color: #fde68a; }
+        .icon-thumb:not([data-thumb-path]) .icon-size.size-tier-xl { color: #dc2626; border-color: #fecaca; }
+
+        /* 带封面（图片/视频深色底）：用亮色保证可读性 */
+        .icon-thumb[data-thumb-path] .icon-size.size-tier-xs { color: #e2e8f0; }
+        .icon-thumb[data-thumb-path] .icon-size.size-tier-sm { color: #93c5fd; }
+        .icon-thumb[data-thumb-path] .icon-size.size-tier-md { color: #6ee7b7; }
+        .icon-thumb[data-thumb-path] .icon-size.size-tier-lg { color: #fcd34d; }
+        .icon-thumb[data-thumb-path] .icon-size.size-tier-xl { color: #fca5a5; }
 
         .icon-item .icon-meta .icon-mtime {
             font-size: 0.92em;

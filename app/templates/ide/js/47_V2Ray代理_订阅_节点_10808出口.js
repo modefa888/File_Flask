@@ -107,6 +107,40 @@
     if (!co.error) { V2.cores = co.found || []; V2.coreInfo = co; }
     return V2.st;
   }
+
+  /* 状态签名：只关心会改变侧栏 / 大页运行态与当前节点的字段（不含流量数字 / uptime） */
+  function v2StatusSig(st) {
+    st = st || {};
+    const n = st.node || {}, inb = st.inbound || {}, c = st.core || {};
+    return [!!st.running, n.id || "", n.name || "", st.pid || 0,
+            inb.socks_port || "", inb.listen || "", !!c.ok, c.version || "", c.kind || ""].join("|");
+  }
+  /* 把最新 status 写回共享状态并同步侧栏；运行态 / 当前节点变化时顺带刷新打开着的大页，
+     这样后台自动切换节点、服务自动连接、桌面悬浮胶囊操作也会实时反映到两侧界面。 */
+  function v2ApplyStatus(st, opts) {
+    if (!st || st.error) return false;
+    const prev = V2.st || {};
+    const prevSig = V2.statusSig || v2StatusSig(prev);
+    const sig = v2StatusSig(st);
+    const prevNode = (prev.node && prev.node.id) || "";
+    const nextNode = (st.node && st.node.id) || "";
+    if (prevNode && nextNode && prevNode !== nextNode && V2.pick === prevNode) {
+      V2.pick = nextNode;                       // 后台自动切换节点：快选高亮跟着走
+    }
+    V2.st = st;
+    v2SideRender();                             // 内部会更新 V2.statusSig
+    if (opts && opts.syncView && prevSig && sig !== prevSig && v2vActive()) {
+      v2vRenderKeep([]);                        // 保留设置页正在输入的内容
+    }
+    return true;
+  }
+  /* 侧栏实时同步：定时拉最新状态（运行态 / 当前节点 / 今日流量 / 分享地址） */
+  async function v2SideSyncNow() {
+    if (document.hidden || V2.busy) return;
+    const st = await api("/api/v2ray/status").catch(() => null);
+    if (V2.busy || !st || st.error) return;     // 请求期间用户开始切换节点 / 启停：交给操作完成后的 v2Reload
+    v2ApplyStatus(st, { syncView: true });
+  }
   /* ---------- 回收站（软删除的节点） ---------- */
   function v2TrashFetch() {
     return post("/api/v2ray/nodes/trash", {}).then(r => {
@@ -137,8 +171,9 @@
     const td = $("v2Today"); if (!td) return;
     const t = (st && st.today) || {};
     const up = Number(t.up) || 0, down = Number(t.down) || 0;
-    td.innerHTML = '<span class="v2-today-k"><i class="bi bi-calendar2-range"></i>今日流量</span>' +
+    const html = '<span class="v2-today-k"><i class="bi bi-calendar2-range"></i>今日流量</span>' +
       '<span class="v2-today-v">↑ ' + esc(fmtBytes(up)) + " · ↓ " + esc(fmtBytes(down)) + "</span>";
+    if (td._sig !== html) { td._sig = html; td.innerHTML = html; }
     td.title = "今日（" + (t.day || "本地日期") + "）累计：上行 " + fmtBytes(up) +
       " / 下行 " + fmtBytes(down);
   }
@@ -308,6 +343,7 @@
      ================================================================== */
   function v2SideRender() {
     const st = V2.st || {};
+    V2.statusSig = v2StatusSig(st);             // 记录上次渲染的运行态 / 当前节点，供轮询判断变化
     const running = !!st.running;
     const badge = $("actV2Badge");
     if (badge) {
@@ -359,7 +395,7 @@
       const list = (running && st.share) ? st.share : [];
       // 默认折叠，只露一条；点下面的按钮再展开全部（侧栏空间留给节点列表）
       const shown = V2.shareOpen ? list : list.slice(0, 1);
-      sh.innerHTML = shown.map(s =>
+      const shareHtml = shown.map(s =>
         '<div class="v2-share-row"><span class="v2-share-tag">' + esc(s.label) + "</span>" +
         '<span class="v2-share-url" title="' + escA(s.url) + '">' + esc(s.url) + "</span>" +
         '<i class="bi bi-clipboard v2-share-cp" data-copy="' + escA(s.url) + '" title="复制"></i></div>'
@@ -368,6 +404,7 @@
           '<i class="bi bi-chevron-' + (V2.shareOpen ? "up" : "down") + '"></i>' +
           (V2.shareOpen ? "收起地址" : "共 " + list.length + " 个地址") + "</button>"
         : "");
+      if (sh._sig !== shareHtml) { sh._sig = shareHtml; sh.innerHTML = shareHtml; }
     }
     v2TodayPaint(st);
     const num = $("v2NodeNum");
@@ -378,31 +415,52 @@
     }
     const lst = $("v2NodeList");
     if (lst) {
+      // 只有列表内容真变了才重建 DOM：定时状态同步时保留滚动位置，避免列表反复跳动
+      const paintList = (html, sig) => {
+        if (sig === V2.sideListSig) return;
+        const top = lst.scrollTop;
+        lst.innerHTML = html;
+        lst.scrollTop = top;
+        V2.sideListSig = sig;
+      };
       if (!V2.nodes.length) {
-        lst.innerHTML = '<div class="v2v-empty" style="padding:16px 8px;font-size:11px">' +
-          '<i class="bi bi-inbox"></i>还没有节点<br>点下方「打开管理面板」添加</div>';
+        paintList('<div class="v2v-empty" style="padding:16px 8px;font-size:11px">' +
+          '<i class="bi bi-inbox"></i>还没有节点<br>点下方「打开管理面板」添加</div>', "empty");
       } else {
-        // 隐藏测速超时的节点；未测速的节点照常显示
-        const alive = V2.nodes.filter(n => !(V2.ping[n.id] && !V2.ping[n.id].ok));
+        // 隐藏测速超时的节点；未测速的节点照常显示；当前已连接的节点始终保留
+        const cid = curNodeId();
+        const alive = V2.nodes.filter(n => n.id === cid || !(V2.ping[n.id] && !V2.ping[n.id].ok));
         if (!alive.length) {
-          lst.innerHTML = '<div class="v2v-empty" style="padding:16px 8px;font-size:11px">' +
-            '<i class="bi bi-wifi-off"></i>没有可用的节点<br>所有节点测速均超时</div>';
+          paintList('<div class="v2v-empty" style="padding:16px 8px;font-size:11px">' +
+            '<i class="bi bi-wifi-off"></i>没有可用的节点<br>所有节点测速均超时</div>', "none");
         } else {
-          const cid = curNodeId(), pid = pickNodeId();
+          const pid = pickNodeId();
+          // 延迟升序，当前已连接节点始终顶置到第一条
           const sorted = alive.slice().sort((a, b) => {
+            if (a.id === cid && b.id !== cid) return -1;
+            if (b.id === cid && a.id !== cid) return 1;
             const va = (V2.ping[a.id] && V2.ping[a.id].ok) ? V2.ping[a.id].ms : 9e9;
             const vb = (V2.ping[b.id] && V2.ping[b.id].ok) ? V2.ping[b.id].ms : 9e9;
             return va - vb;
           });
-          lst.innerHTML = sorted.map(n => {
+          const sig = sorted.map(n => {
             const p = V2.ping[n.id];
-            const tag = (p && p.ok) ? '<span class="v2-tag-ping" title="延迟">' + p.ms + 'ms</span>' : "";
-            return '<div class="v2-item' + (n.id === pid ? " on" : "") + '" data-node="' + escA(n.id) + '">' +
-            '<i class="bi ' + protoIcon(n.proto) + '"></i>' +
-            '<div class="v2-it-info"><div class="v2-it-nm">' + esc(n.name || "(未命名)") + "</div>" +
-            '<div class="v2-it-sub">' + esc(n.proto || "") + " · " + esc(n.server || "") + ":" + esc(n.port || "") + "</div></div>" +
-            (n.id === cid ? '<span class="v2-tag-live">已连接</span>' : "") + tag + "</div>";
-          }).join("");
+            return [n.id, n.name || "", n.proto || "", n.server || "", n.port || "",
+                    p ? (p.ok ? "ok:" + p.ms : "bad") : "na",
+                    n.id === cid ? "1" : "0", n.id === pid ? "1" : "0"].join("\u0001");
+          }).join("\u0002");
+          if (sig !== V2.sideListSig) {
+            const html = sorted.map(n => {
+              const p = V2.ping[n.id];
+              const tag = (p && p.ok) ? '<span class="v2-tag-ping" title="延迟">' + p.ms + 'ms</span>' : "";
+              return '<div class="v2-item' + (n.id === pid ? " on" : "") + '" data-node="' + escA(n.id) + '">' +
+              '<i class="bi ' + protoIcon(n.proto) + '"></i>' +
+              '<div class="v2-it-info"><div class="v2-it-nm">' + esc(n.name || "(未命名)") + "</div>" +
+              '<div class="v2-it-sub">' + esc(n.proto || "") + " · " + esc(n.server || "") + ":" + esc(n.port || "") + "</div></div>" +
+              (n.id === cid ? '<span class="v2-tag-live">已连接</span>' : "") + tag + "</div>";
+            }).join("");
+            paintList(html, sig);
+          }
         }
       }
     }
@@ -473,14 +531,16 @@
     // 活动栏图标：点一下补一次实时刷新（面板显隐由 02_ 的通用机制驱动）
     const act = document.querySelector('.activitybar .act[data-panel="v2ray"]');
     if (act) act.addEventListener("click", () => { v2Reload(); });
-    // 侧栏「今日流量」每 60 秒补拉一次状态：服务端持续采样落库，不必等手动刷新
-    setInterval(async () => {
-      if (document.hidden || V2.busy) return;
-      const st = await api("/api/v2ray/status").catch(() => null);
-      if (!st || st.error) return;
-      V2.st = st;
-      v2TodayPaint(st);                // 只更新流量数字，节点列表滚动位置保持不变
-    }, 60000);
+    // 侧栏实时同步：每 3 秒拉一次状态（运行态 / 当前节点 / 今日流量 / 分享地址），
+    // 与右侧大页共用同一份数据；后台自动切换节点 / 自动连接也会实时反映到两侧界面
+    const v2SideTick = async () => {
+      await v2SideSyncNow();
+      V2.sideTimer = setTimeout(v2SideTick, 3000);
+    };
+    V2.sideTimer = setTimeout(v2SideTick, 3000);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) v2SideSyncNow();
+    });
     v2FetchAll().then(v2SideRender).catch(() => {});
   })();
 
@@ -1756,7 +1816,8 @@
       String(n.name || "").toLowerCase().includes(kw) || String(n.server || "").toLowerCase().includes(kw));
     if (V2.nodeTab.indexOf("sub:") === 0) list = list.filter(n => n.sub_id === V2.nodeTab.slice(4));
     else if (V2.nodeTab.indexOf("grp:") === 0) list = list.filter(n => (n.grp || "").trim() === V2.nodeTab.slice(4));
-    if (hideF) list = list.filter(n => !(V2.ping[n.id] && !V2.ping[n.id].ok));   // 隐藏超时节点
+    const cid = curNodeId();
+    if (hideF) list = list.filter(n => n.id === cid || !(V2.ping[n.id] && !V2.ping[n.id].ok));   // 隐藏超时节点（当前已连接节点保留）
     if (V2.sortDl) list = list.slice().sort((a, b) => {   // 按下载测速降序，没测过 / 测失败的排最后
       const va = V2.dl[a.id] !== undefined ? V2.dl[a.id] : -1;
       const vb = V2.dl[b.id] !== undefined ? V2.dl[b.id] : -1;
@@ -1768,7 +1829,6 @@
       return va - vb;
     });
     // 当前已连接的节点始终排到第一条（连接后 v2Reload 重绘即生效）
-    const cid = curNodeId();
     if (cid) {
       const i = list.findIndex(n => n.id === cid);
       if (i > 0) list.unshift(list.splice(i, 1)[0]);
@@ -3050,6 +3110,7 @@
         // 后端返回完整 status（含最新 settings）：同步进本地缓存，按钮 on 态立即切换
         if (r.settings) V2.st = r;
         toast(next ? "已开启节点失效自动切换（后端后台守护，关掉网页也生效）" : "已关闭节点失效自动切换", next ? "ok" : "info");
+        v2SideRender();
         if (v2vActive()) v2vRender();
         break;
       }
@@ -3077,6 +3138,7 @@
         if (r.error) return toast(r.error, "err");
         V2.traffic = r.traffic || null;
         if (v2vActive()) v2vRender();
+        v2SideSyncNow().catch(() => {});    // 侧栏今日流量同步归零
         toast("流量统计已清零", "ok");
         break;
       }

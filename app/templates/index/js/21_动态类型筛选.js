@@ -46,6 +46,7 @@
             const el = document.getElementById('bottomTypeStats');
             if (!el) return;
             const icons = { '图片': 'bi-file-earmark-image', '视频': 'bi-file-earmark-play', '音频': 'bi-file-earmark-music', '文档': 'bi-file-earmark-text', '压缩包': 'bi-file-earmark-zip' };
+            const colors = { '图片': 'bs-cat-image', '视频': 'bs-cat-video', '音频': 'bs-cat-audio', '文档': 'bs-cat-doc', '压缩包': 'bs-cat-zip' };
             const counts = {};
             const sizes = {};
             for (const it of items) {
@@ -60,6 +61,6 @@
             // 只显示数量大于 0 的分类，避免信息条拥挤；同时显示该分类总大小
             el.innerHTML = Object.keys(_EXT_CATEGORIES)
                 .filter(cat => counts[cat])
-                .map(cat => `&nbsp;·&nbsp; <i class="bi ${icons[cat]}" title="${cat}文件数 / 总大小"></i> ${cat} <span>${counts[cat]}</span> <span class="text-secondary">(${formatSize(sizes[cat])})</span>`)
+                .map(cat => `&nbsp;·&nbsp; <span class="bs-item ${colors[cat]}"><i class="bi ${icons[cat]}" title="${cat}文件数 / 总大小"></i> ${cat} <span>${counts[cat]}</span> <span class="bs-cat-size">(${formatSize(sizes[cat])})</span></span>`)
                 .join('');
         }

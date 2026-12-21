@@ -310,7 +310,7 @@ const SETTINGS_PATH = "\u0000settings";   // 设置页虚拟路径（不与真�
       '<input type="text" name="pwd-decoy-password" tabindex="-1" autocomplete="off" data-lpignore="true" data-1p-ignore data-form-type="other">' +
     '</div>' +
     '<div class="set-layout">' +
-      '<div class="set-nav"><h1>设置</h1><input class="set-search" type="search" name="ide-settings-filter" placeholder="搜索设置项" autocomplete="off" spellcheck="false" data-lpignore="true" data-1p-ignore>' +
+      '<div class="set-nav"><input class="set-search" type="search" name="ide-settings-filter" placeholder="搜索设置项" autocomplete="off" spellcheck="false" data-lpignore="true" data-1p-ignore>' +
         '<div class="set-navitem" data-sec="sec-appearance"><i class="bi bi-palette"></i>外观</div>' +
         '<div class="set-navitem" data-sec="sec-files"><i class="bi bi-folder2"></i>文件</div>' +
         '<div class="set-navitem" data-sec="sec-keys"><i class="bi bi-keyboard"></i>快捷键</div>' +

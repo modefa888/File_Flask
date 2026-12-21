@@ -10,7 +10,7 @@
             let cur = null, timer = null;
             let mouseX = 0, mouseY = 0, followMouse = false;
 
-            // 媒体集合面板内的提示跟随鼠标位置显示
+            // 提示跟随鼠标位置显示，贴边时自动翻转/夹取
             function placeByMouse() {
                 tip.classList.add('show');
                 const tr = tip.getBoundingClientRect();
@@ -45,22 +45,8 @@
                 if (el.dataset.tipText === undefined) el.dataset.tipText = text;
                 el.removeAttribute('title');
                 tip.textContent = text;
-                const inMediaPanel = !!(el.closest && el.closest('.media-viz-panel, .media-card-menu, .media-settings-modal'));
-                if (inMediaPanel) {
-                    followMouse = true;
-                    placeByMouse();
-                    return;
-                }
-                followMouse = false;
-                tip.classList.add('show');
-                // 默认显示在元素下方，贴边时自动翻转/夹取
-                const r = el.getBoundingClientRect(), tr = tip.getBoundingClientRect();
-                const vw = document.documentElement.clientWidth, vh = document.documentElement.clientHeight;
-                let left = Math.max(6, Math.min(r.left + Math.min(6, r.width / 2), vw - tr.width - 6));
-                let top = r.bottom + 8;
-                if (top + tr.height > vh - 6) top = Math.max(6, r.top - tr.height - 8);
-                tip.style.left = Math.round(left) + 'px';
-                tip.style.top = Math.round(top) + 'px';
+                followMouse = true;
+                placeByMouse();
             }
 
             document.addEventListener('mousemove', (e) => {

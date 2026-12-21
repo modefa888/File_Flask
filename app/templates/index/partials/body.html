@@ -220,11 +220,13 @@
         </div>
         <div class="mt-2 text-muted small d-flex justify-content-between align-items-center">
             <span class="d-flex align-items-center gap-3">
-                <span class="bottom-stats"><i class="bi bi-file-earmark"></i> <span id="bottomFiles">0</span>
-                    &nbsp;·&nbsp; <i class="bi bi-folder"></i> <span id="bottomDirs">0</span>
-                    &nbsp;·&nbsp; <i class="bi bi-hdd"></i> 总大小 <span id="bottomSize">--</span>
+                <span class="bottom-stats">
+                    <span class="bs-item bs-files"><i class="bi bi-file-earmark"></i> <span id="bottomFiles">0</span></span>
+                    &nbsp;·&nbsp; <span class="bs-item bs-dirs"><i class="bi bi-folder"></i> <span id="bottomDirs">0</span></span>
+                    &nbsp;·&nbsp; <span class="bs-item bs-size"><i class="bi bi-hdd"></i> 总大小 <span id="bottomSize">--</span></span>
                     <span id="bottomTypeStats"></span></span>
-                <span id="selectedCount">已选 0 个</span>
+                <span id="loadDuration" class="bs-item bs-duration" title="当前文件夹从发起请求到列表渲染完成的耗时"><i class="bi bi-stopwatch"></i> 加载时长 <span id="loadDurationVal">--</span></span>
+                <span id="selectedCount" class="bs-item bs-selected">已选 0 个</span>
             </span>
         </div>
     </div>

@@ -356,6 +356,43 @@
             background: linear-gradient(180deg, #fff, #fbfcfe);
         }
 
+        /* 底部统计条：按数据类型使用不同颜色，便于快速区分 */
+        body > .container-fluid.px-4 > .mt-2 .bs-item {
+            display: inline-flex;
+            align-items: center;
+            gap: 3px;
+            font-weight: 600;
+        }
+        body > .container-fluid.px-4 > .mt-2 .bs-cat-size {
+            font-weight: 400;
+            opacity: .72;
+        }
+        body > .container-fluid.px-4 > .mt-2 .bs-files   { color: #2563eb; }  /* 文件：蓝 */
+        body > .container-fluid.px-4 > .mt-2 .bs-dirs    { color: #d97706; }  /* 目录：橙黄 */
+        body > .container-fluid.px-4 > .mt-2 .bs-size    { color: #0f766e; }  /* 总大小：青绿 */
+        body > .container-fluid.px-4 > .mt-2 .bs-cat-image { color: #db2777; } /* 图片：玫红 */
+        body > .container-fluid.px-4 > .mt-2 .bs-cat-video { color: #dc2626; } /* 视频：红 */
+        body > .container-fluid.px-4 > .mt-2 .bs-cat-audio { color: #7c3aed; } /* 音频：紫 */
+        body > .container-fluid.px-4 > .mt-2 .bs-cat-doc   { color: #1d4ed8; } /* 文档：深蓝 */
+        body > .container-fluid.px-4 > .mt-2 .bs-cat-zip   { color: #ea580c; } /* 压缩包：橙 */
+        body > .container-fluid.px-4 > .mt-2 .bs-duration  { color: #059669; } /* 加载时长：绿 */
+        body > .container-fluid.px-4 > .mt-2 .bs-selected  { color: #6d28d9; } /* 已选：紫 */
+
+        /* 顶栏右侧快捷图标：按功能使用不同颜色，悬停/激活时保留图标本色 */
+        .navbar .btn-icon-only#favPanelBtn > i      { color: #eab308; } /* 收藏：金黄 */
+        .navbar .btn-icon-only#vaultBtn > i         { color: #7c3aed; } /* 保险箱：紫 */
+        .navbar .btn-icon-only#mediaPanelBtn > i    { color: #db2777; } /* 媒体集合：玫红 */
+        .navbar .btn-icon-only#sharePanelBtn > i    { color: #2563eb; } /* 分享：蓝 */
+        .navbar .btn-icon-only#uploadRecordsBtn > i { color: #0891b2; } /* 上传记录：青 */
+        .navbar .btn-icon-only#dupPanelBtn > i      { color: #d97706; } /* 文件去重：橙 */
+        .navbar .btn-icon-only#dcmpPanelBtn > i     { color: #0f766e; } /* 目录对比：青绿 */
+        .navbar .btn-icon-only#verPanelBtn > i      { color: #4f46e5; } /* 版本历史：靛蓝 */
+        .navbar .btn-icon-only#deleteHistoryBtn > i { color: #dc2626; } /* 删除历史：红 */
+        .navbar .btn-icon-only#refreshBtn > i       { color: #059669; } /* 刷新：绿 */
+        .navbar .btn-icon-only#workbuddyBtn > i     { color: #ca8a04; } /* 签到/积分：金 */
+        .navbar .btn-icon-only#userMenuBtn > i      { color: #475467; } /* 账户：保持中性灰 */
+        .navbar .btn-icon-only:hover > i            { filter: brightness(.88); }
+
         @media (min-width: 992px) {
             .filter-input-wrap {
                 width: 150px;

@@ -1,4 +1,14 @@
         // ========== 图标视图 ==========
+        // 大小分级（按字节）：<1KB / <1MB / <100MB / <1GB / >=1GB
+        function _sizeTierClass(bytes) {
+            const b = Number(bytes || 0);
+            if (b >= 1024 * 1024 * 1024) return 'size-tier-xl';
+            if (b >= 100 * 1024 * 1024) return 'size-tier-lg';
+            if (b >= 1024 * 1024) return 'size-tier-md';
+            if (b >= 1024) return 'size-tier-sm';
+            return 'size-tier-xs';
+        }
+
         function renderIconView(items) {
             const grid = document.getElementById('iconGrid');
             if (grid) {
@@ -22,7 +32,7 @@
                 const sizeStr = item.size_str || '-';
                 const sizeText = item.is_dir ? (sizeStr !== '-' ? sizeStr : '') : sizeStr;
                 const itemClass = (isSelected ? 'selected ' : '') + ((previewable || isZip) ? 'clickable ' : '') + iconSize + ' ';
-                const nameTitle = (previewable || isZip) ? '点击查看' : '';
+                const nameTitle = _escAttr(item.name || '') + ((previewable || isZip) ? '（点击查看）' : '');
                 const hiddenMark = String(item.name || '').startsWith('.')
                     ? '<span class="hidden-mark" title="隐藏文件（以 . 开头）"><i class="bi bi-eye-slash"></i></span>'
                     : '';
@@ -31,7 +41,8 @@
                 const iconHtml = fileIconHtml(item);
                 // 缩略图：图片/视频显示缩略图，其余显示图标；大小角标挂在图标右下角（视频徽标占用右下角时移到左下角）
                 const thumbPath = isImage || isVideo ? absPath : null;
-                const thumbInner = `<span class="thumb-icon">${iconHtml}</span>${isVideo ? `<span class="thumb-badge">${ext.toUpperCase()}</span>` : ''}${sizeText ? `<span class="icon-size${isVideo ? ' icon-size--flip' : ''}">${sizeText}</span>` : ''}`;
+                const sizeTier = sizeText ? _sizeTierClass(item.size) : '';
+                const thumbInner = `<span class="thumb-icon">${iconHtml}</span>${isVideo ? `<span class="thumb-badge">${ext.toUpperCase()}</span>` : ''}${sizeText ? `<span class="icon-size${isVideo ? ' icon-size--flip' : ''} ${sizeTier}">${sizeText}</span>` : ''}`;
                 const thumbTag = thumbPath
                     ? `<div class="icon-thumb" data-thumb-path="${thumbPath}" data-thumb-type="${isImage ? 'image' : 'video'}">${thumbInner}</div>`
                     : `<div class="icon-thumb">${thumbInner}</div>`;

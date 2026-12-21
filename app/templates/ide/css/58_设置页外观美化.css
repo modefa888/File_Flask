@@ -195,3 +195,21 @@ html.ui-font-custom :where(
 :where(html.theme-light) #sec-appearance .app-preview-badge.on {
   color: #1a7f4b; background: #e6f6ec; border-color: #a9dcbf;
 }
+
+/* ---------- 设置侧栏菜单图标：按分区使用不同颜色 ---------- */
+.set-nav .set-navitem > i { font-size: 1rem; width: 1.15em; text-align: center; }
+.set-nav .set-navitem[data-sec="sec-appearance"] > i  { color: #eab308; } /* 外观：金黄 */
+.set-nav .set-navitem[data-sec="sec-files"] > i       { color: #f59e0b; } /* 文件：橙 */
+.set-nav .set-navitem[data-sec="sec-keys"] > i        { color: #3b82f6; } /* 快捷键：蓝 */
+.set-nav .set-navitem[data-sec="sec-data"] > i        { color: #0891b2; } /* 数据：青 */
+.set-nav .set-navitem[data-sec="sec-ai"] > i          { color: #a855f7; } /* AI 助手：紫 */
+.set-nav .set-navitem[data-sec="sec-sysai"] > i       { color: #6366f1; } /* 系统 AI：靛蓝 */
+.set-nav .set-navitem[data-sec="sec-channels"] > i    { color: #14b8a6; } /* 通知渠道：青绿 */
+.set-nav .set-navitem[data-sec="sec-notify"] > i      { color: #ec4899; } /* AI 通知：玫红 */
+.set-nav .set-navitem[data-sec="sec-cron-notify"] > i { color: #ef4444; } /* 定时任务通知：红 */
+.set-nav .set-navitem[data-sec="sec-dl-notify"] > i   { color: #10b981; } /* 下载通知：绿 */
+.set-nav .set-navitem[data-sec="sec-git-creds"] > i   { color: #f97316; } /* Git 认证：橙红 */
+.set-nav .set-navitem[data-sec="sec-network"] > i     { color: #06b6d4; } /* 网络/代理：天蓝 */
+.set-nav .set-navitem[data-sec="sec-cmdguard"] > i    { color: #8b5cf6; } /* 命令安全：紫 */
+.set-nav .set-navitem[data-sec="sec-chat"] > i        { color: #2563eb; } /* 对话：深蓝 */
+.set-nav .set-navitem[data-sec="sec-hints"] > i       { color: #0d9488; } /* 文件说明：青 */

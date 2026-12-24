@@ -213,3 +213,6 @@ html.ui-font-custom :where(
 .set-nav .set-navitem[data-sec="sec-cmdguard"] > i    { color: #8b5cf6; } /* 命令安全：紫 */
 .set-nav .set-navitem[data-sec="sec-chat"] > i        { color: #2563eb; } /* 对话：深蓝 */
 .set-nav .set-navitem[data-sec="sec-hints"] > i       { color: #0d9488; } /* 文件说明：青 */
+
+/* ---------- 隐藏各设置分区内容区的大标题（外观 / 文件 / 通知 …），左侧导航已标明分区名 ---------- */
+.set-content h2 { display: none !important; }

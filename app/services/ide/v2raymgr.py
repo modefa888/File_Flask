@@ -22,9 +22,11 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import gzip
+import ipaddress
 import json
 import os
 import re
+import shutil
 import signal
 import socket
 import subprocess
@@ -382,6 +384,112 @@ def pick_core(st: dict) -> str:
     return v2raycfg.find_core(manual, prefer=kind)
 
 
+# 新版 Xray（26.10.21 起）禁止「VLESS 无 TLS 也无其它加密」且服务器为公网 IP 的出站：
+#   infra/conf: vless without TLS or other encryption is prohibited unless
+#   the server address is a private IP or domain
+# 这类节点在新版 Xray 下起不来，但 sing-box 仍支持；本机有 sing-box 时自动改用 sing-box。
+_PLAIN_VLESS_ERR = "vless without TLS"
+_XRAY_PLAIN_VLESS_CACHE = {}       # (path, mtime, size) -> 该内核是否拒绝此类出站
+
+
+def _is_public_ip(host: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(str(host or "").strip())
+    except ValueError:
+        return False
+    return bool(ip.is_global)
+
+
+def _node_plain_vless_public(node: dict) -> bool:
+    """节点是否是「VLESS + 无 TLS/REALITY + 服务器为公网 IP」——新版 Xray 拒绝的组合。"""
+    if str(node.get("proto") or "").lower() != "vless":
+        return False
+    sec = str(node.get("tls") or "none").lower()
+    if sec in ("tls", "reality"):
+        return False
+    return _is_public_ip(node.get("server"))
+
+
+def _core_rejects_plain_vless(core: str) -> bool:
+    """该内核是否会拒绝「VLESS 无 TLS 公网 IP」出站（按内核二进制缓存探测结果）。"""
+    if not core or v2raycfg.core_kind(core) == "sing-box":
+        return False
+    try:
+        stt = os.stat(core)
+        key = (core, stt.st_mtime, stt.st_size)
+    except OSError:
+        return False
+    hit = _XRAY_PLAIN_VLESS_CACHE.get(key)
+    if hit is not None:
+        return hit
+    reject = False
+    tmp = os.path.join(_DIR, "_probe-vless.json")
+    cfg = {
+        "log": {"loglevel": "warning"},
+        "inbounds": [{"tag": "socks", "listen": "127.0.0.1", "port": 10808,
+                      "protocol": "socks", "settings": {"auth": "noauth"}}],
+        "outbounds": [v2raycfg.build_outbound({
+            "proto": "vless", "server": "1.1.1.1", "port": 443,
+            "uuid": "00000000-0000-0000-0000-000000000000", "tls": "none", "net": "tcp",
+        }, core)],
+    }
+    try:
+        os.makedirs(_DIR, exist_ok=True)
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(cfg, f)
+        reject = _PLAIN_VLESS_ERR in _validate_config(core, tmp)
+    except OSError:
+        reject = False
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+    _XRAY_PLAIN_VLESS_CACHE[key] = reject
+    return reject
+
+
+def _find_singbox_core(st: dict, exclude: str = "") -> str:
+    """找一个可用的 sing-box 内核（手动指定 / 多版本目录 / 自带目录 / PATH）。"""
+    cands = []
+    manual = str(st.get(core_path_key("sing-box")) or "").strip()
+    if manual:
+        cands.append(manual)
+    for v in installed_versions("sing-box"):
+        if v.get("ok"):
+            cands.append(v.get("path") or "")
+    cands.append(os.path.join(_CORE_DIR, "sing-box"))
+    w = shutil.which("sing-box")
+    if w:
+        cands.append(w)
+    for p in cands:
+        p = str(p or "")
+        if not p or p == exclude or not os.path.isfile(p) or not os.access(p, os.X_OK):
+            continue
+        if v2raycfg.core_kind(p) == "sing-box" and v2raycfg.core_version(p):
+            return p
+    return ""
+
+
+def core_for_node(st: dict, node: dict) -> str:
+    """给节点挑一个能跑它的内核。
+
+    默认用 pick_core()；但节点若是「VLESS 无 TLS/加密 + 公网 IP」，当前 Xray
+    内核会拒绝它、而本机又装了 sing-box 时，自动改用 sing-box。
+    """
+    core = pick_core(st)
+    if not core or not _node_plain_vless_public(node):
+        return core
+    if not _core_rejects_plain_vless(core):
+        return core
+    sb = _find_singbox_core(st, exclude=core)
+    if sb:
+        _log.info("节点 %s 为 VLESS 无 TLS 且服务器是公网 IP，当前内核会拒绝，自动改用 sing-box：%s",
+                  node.get("name") or node.get("id") or "", sb)
+        return sb
+    return core
+
+
 def _gen_creds(st: dict) -> None:
     """补齐缺失的 SOCKS5 用户名 / 密码：明文进 st，落库（密码加密保存）。"""
     import secrets
@@ -504,6 +612,7 @@ def start(node_id: str, auto_probe: bool = True) -> dict:
                         (port, detail)}
 
         _ensure_dir()
+        core = core_for_node(st, node)
         kind = v2raycfg.core_kind(core)
         # 共用内核：把已启用的本地服务端节点并入同一份配置 / 同一个内核进程
         main_ports = {port, int(st.get("http_port") or 0),
@@ -516,6 +625,20 @@ def start(node_id: str, auto_probe: bool = True) -> dict:
             return {"error": "生成配置失败：%s" % e}
 
         err = _write_and_validate(core, cfg)
+        if err and kind != "sing-box" and _PLAIN_VLESS_ERR in err:
+            # 兜底：探测缓存万一没命中（内核刚升级等），实际校验报了这个错也一样改走 sing-box
+            sb = _find_singbox_core(st, exclude=core)
+            if sb:
+                core, kind = sb, "sing-box"
+                opts["core_path"] = core
+                opts["local_nodes"] = []
+                _log.warning("节点 %s 不被当前 Xray 内核接受（VLESS 无 TLS 公网 IP），改为用 sing-box 启动",
+                             node.get("name") or node.get("id") or "")
+                try:
+                    cfg = v2raycfg.build_config(node, opts)
+                    err = _write_and_validate(core, cfg)
+                except ValueError as e:
+                    return {"error": "生成配置失败：%s" % e}
         if err and kind == "sing-box" and "experimental" in cfg:
             # 个别 sing-box 版本没有 clash_api（或字段改名）→ 去掉统计段再试一次，
             # 「代理能用」比「有实时网速」重要
@@ -524,6 +647,11 @@ def start(node_id: str, auto_probe: bool = True) -> dict:
             if not err:
                 _log.warning("当前 sing-box 不支持 clash_api 统计接口，已关闭实时网速采样")
         if err:
+            if _PLAIN_VLESS_ERR in err:
+                return {"error": ("该节点是 VLESS（无 TLS / 加密）且服务器地址是公网 IP %s，"
+                                  "当前 Xray 内核已禁止这类出站。\n"
+                                  "请改选带 TLS / REALITY 的节点，或安装 sing-box 内核后重试。")
+                        % node.get("server")}
             return {"error": err}
 
         _stop_locked()
@@ -659,34 +787,59 @@ def _probe_port() -> int:
     raise OSError("无法分配探测用端口")
 
 
+def _wait_temp_ready(proc, port: int, timeout: float = 2.0) -> bool:
+    """等临时内核的 SOCKS 入站开始监听（比固定 sleep 0.9s 更快也更稳）。
+    返回 False 表示进程已退出或超时未监听。"""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if proc.poll() is not None:
+            return False
+        s = None
+        try:
+            s = socket.create_connection(("127.0.0.1", port), timeout=0.15)
+            return True
+        except OSError:
+            time.sleep(0.03)
+        finally:
+            if s is not None:
+                try:
+                    s.close()
+                except OSError:
+                    pass
+    return False
+
+
 def _temp_instance(node: dict) -> dict:
     """为节点起一个临时独立内核实例（回环端口、独立配置文件、无认证/HTTP/统计API）。
     成功返回 {"proc", "port", "cfg"}，失败返回 {"error"}。调用方在 finally 里调 _temp_cleanup。"""
     st = _settings()
-    core = pick_core(st)
+    core = core_for_node(st, node)
     if not core:
         return {"error": "没有找到可用的 Xray / V2Ray / sing-box 内核，请先安装或手动指定路径"}
     port = _probe_port()
     cfg_path = os.path.join(_DIR, "probe-%d.json" % port)
+    ti = {"proc": None, "cfg": cfg_path, "port": port}   # 提前建好，任何一步失败都能统一清理
     try:
         try:
             cfg = v2raycfg.build_config(node, dict(st, core_path=core, socks_port=port,
                                                    socks_listen="127.0.0.1", http_port=0,
                                                    api_port=0, socks_user="", socks_pass=""))
         except ValueError as e:
+            _temp_cleanup(ti)
             return {"error": "生成配置失败：%s" % e}
         with open(cfg_path, "w", encoding="utf-8") as f:
             json.dump(cfg, f, ensure_ascii=False)
         proc = subprocess.Popen([core, "run", "-c", cfg_path], cwd=_DIR,
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL, start_new_session=True)
-        time.sleep(0.9)                 # 等内核完成启动
-        if proc.poll() is not None:
-            _temp_cleanup({"proc": proc, "cfg": cfg_path, "port": port})
-            return {"error": "内核启动失败（退出码 %s）" % proc.returncode}
-        return {"proc": proc, "port": port, "cfg": cfg_path}
+        ti["proc"] = proc
+        if not _wait_temp_ready(proc, port):
+            code = proc.poll()
+            _temp_cleanup(ti)
+            return {"error": "内核启动失败（退出码 %s）" % code if code is not None else "内核启动超时"}
+        return ti
     except Exception:                   # noqa: BLE001
-        _temp_cleanup({"proc": proc, "cfg": cfg_path, "port": port})
+        _temp_cleanup(ti)
         raise
 
 
@@ -696,7 +849,7 @@ def _temp_cleanup(ti: dict) -> None:
     if proc is not None and proc.poll() is None:
         try:
             proc.kill()
-            proc.wait(timeout=3)
+            proc.wait(timeout=1.5)
         except Exception:               # noqa: BLE001
             pass
     try:
@@ -719,7 +872,9 @@ def real_ping(node_id: str, timeout: float = 8.0) -> dict:
     if ti.get("error"):
         return {"ok": False, "error": ti["error"]}
     try:
-        opener = proxyutil.build_opener(proxy="socks5://127.0.0.1:%d" % ti["port"])
+        # 必须用 socks5h://：域名交给代理内核远端解析。用 socks5:// 会先在本机解析
+        # www.gstatic.com，DNS 被污染 / 解析失败时所有节点都会被误判超时。
+        opener = proxyutil.build_opener(proxy="socks5h://127.0.0.1:%d" % ti["port"])
         req = urllib.request.Request("http://www.gstatic.com/generate_204",
                                      headers={"User-Agent": "FileFlask-V2Ray/1.0"})
         t0 = time.time()
@@ -866,6 +1021,11 @@ def status() -> dict:
             if sp and _pid_alive(sp):
                 pid = sp
         running = bool(pid)
+        if running:
+            # 运行中的可能是按节点自动切换后的内核（例如 sing-box 兜底），以实际进程为准
+            rc = str(_meta.get("core") or _read_state().get("core") or "").strip()
+            if rc and os.path.isfile(rc):
+                core = rc
         port = int(st.get("socks_port") or 10808)
         listen = st.get("socks_listen") or "0.0.0.0"
         node = v2raydb.get_node(_meta.get("node_id")) if _meta.get("node_id") else None

@@ -4,6 +4,7 @@
 - overview()    → 系统总体占用（CPU / 内存 / 磁盘 / 网络）+ 分组统计 + 健康概述
 - processes()   → 进程列表（排序 / 关键字过滤 / 是否可结束）
 - ports()       → 监听中的端口（复用 portinfo，结果带 3 秒缓存）
+- reclaim_memory() → 内存回收（服务 gc + malloc_trim + 刷盘；root 时清空 Linux 页面缓存）
 - kill_pid()    → 结束指定进程（先 SIGTERM，3 秒后仍未退出再 SIGKILL）
 
 采集方式：后台采样线程每 2 秒刷新一次快照。psutil 的 cpu_percent 需要「两次采样求差」
@@ -14,6 +15,7 @@
 且拒绝 pid<=1、本服务自身进程、本服务的祖先进程、以及不属于当前用户的进程。
 """
 import os
+import subprocess
 import threading
 import time
 
@@ -40,8 +42,18 @@ _THREAD = None
 _SNAP = None                                          # {"t":..., "procs":[...], "ov":{...}}
 _DISK_CACHE = {"t": 0.0, "parts": []}
 _PORT_CACHE = {"t": 0.0, "rows": []}
-_NET_LAST = {"t": 0.0, "sent": 0, "recv": 0}
+_NET_LAST = {"t": 0.0, "sent": 0, "recv": 0, "ifaces": ()}
+_LOCAL_IFACE_PREFIXES = ("docker", "br-", "veth", "virbr", "vmnet", "vboxnet")
 _PROTECT = {1, _APP_PID}                              # 禁止结束：系统关键进程 + 本服务及其祖先进程
+# 桌面/系统关键进程（按进程名兜底保护，避免一键优化把桌面外壳或系统守护进程结束）
+_PROTECT_NAMES = {
+    "systemd", "init", "dbus-daemon", "dbus-broker", "gnome-shell", "gnome-session-binary",
+    "xorg", "xwayland", "mutter", "kwin_x11", "kwin_wayland", "plasmashell", "ksmserver",
+    "mate-session", "cinnamon", "cinnamon-session", "xfce4-session", "lxsession", "sway", "weston",
+    "pipewire", "wireplumber", "pulseaudio", "networkmanager", "sshd", "sudo", "login",
+    "gdm", "gdm3", "sddm", "lightdm", "polkitd", "upowerd", "udisksd", "wpa_supplicant",
+    "cron", "cronie", "rsyslogd", "avahi-daemon", "snapd",
+}
 _CPU_LAST = {"t": 0.0, "times": None}                 # 整机 CPU：自己用 cpu_times 求差（比 cpu_percent 的内部缓存可控）
 
 if psutil is not None:                                # 预热一次，让第一次采样有基准值
@@ -146,6 +158,43 @@ def _my_name() -> str:
         return psutil.Process().username()
     except Exception:
         return ""
+
+
+def _external_ifaces() -> list:
+    """返回「面向互联网」的网卡名：只取默认路由出口，排除 lo 与容器/虚拟机虚拟网卡。
+
+    Linux 下以 /proc/net/route 的默认路由（Destination=0.0.0.0）为准；
+    非 Linux 或读不到路由表时，退化为「已启用且不是 回环 / docker / br- / veth / virbr / vmnet / vboxnet」的网卡。
+    """
+    names = []
+    try:
+        with open("/proc/net/route", "r", encoding="utf-8", errors="replace") as f:
+            for line in f.readlines()[1:]:
+                parts = line.split()
+                if len(parts) < 4:
+                    continue
+                iface, dest, flags = parts[0], parts[1], parts[3]
+                if iface == "lo" or dest != "00000000":
+                    continue
+                try:
+                    if not (int(flags, 16) & 0x1):           # RTF_UP
+                        continue
+                except ValueError:
+                    continue
+                if iface not in names:
+                    names.append(iface)
+    except OSError:
+        pass
+    if names:
+        return names
+    try:
+        for name, st in (psutil.net_if_stats() or {}).items():
+            if not st.isup or name == "lo" or name.startswith(_LOCAL_IFACE_PREFIXES):
+                continue
+            names.append(name)
+    except Exception:
+        pass
+    return names
 
 
 def _sample_procs() -> list:
@@ -331,16 +380,24 @@ def _sample() -> dict:
          "percent": round(int(vm.available) * 100.0 / total_mem, 1)},
     ]
 
-    # 网络：用两次采样的字节数差算实时速率
-    net = {"up": 0.0, "down": 0.0, "sent": 0, "recv": 0}
+    # 网络：只统计默认出口网卡（面向互联网），排除回环与容器 / 虚拟机等虚拟网卡
+    net = {"up": 0.0, "down": 0.0, "sent": 0, "recv": 0, "iface": ""}
     try:
-        io = psutil.net_io_counters()
+        per = psutil.net_io_counters(pernic=True) or {}
+        picked = [n for n in _external_ifaces() if n in per]
+        if not picked:                                 # 读不到路由表 / 网卡名对不上时退回全部网卡
+            picked = list(per.keys())
+        sent = sum(int(per[n].bytes_sent) for n in picked)
+        recv = sum(int(per[n].bytes_recv) for n in picked)
+        if picked:
+            net["iface"] = ", ".join(picked)
+        same = tuple(picked) == tuple(_NET_LAST.get("ifaces") or ())
         dt = now - _NET_LAST["t"] if _NET_LAST["t"] else 0
-        if dt > 0.05:
-            net["up"] = max(0.0, (io.bytes_sent - _NET_LAST["sent"]) / dt)
-            net["down"] = max(0.0, (io.bytes_recv - _NET_LAST["recv"]) / dt)
-        net["sent"], net["recv"] = int(io.bytes_sent), int(io.bytes_recv)
-        _NET_LAST.update({"t": now, "sent": int(io.bytes_sent), "recv": int(io.bytes_recv)})
+        if dt > 0.05 and same:                         # 切换网卡后这一拍只重建基准，避免跨网卡差值误算
+            net["up"] = max(0.0, (sent - _NET_LAST["sent"]) / dt)
+            net["down"] = max(0.0, (recv - _NET_LAST["recv"]) / dt)
+        net["sent"], net["recv"] = sent, recv
+        _NET_LAST.update({"t": now, "sent": sent, "recv": recv, "ifaces": tuple(picked)})
     except Exception:
         pass
 
@@ -464,6 +521,14 @@ def _can_kill(pid: int) -> tuple:
     if pid in _PROTECT:
         return False, "拒绝操作：这是启动本服务的进程链上的进程"
     try:
+        pname = (psutil.Process(pid).name() or "").lower()
+        if pname in _PROTECT_NAMES:
+            return False, "拒绝操作：这是桌面/系统关键进程，不能结束"
+    except psutil.NoSuchProcess:
+        return False, "进程已不存在"
+    except Exception:
+        pass
+    try:
         user = psutil.Process(pid).username()
     except psutil.NoSuchProcess:
         return False, "进程已不存在"
@@ -529,6 +594,65 @@ def ports() -> dict:
         _PORT_CACHE["t"] = now
         _PORT_CACHE["rows"] = rows
     return {"ports": rows, "count": len(rows)}
+
+
+def reclaim_memory() -> dict:
+    """尽力回收可释放内存（不结束任何进程，也不需要 root）：
+
+    1) 触发本服务 Python 垃圾回收，并用 glibc 的 malloc_trim(0) 把空闲堆内存归还系统；
+    2) sync 刷盘，减少脏页占用；
+    3) 仅当以 root 运行时，才尝试写 /proc/sys/vm/drop_caches 清空页面缓存（失败静默跳过）。
+
+    返回前后内存快照与释放量（used 减少或 available 增加），用于前端展示优化效果。
+    """
+    if psutil is None:
+        return {"error": "未安装 psutil，无法采集内存"}
+
+    def _mem():
+        vm = psutil.virtual_memory()
+        return {"percent": round(float(vm.percent), 1), "used": int(vm.used),
+                "available": int(vm.available), "total": int(vm.total)}
+
+    before = _mem()
+    steps = []
+    try:
+        import gc
+        gc.collect()
+        steps.append("gc")
+    except Exception:
+        pass
+    trimmed = False
+    try:
+        import ctypes
+        libc = ctypes.CDLL("libc.so.6")
+        if hasattr(libc, "malloc_trim"):
+            trimmed = bool(libc.malloc_trim(0))
+            steps.append("malloc_trim")
+    except Exception:
+        pass
+    try:
+        subprocess.run(["sync"], timeout=3, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+        steps.append("sync")
+    except Exception:
+        pass
+    cache_dropped = False
+    try:
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            with open("/proc/sys/vm/drop_caches", "w") as f:   # 需要 root；普通用户静默跳过
+                f.write("3")
+            cache_dropped = True
+            steps.append("drop_caches")
+    except OSError:
+        pass
+    time.sleep(0.15)
+    after = _mem()
+    return {
+        "ok": True, "before": before, "after": after,
+        "freed": max(0, before["used"] - after["used"]),
+        "available_gained": max(0, after["available"] - before["available"]),
+        "trimmed": trimmed, "cache_dropped": cache_dropped, "steps": steps,
+    }
 
 
 def kill_pid(pid) -> dict:

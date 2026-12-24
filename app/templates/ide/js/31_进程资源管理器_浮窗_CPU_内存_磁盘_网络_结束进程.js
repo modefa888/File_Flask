@@ -17,7 +17,7 @@
 const PROCPM_TICK = 2000;
 const PROCPM = {
   built: false, open: false, tab: "overview", timer: null, paused: false, autoResume: false,
-  sort: "cpu", q: "", ov: null, procs: [], count: 0, ports: [], max: false, pos: null,
+  sort: "cpu", q: "", ov: null, procs: [], count: 0, ports: [], max: false, pos: null, optBusy: false,
 };
 
 /* ------------------------------- 小工具 ------------------------------- */
@@ -97,7 +97,7 @@ function procPmBuild() {
       PROCPM_TABS.map(t => '<button class="pm-tab' + (t.key === PROCPM.tab ? " active" : "") +
         '" data-tab="' + t.key + '">' + t.label + '</button>').join("") +
       '<span class="pm-tspace"></span>' +
-      '<button class="pm-opt" id="pmOptimize" title="自动筛出可安全结束的高占用进程，确认后一键清理"><i class="bi bi-magic"></i> 一键优化</button>' +
+      '<button class="pm-opt" id="pmOptimize" title="先回收服务/系统缓存，再自动筛出可安全结束的高占用进程，确认后一键清理"><i class="bi bi-magic"></i> 一键优化</button>' +
       '<button class="pm-ai" id="pmAi" title="用内置接口 POST /api/proc/diagnose 分析当前资源占用（结论在独立的诊断窗口里展示，不占用 AI 对话）"><i class="bi bi-stars"></i> AI 诊断</button>' +
     '</div>' +
     '<div class="procpm-body" id="pmBody"></div>' +
@@ -273,8 +273,16 @@ function procPmSkeleton(key) {
       procPmCardHtml("mem", "内存（系统）", "bi-memory") +
       procPmCardHtml("disk", "磁盘（系统）", "bi-device-hdd") +
       '</div>' +
-      '<div class="pm-sumbox"><div class="pm-sub-t">系统概览</div><div id="pmSumTxt" class="pm-sum-txt">正在采集…</div>' +
-      '<div id="pmFacts" class="pm-facts"></div></div>';
+      '<div class="pm-sumbox"><div class="pm-sub-t"><i class="bi bi-shield-check"></i>系统概览</div><div id="pmSumTxt" class="pm-sum-txt">正在采集…</div>' +
+      '<div id="pmFacts" class="pm-facts"></div></div>' +
+      '<div class="pm-quick">' +
+        '<button class="pm-quick-btn" data-goto="cpu" title="打开 CPU 与内存页"><span class="pm-q-ico"><i class="bi bi-list-ul"></i></span>' +
+          '<span class="pm-q-txt"><b>CPU 与内存</b><em>查看全部进程，结束高占用</em></span><i class="bi bi-chevron-right"></i></button>' +
+        '<button class="pm-quick-btn" data-goto="disk" title="打开磁盘页"><span class="pm-q-ico"><i class="bi bi-device-hdd"></i></span>' +
+          '<span class="pm-q-txt"><b>磁盘分区</b><em>各挂载点容量与使用率</em></span><i class="bi bi-chevron-right"></i></button>' +
+        '<button class="pm-quick-btn" data-goto="net" title="打开网络页"><span class="pm-q-ico"><i class="bi bi-hdd-network"></i></span>' +
+          '<span class="pm-q-txt"><b>网络与端口</b><em>实时速率与监听端口</em></span><i class="bi bi-chevron-right"></i></button>' +
+      '</div>';
   }
   if (key === "cpu") {
     const sorts = [["cpu", "CPU"], ["mem", "内存"], ["threads", "线程"], ["pid", "PID"], ["name", "名称"], ["started", "启动时间"]];
@@ -296,7 +304,7 @@ function procPmSkeleton(key) {
       '</tr></thead><tbody id="pmTbody"><tr><td colspan="7" class="pm-empty">正在采集…</td></tr></tbody></table></div>';
   }
   if (key === "disk") {
-    return '<div class="pm-card pm-card-wide"><div class="pm-card-hd"><i class="bi bi-device-hdd"></i><span>磁盘分区（按容量排序）</span></div>' +
+    return '<div class="pm-card pm-card-wide"><div class="pm-card-hd"><span class="pm-ico"><i class="bi bi-device-hdd"></i></span><span>磁盘分区（按容量排序）</span></div>' +
       '<div id="pmDiskBig" class="pm-big">--</div><div id="pmDiskRows" class="pm-rows"></div></div>' +
       '<div class="pm-tblwrap"><table class="pm-table"><thead><tr>' +
         '<th>挂载点</th><th>文件系统</th><th class="pm-c-num">总量</th><th class="pm-c-num">已用</th>' +
@@ -305,21 +313,25 @@ function procPmSkeleton(key) {
   }
   // net
   return '<div class="pm-cards">' +
-      '<div class="pm-card"><div class="pm-card-hd"><i class="bi bi-arrow-up-circle"></i><span>上行（发送）</span></div>' +
+      '<div class="pm-card pm-card-up"><div class="pm-card-hd" title="仅统计默认出口网卡，不含回环与容器/虚拟机内部流量"><span class="pm-ico"><i class="bi bi-arrow-up-circle"></i></span><span>互联网上行（发送）</span></div>' +
         '<div class="pm-big" id="pmNetUp">--</div><div class="pm-rows" id="pmNetUpRows"></div></div>' +
-      '<div class="pm-card"><div class="pm-card-hd"><i class="bi bi-arrow-down-circle"></i><span>下行（接收）</span></div>' +
+      '<div class="pm-card pm-card-down"><div class="pm-card-hd" title="仅统计默认出口网卡，不含回环与容器/虚拟机内部流量"><span class="pm-ico"><i class="bi bi-arrow-down-circle"></i></span><span>互联网下行（接收）</span></div>' +
         '<div class="pm-big" id="pmNetDown">--</div><div class="pm-rows" id="pmNetDownRows"></div></div>' +
     '</div>' +
-    '<div class="pm-tools"><span class="pm-tinfo" id="pmPortInfo">监听中的端口</span></div>' +
-    '<div class="pm-tblwrap"><table class="pm-table"><thead><tr>' +
-      '<th class="pm-c-num">端口</th><th>协议</th><th>监听地址</th><th>进程</th><th class="pm-c-num">PID</th><th>操作</th>' +
+    '<div class="pm-tools pm-net-info"><i class="bi bi-info-circle"></i><span class="pm-tinfo" id="pmPortInfo">监听中的端口</span></div>' +
+    '<div class="pm-tblwrap"><table class="pm-table pm-port-table">' +
+      '<colgroup><col class="pm-col-port"><col class="pm-col-proto"><col class="pm-col-addr">' +
+      '<col class="pm-col-proc"><col class="pm-col-pid"><col class="pm-col-act"></colgroup>' +
+      '<thead><tr>' +
+      '<th>端口</th><th>协议</th><th>监听地址</th><th>进程 / 启动命令</th><th class="pm-c-num">PID</th><th>操作</th>' +
     '</tr></thead><tbody id="pmPortBody"><tr><td colspan="6" class="pm-empty">正在采集…</td></tr></tbody></table></div>';
 }
 
 function procPmCardHtml(kind, title, icon) {
-  return '<div class="pm-card"><div class="pm-card-hd" data-goto="' + kind + '" title="查看明细">' +
-    '<i class="bi ' + icon + '"></i><span>' + title + '</span><i class="bi bi-chevron-right pm-go"></i></div>' +
+  return '<div class="pm-card pm-card-' + kind + '"><div class="pm-card-hd" data-goto="' + kind + '" title="查看明细">' +
+    '<span class="pm-ico"><i class="bi ' + icon + '"></i></span><span>' + title + '</span><i class="bi bi-chevron-right pm-go"></i></div>' +
     '<div class="pm-big" id="pmBig-' + kind + '">--</div>' +
+    '<div class="pm-meter" id="pmMeter-' + kind + '"><i></i></div>' +
     '<div class="pm-subline" id="pmSub-' + kind + '"></div>' +
     '<div class="pm-rows" id="pmRows-' + kind + '"></div></div>';
 }
@@ -363,10 +375,28 @@ function procPmCls(pct) {
   const v = Number(pct) || 0;
   return v >= 90 ? "bad" : (v >= 75 ? "warn" : "ok");
 }
+/* 进程表格里的数值按大小分档着色：低=绿，中=橙，高=红（高阈值与一键优化口径一致：CPU 25%、内存 500MB） */
+function procPmCpuValCls(cpu) {
+  const v = Number(cpu) || 0;
+  return v >= 25 ? "bad" : (v >= 10 ? "warn" : "ok");
+}
+function procPmMemValCls(bytes) {
+  const b = Number(bytes) || 0;
+  return b >= 500 * 1048576 ? "bad" : (b >= 200 * 1048576 ? "warn" : "ok");
+}
 
 function procPmPaintOverview(ov) {
   const cpu = ov.cpu || {}, mem = ov.mem || {}, disk = ov.disk || {};
   const set = (id, html) => { const el = $(id); if (el) el.innerHTML = html; };
+  // 卡片使用率进度条：正常态沿用卡片主色，高占用时转黄 / 红
+  const meter = (kind, pct) => {
+    const m = $("pmMeter-" + kind);
+    if (!m) return;
+    m.className = "pm-meter pm-" + procPmCls(pct);
+    const bar = m.firstElementChild;
+    if (bar) bar.style.width = Math.max(0, Math.min(100, Number(pct) || 0)).toFixed(1) + "%";
+  };
+  meter("cpu", cpu.percent); meter("mem", mem.percent); meter("disk", disk.percent);
   set("pmBig-cpu", procPmPct(cpu.percent));
   const cbig = $("pmBig-cpu");
   if (cbig) cbig.className = "pm-big pm-" + procPmCls(cpu.percent);
@@ -398,7 +428,7 @@ function procPmPaintOverview(ov) {
   if (st) st.className = "pm-sum-txt pm-lv-" + (ov.health || "ok");
   set("pmFacts", [
     ["进程总数", ((ov.counts || {}).total || 0) + " 个（本服务 " + ((ov.counts || {}).app || 0) + " 个）"],
-    ["网络速率", "↑ " + procPmRate((ov.net || {}).up) + " · ↓ " + procPmRate((ov.net || {}).down)],
+    ["互联网速率", "↑ " + procPmRate((ov.net || {}).up) + " · ↓ " + procPmRate((ov.net || {}).down)],
     ["系统已运行", procPmDur(ov.uptime)],
     ["本服务自身", "pid " + ((ov.self || {}).pid || "-") + " · " + procPmSize((ov.self || {}).rss) +
       " · CPU " + procPmPct((ov.self || {}).cpu)],
@@ -434,8 +464,8 @@ function procPmPaintCpu(ov) {
         '<div class="pm-sub" title="' + procPmAttr(r.cmd || "") + '">' + esc((r.cmd || "").slice(0, 160)) + '</div></td>' +
       '<td class="pm-c-num">' + r.pid + '</td>' +
       '<td>' + esc(r.user || "-") + '</td>' +
-      '<td class="pm-c-num">' + procPmPct(r.cpu) + '</td>' +
-      '<td class="pm-c-num">' + procPmSize(r.rss) + '</td>' +
+      '<td class="pm-c-num pm-v-' + procPmCpuValCls(r.cpu) + '">' + procPmPct(r.cpu) + '</td>' +
+      '<td class="pm-c-num pm-v-' + procPmMemValCls(r.rss) + '">' + procPmSize(r.rss) + '</td>' +
       '<td class="pm-c-num">' + (r.threads || 0) + '</td>' +
       '<td class="pm-c-act">' + kill + '</td></tr>';
   }).join("");
@@ -477,31 +507,47 @@ function procPmPaintNet(ov) {
   const set = (id, html) => { const el = $(id); if (el) el.innerHTML = html; };
   set("pmNetUp", procPmRate(net.up));
   set("pmNetDown", procPmRate(net.down));
-  set("pmNetUpRows", '<div class="pm-kv"><span class="k">本次开机累计发送</span><span class="v">' +
+  const iface = net.iface ? '<div class="pm-kv"><span class="k">出口网卡（仅外网）</span><span class="v">' +
+    esc(net.iface) + '</span></div>' : "";
+  set("pmNetUpRows", iface + '<div class="pm-kv"><span class="k">本次开机累计发送</span><span class="v">' +
     procPmSize(net.sent) + '</span></div>');
-  set("pmNetDownRows", '<div class="pm-kv"><span class="k">本次开机累计接收</span><span class="v">' +
+  set("pmNetDownRows", iface + '<div class="pm-kv"><span class="k">本次开机累计接收</span><span class="v">' +
     procPmSize(net.recv) + '</span></div>');
 
   const tb = $("pmPortBody");
   if (!tb) return;
   const rows = PROCPM.ports || [];
   const info = $("pmPortInfo");
-  if (info) info.textContent = "监听中的端口：" + rows.length + " 个（只列出监听状态，UDP 为无对端 socket）";
+  if (info) info.textContent = "监听中的端口 " + rows.length + " 个（只列出监听状态，UDP 为无对端 socket）";
   tb.innerHTML = rows.length ? rows.map(p => {
     const kill = p.can_kill
       ? '<button class="pm-kill" data-kill="' + p.pid + '" data-kind="port" data-name="' + procPmAttr(p.name || "") +
         '" title="结束占用该端口的进程"><i class="bi bi-x-circle"></i> 结束</button>'
       : '<button class="pm-kill off" disabled title="不可操作（非当前用户或无 pid）"><i class="bi bi-slash-circle"></i></button>';
+    const proto = (p.proto || "").toUpperCase();
     return '<tr>' +
-      '<td class="pm-c-num pm-name">' + p.port + '</td>' +
-      '<td>' + esc((p.proto || "").toUpperCase()) + '</td>' +
-      '<td>' + esc(p.addr || "*") + '</td>' +
-      '<td><span class="pm-name">' + esc(p.name || "-") + '</span><div class="pm-sub" title="' +
-        procPmAttr(p.cmd || "") + '">' + esc((p.cmd || "").slice(0, 140)) + '</div>' +
-        (p.mine ? '<span class="pm-tag mine">我的</span>' : '') + '</td>' +
-      '<td class="pm-c-num">' + (p.pid || "-") + '</td>' +
+      '<td class="pm-port-c"><span class="pm-port">' + esc(p.port) + '</span></td>' +
+      '<td class="pm-proto-c"><span class="pm-proto ' + (proto === "UDP" ? "udp" : "tcp") + '">' + esc(proto || "-") + '</span></td>' +
+      '<td class="pm-addr-c">' + procPmAddrHtml(p.addr) + '</td>' +
+      '<td class="pm-proc-c"><div class="pm-name-line"><span class="pm-name" title="' + procPmAttr(p.name || "-") + '">' +
+        esc(p.name || "-") + '</span>' + (p.mine ? '<span class="pm-tag mine">我的</span>' : '') + '</div>' +
+        '<div class="pm-sub" title="' + procPmAttr(p.cmd || "") + '">' + esc((p.cmd || "").slice(0, 160)) + '</div></td>' +
+      '<td class="pm-c-num pm-pid-c">' + (p.pid || "-") + '</td>' +
       '<td class="pm-c-act">' + kill + '</td></tr>';
   }).join("") : '<tr><td colspan="6" class="pm-empty">没有读到监听端口</td></tr>';
+}
+
+/* 监听地址：支持逗号分隔的多地址，标签化显示前 2 个，其余折叠为 +N 并在悬浮时展示全部 */
+function procPmAddrHtml(addr) {
+  const list = String(addr || "*").split(/,\s*/).filter(Boolean);
+  if (!list.length) list.push("*");
+  const fmt = a => (!a || a === "*" || a === "0.0.0.0" || a === "::" || a === "0:0:0:0:0:0:0:0") ? "全部网卡" : a;
+  const tip = list.map(fmt).join("\n");
+  const chips = list.slice(0, 2).map(a => '<span class="pm-addr">' + esc(fmt(a)) + '</span>');
+  if (list.length > 2) {
+    chips.push('<span class="pm-addr pm-addr-more" title="' + procPmAttr(tip) + '">+' + (list.length - 2) + ' 个地址</span>');
+  }
+  return '<div class="pm-addrs" title="' + procPmAttr(tip) + '">' + chips.join("") + '</div>';
 }
 
 function procPmError(e) {
@@ -744,7 +790,7 @@ function procDiagPaintCards() {
   const cpu = ov.cpu || {}, mem = ov.mem || {}, disk = ov.disk || {}, net = ov.net || {};
   const kv = (k, v) => '<div class="pm-kv"><span class="k">' + esc(k) + '</span><span class="v">' + v + '</span></div>';
   const card = (icon, title, big, cls, sub, rows) =>
-    '<div class="pm-card"><div class="pm-card-hd"><i class="bi ' + icon + '"></i><span>' + title + '</span></div>' +
+    '<div class="pm-card"><div class="pm-card-hd"><span class="pm-ico"><i class="bi ' + icon + '"></i></span><span>' + title + '</span></div>' +
     '<div class="pm-big pm-' + cls + '">' + big + '</div>' +
     '<div class="pm-subline">' + sub + '</div><div class="pm-rows">' + rows + '</div></div>';
   const idle = ((cpu.groups || []).filter(g => (g.name || "").indexOf("空闲") >= 0)[0] || {}).percent || 0;
@@ -858,59 +904,127 @@ async function procDiagCopyText(txt) {
 }
 
 /* ------------------------------- 一键优化 ------------------------------- */
-const PROCPM_OPT = { cpu: 25, mem: 500 * 1024 * 1024 };   // 高占用阈值：CPU ≥ 25% 或常驻内存 ≥ 500MB
+const PROCPM_OPT = {
+  cpu: 25, mem: 500 * 1024 * 1024,             // 高占用阈值：CPU ≥ 25% 或常驻内存 ≥ 500MB
+  idleCpu: 5, idleMem: 200 * 1024 * 1024,      // 闲置高内存：CPU < 5% 且常驻内存 ≥ 200MB
+};
 
 /* 筛出「可以安全结束、又确实占资源」的进程：
-   can_kill 由后端把关（非本服务进程链、非系统关键进程、必须是当前用户自己的进程） */
+   can_kill 由后端把关（非本服务进程链、非系统/桌面关键进程、必须是当前用户自己的进程） */
 function procPmCandidates(list) {
   return (list || []).filter(r => {
     if (!r.can_kill || r.in_app) return false;
-    return (r.cpu || 0) >= PROCPM_OPT.cpu || (r.rss || 0) >= PROCPM_OPT.mem;
+    const cpu = Number(r.cpu) || 0, rss = Number(r.rss) || 0;
+    if (cpu >= PROCPM_OPT.cpu || rss >= PROCPM_OPT.mem) return true;
+    return cpu < PROCPM_OPT.idleCpu && rss >= PROCPM_OPT.idleMem;
   }).map(r => {
+    const cpu = Number(r.cpu) || 0, rss = Number(r.rss) || 0;
     const bits = [];
-    if ((r.cpu || 0) >= PROCPM_OPT.cpu) bits.push("CPU " + procPmPct(r.cpu));
-    if ((r.rss || 0) >= PROCPM_OPT.mem) bits.push("内存 " + procPmSize(r.rss));
+    if (cpu >= PROCPM_OPT.cpu) bits.push("CPU " + procPmPct(cpu));
+    if (rss >= PROCPM_OPT.mem) bits.push("内存 " + procPmSize(rss));
+    else if (rss >= PROCPM_OPT.idleMem && cpu < PROCPM_OPT.idleCpu) {
+      bits.push("内存 " + procPmSize(rss) + "（闲置）");
+    }
     return Object.assign({ why: bits.join(" / ") }, r);
   }).sort((a, b) => (b.rss || 0) - (a.rss || 0));
 }
 
+function procPmOptBusy(on) {
+  const btn = $("pmOptimize");
+  if (!btn) return;
+  btn.disabled = !!on;
+  btn.innerHTML = on ? '<span class="pa-spin"></span> 优化中…' : '<i class="bi bi-magic"></i> 一键优化';
+}
+
 async function procPmOptimize() {
-  let procs = PROCPM.procs || [];
-  try {                                                 // 用全量列表（表格默认只取 200 条）
-    const d = await procPmApi("/api/proc/list?sort=cpu&limit=400");
-    procs = d.procs || procs;
-    PROCPM.procs = procs;
-  } catch (e) { toast((e && e.message) || "读取进程列表失败", "err"); return null; }
-
-  const cand = procPmCandidates(procs).slice(0, 20);
-  if (!cand.length) {
-    toast("没有符合阈值的高占用进程（CPU ≥ " + PROCPM_OPT.cpu + "% 或内存 ≥ " + procPmSize(PROCPM_OPT.mem) +
-      "）；想进一步分析可以点右边的「AI 诊断」", "ok");
-    return null;
-  }
-  const lines = cand.map(r => "· " + r.name + "（pid " + r.pid + "）" + r.why + "，用户 " + (r.user || "-")).join("\n");
-  const ok = await uiConfirm("一键优化：结束高占用进程",
-    "发现 " + cand.length + " 个高占用进程：\n\n" + lines + "\n\n" +
-    "只包含可安全结束的进程（当前用户所有、不属于本服务进程链）。\n" +
-    "结束方式：先 SIGTERM 请求退出，3 秒未退出再强制结束。\n\n确定全部结束吗？", "全部结束", true);
-  if (!ok) return null;
-
-  let done = 0, fail = 0, freed = 0;
-  const killed = [];                                   // 真正结束成功的 pid（AI 诊断窗口据此划掉候选行）
-  for (const r of cand) {
+  if (PROCPM.optBusy) return null;
+  PROCPM.optBusy = true;
+  procPmOptBusy(true);
+  try {
+    let ov = PROCPM.ov, procs = PROCPM.procs || [];
+    try {                                                 // 用全量列表（表格默认只取 200 条）
+      const d = await procPmApi("/api/proc/list?sort=cpu&limit=400");
+      procs = d.procs || procs;
+      PROCPM.procs = procs;
+    } catch (e) { toast((e && e.message) || "读取进程列表失败", "err"); return null; }
     try {
-      await procPmApi("/api/proc/kill", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ pid: r.pid }),
-      });
-      done++; freed += (r.rss || 0);
-      killed.push(r.pid);
-    } catch (_) { fail++; }
+      const o = await procPmApi("/api/proc/overview");
+      if (o && o.ok !== false) ov = o;
+    } catch (_) {}
+
+    const mem = (ov && ov.mem) || {};
+    const cand = procPmCandidates(procs).slice(0, 12);
+    const wantMem = cand.reduce((n, r) => n + (r.rss || 0), 0);
+
+    if (cand.length) {
+      const memLine = mem.total
+        ? "当前内存：已用 " + procPmSize(mem.used) + " / 共 " + procPmSize(mem.total) +
+          "（" + procPmPct(mem.percent) + "）\n\n"
+        : "";
+      const lines = cand.map(r =>
+        "· " + r.name + "（pid " + r.pid + "，" + r.why + "，用户 " + (r.user || "-") + "）").join("\n");
+      const ok = await uiConfirm("一键优化：内存回收 + 结束高占用进程",
+        memLine +
+        "第 1 步：回收服务缓存与系统可回收页面缓存（不会影响正在运行的进程）。\n" +
+        "第 2 步：结束以下 " + cand.length + " 个高占用进程（预计可释放约 " + procPmSize(wantMem) + "）：\n\n" +
+        lines + "\n\n" +
+        "只包含可安全结束的进程（当前用户所有、不属于本服务进程链、不是系统/桌面关键进程）。\n" +
+        "筛选口径：CPU ≥ " + PROCPM_OPT.cpu + "% 或内存 ≥ " + procPmSize(PROCPM_OPT.mem) +
+        "，以及闲置高内存（CPU < " + PROCPM_OPT.idleCpu + "% 且内存 ≥ " + procPmSize(PROCPM_OPT.idleMem) + "）。\n" +
+        "结束方式：先 SIGTERM 请求退出，3 秒未退出再强制结束。\n\n确定开始优化吗？", "开始优化", true);
+      if (!ok) return null;
+    }
+
+    // 第 1 步：内存回收（不结束任何进程，失败也不影响后续清理）
+    let reclaimed = null;
+    try { reclaimed = await procPmApi("/api/proc/reclaim", { method: "POST" }); } catch (_) { reclaimed = null; }
+
+    // 第 2 步：结束高占用进程
+    let done = 0, fail = 0, estFreed = 0;
+    const killed = [];                                   // 真正结束成功的 pid（AI 诊断窗口据此划掉候选行）
+    for (const r of cand) {
+      try {
+        await procPmApi("/api/proc/kill", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ pid: r.pid }),
+        });
+        done++; estFreed += (r.rss || 0);
+        killed.push(r.pid);
+      } catch (_) { fail++; }
+    }
+
+    // 等快照刷新后读一次内存，展示「优化前 → 优化后」
+    let afterMem = null;
+    try {
+      await new Promise(res => setTimeout(res, 350));
+      const o2 = await procPmApi("/api/proc/overview");
+      if (o2 && o2.ok !== false) afterMem = o2.mem || null;
+    } catch (_) {}
+    const beforeUsed = mem.used != null ? mem.used : (((reclaimed || {}).before) || {}).used;
+    const afterUsed = (afterMem && afterMem.used != null) ? afterMem.used : (((reclaimed || {}).after) || {}).used;
+    const realFreed = (beforeUsed != null && afterUsed != null) ? Math.max(0, beforeUsed - afterUsed) : 0;
+    const availGain = Math.max(0, ((afterMem && afterMem.available) || 0) - (mem.available || 0));
+
+    const parts = [];
+    if (mem.percent != null && afterMem && afterMem.percent != null) {
+      parts.push("内存 " + procPmPct(mem.percent) + " → " + procPmPct(afterMem.percent));
+    }
+    if (realFreed > 0) parts.push("已用内存减少 " + procPmSize(realFreed));
+    else if (availGain > 0) parts.push("可用内存增加 " + procPmSize(availGain));
+    if (done) parts.push("结束 " + done + " 个进程（约释放 " + procPmSize(estFreed) + "）");
+    if (fail) parts.push(fail + " 个失败（可能已自行退出）");
+    if (!done && !fail) {
+      if (realFreed > 0 || availGain > 0) parts.push("已回收可释放缓存");
+      else if ((mem.percent || 0) >= 75) parts.push("当前内存偏高，但没有可安全结束的进程，已尽可能回收缓存");
+      else parts.push("当前内存充足，无需结束进程");
+    }
+    toast("一键优化完成：" + parts.join("，"), (done || realFreed > 0 || availGain > 0) ? "ok" : "warn");
+    setTimeout(() => procPmTick(true), 400);
+    return killed;
+  } finally {
+    PROCPM.optBusy = false;
+    procPmOptBusy(false);
   }
-  toast("一键优化完成：已结束 " + done + " 个进程" + (done ? "（约释放 " + procPmSize(freed) + " 内存）" : "") +
-    (fail ? "，" + fail + " 个失败（可能已自行退出）" : ""), done ? "ok" : "warn");
-  setTimeout(() => procPmTick(true), 400);
-  return killed;
 }
 
 /* ------------------------------- 入口绑定 ------------------------------- */

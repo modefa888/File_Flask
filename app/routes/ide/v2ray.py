@@ -823,7 +823,7 @@ def v2_preview():
     opts = dict(st)
     opts["socks_pass"] = ""            # 预览里不回显密码
     # 预览按真正会被使用的内核生成配置（Xray / sing-box 两种格式不同）
-    opts["core_path"] = v2raymgr.pick_core(st)
+    opts["core_path"] = v2raymgr.core_for_node(st, node)
     try:
         cfg = v2raycfg.build_config(node, opts)
     except ValueError as e:
@@ -907,7 +907,10 @@ def v2_ping():
         port = int(inb.get("socks_port") or 10808)
         user = str(v2raydb.all_settings().get("socks_user") or "").strip()
         pwd = secret.decrypt(v2raydb.all_settings().get("socks_pass"))
-        proxy = "socks5://%s127.0.0.1:%d" % (("%s:%s@" % (user, pwd)) if user else "", port)
+        auth = ("%s:%s@" % (urllib.parse.quote(user, safe=""),
+                            urllib.parse.quote(pwd, safe=""))) if user else ""
+        # 与 real_ping 一致用 socks5h：探测域名交给代理内核解析，避免本机 DNS 污染导致误判超时
+        proxy = "socks5h://%s127.0.0.1:%d" % (auth, port)
         opener = proxyutil.build_opener(proxy=proxy)
         req = urllib.request.Request(probe, headers={"User-Agent": "FileFlask-V2Ray/1.0"})
         t0 = time.time()
@@ -959,9 +962,9 @@ def v2_ping_batch():
 
     if data.get("real"):
         # 真延迟：每节点起临时独立内核实例实测出网（端口分配有锁，不碰主实例）。
-        # 并发 8 路（原 6 路），配合前端批次并发，缩短大列表整体耗时；
+        # 并发 12 路，配合前端小批次并发，缩短大列表整体耗时；
         # 探测地址、超时 6s、可用性判定都保持原样。
-        results = collect(8, lambda nid: v2raymgr.real_ping(nid, timeout=6))
+        results = collect(12, lambda nid: v2raymgr.real_ping(nid, timeout=6))
         return jsonify({"ok": True, "results": results})
 
     def ping_one(nid):
@@ -1109,7 +1112,9 @@ def v2_exit_test():
     inb = st["inbound"]
     user = str(v2raydb.all_settings().get("socks_user") or "").strip()
     pwd = secret.decrypt(v2raydb.all_settings().get("socks_pass"))
-    proxy = "socks5://%s127.0.0.1:%s" % (("%s:%s@" % (user, pwd)) if user else "", inb["socks_port"])
+    auth = ("%s:%s@" % (urllib.parse.quote(user, safe=""),
+                        urllib.parse.quote(pwd, safe=""))) if user else ""
+    proxy = "socks5h://%s127.0.0.1:%s" % (auth, inb["socks_port"])
     try:
         opener = proxyutil.build_opener(proxy=proxy, follow_redirects=True)
         req = urllib.request.Request("http://api.ipify.org/?format=text",

@@ -2,7 +2,6 @@
     <!-- ================= 顶栏 ================= -->
     <header class="appbar">
       <div class="ab-brand">
-        <a class="ab-logo" href="/m" title="返回文件管理"><i class="bi bi-arrow-left"></i></a>
         <div class="ab-tx">
           <h1 id="appTitle">代理</h1>
           <p id="appSub">V2Ray 出口 · 下载中心</p>
@@ -41,36 +40,71 @@
           </div>
         </div>
 
-        <!-- 代理地址（跑起来后可复制到其它设备） -->
-        <div class="card share-card">
-          <div class="card-head">
-            <span class="ch-t"><i class="bi bi-broadcast-pin"></i>代理地址</span>
-            <button class="linkbtn" id="p2ShareMore" type="button" hidden></button>
-          </div>
-          <div class="share-list" id="p2Share">
-            <div class="share-empty">连接节点后显示可共享的 SOCKS5 / HTTP 地址</div>
-          </div>
-          <div class="share-tip">同网段的其他设备把本机 IP 与端口填成 SOCKS5 代理即可共用出口。</div>
+        <!-- 三个模块改为 Tab 切换：代理地址 / 订阅 / 节点快选 -->
+        <div class="seg ptabs" id="p2Panels" role="tablist" aria-label="代理页模块">
+          <button type="button" data-panel="share" role="tab" aria-controls="p2PanelShare" aria-selected="false">
+            <i class="bi bi-broadcast-pin"></i>代理地址
+          </button>
+          <button type="button" data-panel="subs" role="tab" aria-controls="p2PanelSubs" aria-selected="false">
+            <i class="bi bi-rss"></i>订阅<span id="p2SubTabNum">0</span>
+          </button>
+          <button type="button" data-panel="nodes" class="on" role="tab" aria-controls="p2PanelNodes" aria-selected="true">
+            <i class="bi bi-list-ul"></i>节点<span id="p2NodeTabNum">0</span>
+          </button>
         </div>
 
-        <div class="sec-head">
-          <h2>节点快选 <span class="pill" id="p2NodeNum">0</span></h2>
-          <div class="sec-acts">
-            <button class="linkbtn" id="p2PingAll" type="button"><i class="bi bi-speedometer2"></i>测速</button>
-            <button class="linkbtn" id="p2SetBtn" type="button"><i class="bi bi-sliders2"></i>设置</button>
+        <div class="panel" id="p2PanelShare" data-panel="share" hidden>
+          <!-- 代理地址（跑起来后可复制到其它设备） -->
+          <div class="card share-card">
+            <div class="card-head">
+              <span class="ch-t"><i class="bi bi-broadcast-pin"></i>代理地址</span>
+              <button class="linkbtn" id="p2ShareMore" type="button" hidden></button>
+            </div>
+            <div class="share-list" id="p2Share">
+              <div class="share-empty">连接节点后显示可共享的 SOCKS5 / HTTP 地址</div>
+            </div>
+            <div class="share-tip">同网段的其他设备把本机 IP 与端口填成 SOCKS5 代理即可共用出口。</div>
           </div>
         </div>
 
-        <div class="search-row" id="p2SearchRow" hidden>
-          <i class="bi bi-search"></i>
-          <input id="p2Search" type="search" placeholder="搜索节点名称 / 地址…" autocomplete="off" />
-          <button class="search-clear" id="p2SearchClear" type="button" hidden><i class="bi bi-x-circle-fill"></i></button>
+        <div class="panel" id="p2PanelSubs" data-panel="subs" hidden>
+          <!-- 订阅（展示、更新、增删改） -->
+          <div class="card sub-card">
+            <div class="card-head">
+              <span class="ch-t"><i class="bi bi-rss"></i>订阅
+                <span class="pill" id="p2SubNum">0</span></span>
+              <div class="sub-head-acts">
+                <button class="linkbtn" id="p2SubRefreshAll" type="button"><i class="bi bi-arrow-repeat"></i>更新</button>
+                <button class="linkbtn" id="p2SubAdd" type="button"><i class="bi bi-plus-lg"></i>添加</button>
+              </div>
+            </div>
+            <div class="sub-list" id="p2Subs">
+              <div class="sub-empty"><i class="bi bi-rss"></i><span>正在读取订阅…</span></div>
+            </div>
+          </div>
         </div>
 
-        <div class="node-list" id="p2Nodes">
-          <div class="skeleton-card"></div>
-          <div class="skeleton-card"></div>
-          <div class="skeleton-card"></div>
+        <div class="panel" id="p2PanelNodes" data-panel="nodes">
+          <div class="sec-head">
+            <h2>节点快选 <span class="pill" id="p2NodeNum">0</span></h2>
+            <div class="sec-acts">
+              <button class="linkbtn" id="p2ViewBtn" type="button"><i class="bi bi-funnel"></i>显示</button>
+              <button class="linkbtn" id="p2PingAll" type="button"><i class="bi bi-speedometer2"></i>测速</button>
+              <button class="linkbtn" id="p2SetBtn" type="button"><i class="bi bi-sliders2"></i>设置</button>
+            </div>
+          </div>
+
+          <div class="search-row" id="p2SearchRow" hidden>
+            <i class="bi bi-search"></i>
+            <input id="p2Search" type="search" placeholder="搜索节点名称 / 地址…" autocomplete="off" />
+            <button class="search-clear" id="p2SearchClear" type="button" hidden><i class="bi bi-x-circle-fill"></i></button>
+          </div>
+
+          <div class="node-list" id="p2Nodes">
+            <div class="skeleton-card"></div>
+            <div class="skeleton-card"></div>
+            <div class="skeleton-card"></div>
+          </div>
         </div>
       </section>
 
@@ -131,6 +165,50 @@
         <span class="tab-tx">下载</span>
       </button>
     </nav>
+
+    <!-- ================= 测速科技感悬浮层 ================= -->
+    <div class="ping-fx" id="pingFx" hidden>
+      <div class="ping-fx-card">
+        <button class="ping-fx-min" id="pingFxMin" type="button" title="缩小为胶囊，继续其它操作" aria-label="缩小为胶囊">
+          <i class="bi bi-dash-lg"></i><span>缩小</span>
+        </button>
+        <div class="ping-fx-scan">
+          <span class="ping-fx-ring r1"></span>
+          <span class="ping-fx-ring r2"></span>
+          <span class="ping-fx-ring r3"></span>
+          <span class="ping-fx-sweep"></span>
+          <span class="ping-fx-cross"></span>
+          <i class="bi bi-speedometer2"></i>
+        </div>
+        <div class="ping-fx-title">节点测速中<span class="ping-fx-dots"><i>.</i><i>.</i><i>.</i></span></div>
+        <div class="ping-fx-node" id="pingFxNode">准备探测节点…</div>
+        <div class="ping-fx-bar"><i id="pingFxBar"></i></div>
+        <div class="ping-fx-stats">
+          <div><b id="pingFxDone">0</b><span>已检测</span></div>
+          <div><b class="ok" id="pingFxOk">0</b><span>可用</span></div>
+          <div><b class="bad" id="pingFxBad">0</b><span>超时</span></div>
+        </div>
+        <button class="ping-fx-stop" id="pingFxStop" type="button">停止测速</button>
+      </div>
+    </div>
+
+    <!-- ================= 测速进度胶囊（最小化后显示，可继续其它操作） ================= -->
+    <div class="ping-cap" id="pingCap" hidden>
+      <button class="ping-cap-main" id="pingCapExpand" type="button" title="展开测速详情" aria-label="展开测速详情">
+        <span class="ping-cap-ic"><i class="bi bi-speedometer2"></i></span>
+        <span class="ping-cap-tx">
+          <span class="ping-cap-line">
+            <b id="pingCapTitle">节点测速中</b>
+            <em id="pingCapProg">0/0</em>
+          </span>
+          <span class="ping-cap-bar"><i id="pingCapBar"></i></span>
+        </span>
+        <span class="ping-cap-ok">可用 <b id="pingCapOk">0</b></span>
+      </button>
+      <button class="ping-cap-stop" id="pingCapStop" type="button" title="停止测速" aria-label="停止测速">
+        <i class="bi bi-stop-fill"></i>
+      </button>
+    </div>
   </div>
 
   <!-- ================= 通用底部弹层 ================= -->

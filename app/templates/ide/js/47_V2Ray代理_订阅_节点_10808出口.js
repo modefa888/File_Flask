@@ -2873,6 +2873,42 @@
     });
   }
 
+  /* 批量真延迟测速：小批次（8 个/批）+ 2 路并发，进度能及时刷新；
+     用 try/finally 兜底，任何请求 / 渲染异常都不会把「测速中…」状态卡死。 */
+  async function v2PingBatchRun(ids, okText) {
+    const CHUNK = 8, PARALLEL = 2;
+    const batches = [];
+    for (let i = 0; i < ids.length; i += CHUNK) batches.push(ids.slice(i, i + CHUNK));
+    V2.pingProg = { done: 0, total: ids.length };
+    if (v2vActive()) v2vRender();
+    let cursor = 0, okN = 0, failed = 0;
+    const worker = async () => {
+      while (cursor < batches.length) {
+        const batch = batches[cursor++];
+        let r = null;
+        try { r = await post("/api/v2ray/ping-batch", { ids: batch, real: true }); } catch (_) { r = null; }
+        if (!r || r.error) failed++;
+        const res = (r && r.results) || {};
+        for (const k of Object.keys(res)) {
+          V2.ping[k] = res[k];
+          if (res[k] && res[k].ok) okN++;
+        }
+        if (V2.pingProg) V2.pingProg.done += batch.length;
+        if (v2vActive()) v2vRender();
+        if (typeof v2SideRender === "function") v2SideRender();
+      }
+    };
+    try {
+      await Promise.all(Array.from({ length: Math.min(PARALLEL, batches.length) }, worker));
+    } finally {
+      V2.pingProg = null;
+      if (v2vActive()) v2vRender();
+      if (typeof v2SideRender === "function") v2SideRender();
+    }
+    if (failed) toast(okText + "：可用 " + okN + "/" + ids.length + "，有 " + failed + " 批请求失败，请重试", "warn");
+    else toast(okText + "：可用 " + okN + "/" + ids.length + " 个节点", "ok");
+  }
+
   async function v2vAction(act, ds) {
     switch (act) {
       case "refresh": await v2Reload(); toast("已刷新", "ok"); break;
@@ -3261,32 +3297,7 @@
         // 否则开了隐藏超时后超时节点永远没机会重测
         const ids = v2NodeFilteredList({ hideFail: false }).map(n => n.id);
         if (!ids.length) { toast("当前列表没有节点", "warn"); break; }
-        V2.pingProg = { done: 0, total: ids.length };
-        if (v2vActive()) v2vRender();
-        // 分批走后端并发测速（每批 100、后端内部 8 线程）；原来一批测完才发下一批，
-        // 现在最多 3 批同时在飞，接口、探测方式与每个节点的结果都不变，
-        // 每批仍只重绘一次，避免大列表上千次 HTTP 请求 + 频繁全量重绘。
-        const CHUNK = 100;
-        const batches = [];
-        for (let i = 0; i < ids.length; i += CHUNK) batches.push(ids.slice(i, i + CHUNK));
-        let batchCursor = 0;
-        const PARALLEL = Math.min(3, batches.length);
-        const batchWorker = async () => {
-          while (batchCursor < batches.length) {
-            const batch = batches[batchCursor++];
-            const r = await post("/api/v2ray/ping-batch", { ids: batch, real: true }).catch(() => null);
-            const res = (r && r.results) || {};
-            for (const k of Object.keys(res)) V2.ping[k] = res[k];
-            if (V2.pingProg) V2.pingProg.done += batch.length;
-            if (v2vActive()) v2vRender();
-            v2SideRender();
-          }
-        };
-        await Promise.all(Array.from({ length: PARALLEL }, batchWorker));
-        V2.pingProg = null;
-        if (v2vActive()) v2vRender();
-        v2SideRender();
-        toast("测速完成", "ok");
+        await v2PingBatchRun(ids, "测速完成");
         break;
       }
       case "preview": {
@@ -3358,29 +3369,9 @@
         const ids = V2.sel.slice();
         if (!ids.length) { toast("没有选中节点", "warn"); break; }
         V2.sel = [];
-        V2.pingProg = { done: 0, total: ids.length };
         if (v2vActive()) v2vRender();
         toast("批量测速中：" + ids.length + " 个节点", "info");
-        const CHUNK = 100, batches = [];
-        for (let i = 0; i < ids.length; i += CHUNK) batches.push(ids.slice(i, i + CHUNK));
-        let batchCursor = 0;
-        const PARALLEL = Math.min(3, batches.length);
-        const batchWorker = async () => {
-          while (batchCursor < batches.length) {
-            const batch = batches[batchCursor++];
-            const r = await post("/api/v2ray/ping-batch", { ids: batch, real: true }).catch(() => null);
-            const res = (r && r.results) || {};
-            for (const k of Object.keys(res)) V2.ping[k] = res[k];
-            if (V2.pingProg) V2.pingProg.done += batch.length;
-            if (v2vActive()) v2vRender();
-            v2SideRender();
-          }
-        };
-        await Promise.all(Array.from({ length: PARALLEL }, batchWorker));
-        V2.pingProg = null;
-        if (v2vActive()) v2vRender();
-        v2SideRender();
-        toast("批量测速完成", "ok");
+        await v2PingBatchRun(ids, "批量测速完成");
         break;
       }
       case "batch-dl": {

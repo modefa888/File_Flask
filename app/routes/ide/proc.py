@@ -4,6 +4,7 @@ GET  /api/proc/overview            系统总体占用（CPU / 内存 / 磁盘 / 
 GET  /api/proc/list?sort=&q=&limit= 进程列表（sort: cpu|mem|pid|name|threads|started）
 GET  /api/proc/ports               监听中的端口与占用进程（只读）
 POST /api/proc/kill                结束指定进程 {pid}
+POST /api/proc/reclaim             内存回收（服务 gc + malloc_trim + 刷盘；root 时清页面缓存）
 POST /api/proc/diagnose            AI 资源诊断（内置接口：服务端采集快照 → 交给「系统 AI」分析）
 
 鉴权复用 auth.py 的 session（/api/* 未登录由 before_request 统一拦截）。
@@ -59,6 +60,17 @@ def api_proc_kill():
     if res.get("error"):
         return jsonify(res), 400
     _log.info("进程资源管理器：已结束进程 pid=%s（%s）", pid, res.get("signal") or "-")
+    return jsonify(res)
+
+
+@bp.route("/api/proc/reclaim", methods=["POST"])
+def api_proc_reclaim():
+    """内存回收（不结束进程）：前端「一键优化」在清理高占用进程前先调用一次。"""
+    res = procinfo.reclaim_memory()
+    if res.get("error"):
+        return jsonify(res), 400
+    _log.info("进程资源管理器：内存回收 已用 %s → %s，释放 %s（steps=%s）",
+              res["before"]["used"], res["after"]["used"], res["freed"], ",".join(res.get("steps") or []))
     return jsonify(res)
 
 

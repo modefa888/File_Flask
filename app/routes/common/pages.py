@@ -12,7 +12,7 @@ GET /ide          IDE 代码编辑器页面
 GET /collab       协作编辑邀请链接落地页（携 token 加入）"""
 import re
 
-from flask import Blueprint, make_response, redirect, render_template, request
+from flask import Blueprint, jsonify, make_response, redirect, render_template, request
 
 from ... import config
 from ...log import get_logger
@@ -115,3 +115,17 @@ def ide_entry():
     return _render_page("ide/ide.html", tp_pub=transport.public_key_payload(),
                         collab_user=current_username(),
                         app_version=config.APP_VERSION)
+
+
+# 前端主线程卡顿探针上报（见 ide/js/00_preamble.js 的 initStallProbe）：
+# 只把长任务时长 / 当时激活的标签记进日志，便于定位偶发卡死，不落库、不回显
+@bp.route("/api/ide/diag", methods=["POST"])
+def ide_diag():
+    try:
+        d = request.get_json(silent=True) or {}
+        raw = d.get("data") or ""
+        if isinstance(raw, str) and len(raw) <= 2000:
+            _log.info("IDE_DIAG stall=%s", raw)
+    except Exception:
+        pass
+    return jsonify({"ok": True})

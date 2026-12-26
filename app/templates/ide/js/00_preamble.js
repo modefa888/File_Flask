@@ -25,6 +25,38 @@
     };
   })();
 
+  /* ---------- 主线程卡顿探针（只记录，不影响交互） ----------
+     反复切换标签/面板偶发卡死时，浏览器主线程被同步任务阻塞，前端自己无法在卡死瞬间
+     发出请求；这里用 longtask 观测器把 >2s 的长任务连同当前标签写到 localStorage，
+     下次页面正常打开时再把上次残留的记录上报到 /api/ide/diag，写进服务端日志，
+     便于定位到底是哪一次切换 / 哪个标签触发了阻塞。 */
+  (function initStallProbe() {
+    const KEY = "ide.perf.stall";
+    try {
+      const raw = localStorage.getItem(KEY);
+      if (raw) {
+        localStorage.removeItem(KEY);
+        fetch("/api/ide/diag", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ kind: "stall", data: raw }),
+        }).catch(() => {});
+      }
+    } catch (_) {}
+    try {
+      new PerformanceObserver(list => {
+        for (const e of list.getEntries()) {
+          if (e.duration < 2000) continue;
+          try {
+            localStorage.setItem(KEY, JSON.stringify({
+              at: Date.now(), duration: Math.round(e.duration), name: e.name,
+              active: window.__ideLastActive || "", url: location.pathname + location.search,
+            }));
+          } catch (_) {}
+        }
+      }).observe({ entryTypes: ["longtask"] });
+    } catch (_) {}
+  })();
+
   /* 组装编辑器左侧 gutters：自动并入「代码折叠」列。
      背景：requirements.txt / package.json / 可运行文件等模块会用自己的 setOption("gutters", …)
      整份覆盖 gutters；若这里不带上折叠列，行号旁的折叠三角会整列消失。
@@ -321,6 +353,13 @@
       localStorage.setItem("ide.session.activeTab", (active && sessionIsRestorable(active)) ? active.path : "");
     } catch (_) {}
   }
+  // 快速反复切换标签时把快照落盘合并成一次，避免每次 activate 都同步写三大块 localStorage
+  let _sessionSaveTimer = null;
+  function scheduleSessionSaveTabs() {
+    if (_sessionSaveTimer) return;
+    _sessionSaveTimer = setTimeout(() => { _sessionSaveTimer = null; sessionSaveTabs(); }, 60);
+  }
+  window.addEventListener("beforeunload", () => { if (_sessionSaveTimer) { clearTimeout(_sessionSaveTimer); _sessionSaveTimer = null; sessionSaveTabs(); } });
   // 会话恢复完成信号：SSH 等「刷新后不自动连接」的模块必须等它结束后再恢复自己的标签，
   // 否则会抢在文件标签之前拿到 active（刷新后焦点莫名跳到远程终端）。
   function markSessionRestored() {
@@ -2461,6 +2500,7 @@
   }
 
   function activate(tab) {
+    if (tab) window.__ideLastActive = (tab.name || "") + " | " + (tab.path || "");
     mountHost(tab);   // 编辑器容器必须先在所属组里，切换才会真正显示内容
     tabs.forEach(t => { if (t.group === tab.group) { t.host.classList.remove("active"); t.el.classList.remove("active"); } });
     tab.host.classList.add("active"); tab.el.classList.add("active");
@@ -2477,7 +2517,7 @@
     refreshTreeDirty(); ffOnTabChange();
     revealInTree(tab.path);          // 树列表跟随当前打开的文件高亮
     scrollTabIntoView(tab);
-    sessionSaveTabs();
+    scheduleSessionSaveTabs();
     // 广播「当前标签已切换」给插件（状态栏自定义项、面板等据此刷新）
     ideEmit("activeTabChanged", {
       path: tab.path, name: tab.name, group: tab.group, pluginView: !!tab.pluginView

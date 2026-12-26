@@ -7,10 +7,10 @@
 # 需要 MySQL 版本请使用 install_mysql.sh。
 #
 # 远程服务器一键安装并启动：
-#   curl -fsSL https://raw.githubusercontent.com/modefa888/File_Flask/main/install_sqlite.sh | bash
+#   curl -fsSL --connect-timeout 10 --max-time 60 https://raw.githubusercontent.com/modefa888/File_Flask/main/install_sqlite.sh | bash
 #
 # 带参数示例：
-#   curl -fsSL https://raw.githubusercontent.com/modefa888/File_Flask/main/install_sqlite.sh \
+#   curl -fsSL --connect-timeout 10 --max-time 60 https://raw.githubusercontent.com/modefa888/File_Flask/main/install_sqlite.sh \
 #     | PORT=8080 AUTH_PASSWORD='你的密码' INSTALL_DIR=/opt/file_flask bash
 #
 # 本机运行 / 查看帮助：
@@ -27,7 +27,7 @@ if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
 File_Flask 一键安装并运行 —— SQLite 版（无需数据库服务）
 
 用法:
-  curl -fsSL https://raw.githubusercontent.com/modefa888/File_Flask/main/install_sqlite.sh | bash
+  curl -fsSL --connect-timeout 10 --max-time 60 https://raw.githubusercontent.com/modefa888/File_Flask/main/install_sqlite.sh | bash
   curl -fsSL .../install_sqlite.sh | PORT=8080 AUTH_PASSWORD='你的密码' bash
   bash install_sqlite.sh
 

@@ -7,14 +7,14 @@
 # 也可通过 MYSQL_HOST 指向已有的外部 MySQL 服务（跳过本地安装）。
 #
 # 远程服务器一键安装并启动：
-#   curl -fsSL https://raw.githubusercontent.com/modefa888/File_Flask/main/install_mysql.sh | bash
+#   curl -fsSL --connect-timeout 10 --max-time 60 https://raw.githubusercontent.com/modefa888/File_Flask/main/install_mysql.sh | bash
 #
 # 带参数示例（自定义 MySQL 密码与端口）：
-#   curl -fsSL https://raw.githubusercontent.com/modefa888/File_Flask/main/install_mysql.sh \
+#   curl -fsSL --connect-timeout 10 --max-time 60 https://raw.githubusercontent.com/modefa888/File_Flask/main/install_mysql.sh \
 #     | PORT=8080 MYSQL_PASSWORD='数据库密码' MYSQL_DB=file_flask bash
 #
 # 连接已有外部 MySQL：
-#   curl -fsSL https://raw.githubusercontent.com/modefa888/File_Flask/main/install_mysql.sh \
+#   curl -fsSL --connect-timeout 10 --max-time 60 https://raw.githubusercontent.com/modefa888/File_Flask/main/install_mysql.sh \
 #     | MYSQL_HOST=10.0.0.10 MYSQL_USER=root MYSQL_PASSWORD='密码' bash
 #
 # 本机运行 / 查看帮助：
@@ -31,7 +31,7 @@ if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
 File_Flask 一键安装并运行 —— MySQL 版（自动安装/初始化 MySQL 或连接已有 MySQL）
 
 用法:
-  curl -fsSL https://raw.githubusercontent.com/modefa888/File_Flask/main/install_mysql.sh | bash
+  curl -fsSL --connect-timeout 10 --max-time 60 https://raw.githubusercontent.com/modefa888/File_Flask/main/install_mysql.sh | bash
   curl -fsSL .../install_mysql.sh | PORT=8080 MYSQL_PASSWORD='数据库密码' bash
   bash install_mysql.sh
 

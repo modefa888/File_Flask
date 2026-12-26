@@ -7,7 +7,7 @@
 #   INSTALL_DIR=/opt/file_flask bash status.sh
 #
 # 远程服务器一键检查：
-#   curl -fsSL https://raw.githubusercontent.com/modefa888/File_Flask/main/status.sh | bash
+#   curl -fsSL --connect-timeout 10 --max-time 60 https://raw.githubusercontent.com/modefa888/File_Flask/main/status.sh | bash
 #   curl -fsSL .../status.sh | INSTALL_DIR=/opt/file_flask bash
 #
 # 检查内容：Python 环境 / 虚拟环境 / 核心依赖 / .env 配置 / 服务进程 /

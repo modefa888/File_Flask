@@ -21,7 +21,7 @@ python run.py --debug             # 调试模式（代码改动自动重载）
 **SQLite 版**（`STORE_BACKEND=sqlite`，无需数据库服务，开箱即用）：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/modefa888/File_Flask/main/install_sqlite.sh | bash
+curl -fsSL --connect-timeout 10 --max-time 60 https://raw.githubusercontent.com/modefa888/File_Flask/main/install_sqlite.sh | bash
 ```
 
 （`install.sh` 为 SQLite 版的兼容入口，与 `install_sqlite.sh` 内容一致。）
@@ -29,22 +29,22 @@ curl -fsSL https://raw.githubusercontent.com/modefa888/File_Flask/main/install_s
 **MySQL 版**（`STORE_BACKEND=mysql`，自动安装并初始化本机 MariaDB/MySQL，创建专用库与账号；也可连接外部 MySQL）：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/modefa888/File_Flask/main/install_mysql.sh | bash
+curl -fsSL --connect-timeout 10 --max-time 60 https://raw.githubusercontent.com/modefa888/File_Flask/main/install_mysql.sh | bash
 ```
 
 自定义端口 / 登录密码 / 安装目录 / 数据库参数：
 
 ```bash
 # SQLite 版
-curl -fsSL https://raw.githubusercontent.com/modefa888/File_Flask/main/install_sqlite.sh \
+curl -fsSL --connect-timeout 10 --max-time 60 https://raw.githubusercontent.com/modefa888/File_Flask/main/install_sqlite.sh \
   | PORT=8080 AUTH_PASSWORD='你的密码' INSTALL_DIR=/opt/file_flask bash
 
 # MySQL 版（不传 MYSQL_PASSWORD 时自动生成随机密码并写入 .env）
-curl -fsSL https://raw.githubusercontent.com/modefa888/File_Flask/main/install_mysql.sh \
+curl -fsSL --connect-timeout 10 --max-time 60 https://raw.githubusercontent.com/modefa888/File_Flask/main/install_mysql.sh \
   | PORT=8080 MYSQL_PASSWORD='数据库密码' MYSQL_DB=file_flask bash
 
 # MySQL 版连接已有外部 MySQL
-curl -fsSL https://raw.githubusercontent.com/modefa888/File_Flask/main/install_mysql.sh \
+curl -fsSL --connect-timeout 10 --max-time 60 https://raw.githubusercontent.com/modefa888/File_Flask/main/install_mysql.sh \
   | MYSQL_HOST=10.0.0.10 MYSQL_USER=file_flask MYSQL_PASSWORD='数据库密码' bash
 ```
 
@@ -54,7 +54,7 @@ curl -fsSL https://raw.githubusercontent.com/modefa888/File_Flask/main/install_m
 
 ```bash
 bash status.sh                                    # 本机项目目录
-curl -fsSL https://raw.githubusercontent.com/modefa888/File_Flask/main/status.sh \
+curl -fsSL --connect-timeout 10 --max-time 60 https://raw.githubusercontent.com/modefa888/File_Flask/main/status.sh \
   | INSTALL_DIR=/opt/file_flask bash              # 远程服务器
 ```
 

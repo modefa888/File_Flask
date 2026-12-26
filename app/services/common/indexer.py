@@ -538,7 +538,8 @@ def _build_index(roots):
                 if not os.path.isdir(root):
                     all_errors.append(f"{root}: 目录不存在")
                     continue
-                _INDEX_META["status_detail"] = f"正在扫描 {os.path.basename(root.rstrip('/\\\\'))}..."
+                _scan_name = os.path.basename(root.rstrip('/\\\\'))
+                _INDEX_META["status_detail"] = f"正在扫描 {_scan_name}..."
                 count, err = _scan_root(root, stop_event, tconn)
                 total_count += count
                 if err:

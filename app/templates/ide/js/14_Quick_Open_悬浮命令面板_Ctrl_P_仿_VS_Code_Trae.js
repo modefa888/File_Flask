@@ -238,7 +238,9 @@
       navHist.busy = false;          // 已打开标签的切换不依赖异步状态，顺手解除可能残留的锁
       navHist.busyAt = 0;
       try {
-        if (typeof window.__ideActivateTab === "function") window.__ideActivateTab(existing);
+        // 走统一节流入口：快速来回点 ← → 时限制切换频率并合并到最后一次点击
+        if (typeof window.__ideRequestUserSwitch === "function") window.__ideRequestUserSwitch(existing);
+        else if (typeof window.__ideActivateTab === "function") window.__ideActivateTab(existing);
         if (existing.cm && target.line) {
           const l = Math.max(0, Math.min(target.line | 0, existing.cm.lineCount() - 1));
           existing.cm.setCursor(l, 0);

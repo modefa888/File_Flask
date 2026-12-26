@@ -2319,13 +2319,9 @@
       e.stopPropagation();
       if (e.target.closest(".t-close")) Promise.resolve(closeTab(tab)).catch(err => console.error("关闭标签失败", err));
       else {
-        activate(tab);
-        // 「仅用户点击标签才执行」的钩子（SSH 占位标签靠它建连）。
-        // 注意不能用 activate 里的 onActivate：会话恢复 / 关闭其它标签的兜底激活
-        // 也会走 activate，那些场景不该建立远程连接。
-        if (typeof tab.onUserClick === "function") {
-          try { tab.onUserClick(); } catch (_) {}
-        }
+        // 走统一节流入口：快速来回点标签时限制切换频率并合并到最后一次点击；
+        // onUserClick（SSH 占位标签建连）在真正完成切换时由 doUserSwitch 调用
+        requestUserSwitch(tab);
       }
     });
     setupTabDrag(el, tab);
@@ -2642,6 +2638,55 @@
       ? "在线项目 IDE — " + cleanTabName(active.name, active.path)
       : "在线项目 IDE";
   }
+
+  /* ---------- 用户切换标签节流（防快速来回点标签/箭头把页面拖卡） ----------
+     问题：反复快速点标签栏里的两个标签（或右上角 ← →）时，每次点击都会完整执行一遍
+     activate：mountHost / 切类 / CodeMirror refresh / 文件树 revealInTree / 各插件 onActivate…
+     极短时间叠加大量重活容易让主线程忙不过来，表现为网页卡死。
+     做法：相邻两次「用户主动切换」至少间隔 TAB_SWITCH_MIN_MS；
+     冷却期内的多次点击合并成一个待切目标（只保留最后一次），冷却结束只切一次，
+     既限制频率又不丢最后一次点击。对正常操作（间隔 >150ms）完全无感。
+     程序内部调用 activate（打开文件、恢复会话、关闭兜底等）不受此限制。 */
+  const TAB_SWITCH_MIN_MS = 150;
+  let lastUserSwitchAt = 0;
+  let pendingSwitchTab = null;
+  let pendingSwitchTimer = 0;
+
+  function doUserSwitch(tab) {
+    if (!tab) return;
+    activate(tab);
+    lastUserSwitchAt = Date.now();
+    // 「仅用户点击标签才执行」的钩子（SSH 占位标签靠它建连）；
+    // 注意：不能在 activate 通用钩子 onActivate 里做，会话恢复 / 兜底激活不该建连
+    if (typeof tab.onUserClick === "function") {
+      try { tab.onUserClick(); } catch (_) {}
+    }
+  }
+
+  function requestUserSwitch(tab) {
+    if (!tab) return;
+    if (tabs.indexOf(tab) < 0) return;
+    const now = Date.now();
+    const gap = now - lastUserSwitchAt;
+    if (gap >= TAB_SWITCH_MIN_MS) {
+      if (pendingSwitchTimer) { clearTimeout(pendingSwitchTimer); pendingSwitchTimer = 0; }
+      pendingSwitchTab = null;
+      doUserSwitch(tab);
+      return;
+    }
+    // 冷却期内：只记住最后一个目标，冷却结束后统一切一次
+    pendingSwitchTab = tab;
+    if (pendingSwitchTimer) return;
+    pendingSwitchTimer = setTimeout(function () {
+      pendingSwitchTimer = 0;
+      const t = pendingSwitchTab;
+      pendingSwitchTab = null;
+      if (!t || tabs.indexOf(t) < 0) return;   // 期间目标标签已被关闭
+      doUserSwitch(t);
+    }, Math.max(0, TAB_SWITCH_MIN_MS - gap));
+  }
+  // 供 14_ 的导航箭头（← →）复用同一节流入口
+  window.__ideRequestUserSwitch = requestUserSwitch;
 
   function activate(tab) {
     if (!tab) return;

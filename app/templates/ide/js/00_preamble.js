@@ -77,6 +77,13 @@
     }
     function send(kind, obj) {
       try {
+        // 点击失效类事件同时交给全局看门狗（99_）：连续失败时自动恢复界面响应
+        if ((kind === "deadclick" || kind === "blocked") &&
+            typeof window.__ideWatchdogAlert === "function") {
+          window.__ideWatchdogAlert(kind, obj);
+        }
+      } catch (_) {}
+      try {
         if (sentCount >= 12) return;
         const raw = JSON.stringify(Object.assign({ kind: kind }, obj || {})).slice(0, 1800);
         const key = kind + "|" + raw.slice(0, 80);
@@ -1832,6 +1839,12 @@
   // 供 14_ 的「← → 导航历史」同步切换已打开标签使用（无需重新读盘 / 无异步锁）
   window.__ideFindTab = findTab;
   window.__ideActivateTab = activate;
+  // 供 99_ 全局看门狗自愈使用：重新激活当前标签（修正空白编辑器 / 状态错位），
+  // 直接调 activate 而非模拟点击，不会触发 onUserClick（不会重连 SSH 等）
+  window.__ideReactivateActive = function () {
+    try { if (active) { activate(active); return true; } } catch (_) {}
+    return false;
+  };
 
   // 大文件阈值：超过则关闭语法高亮与全量脏值比对，保证流畅
   const BIG_FILE_BYTES = 400 * 1024;

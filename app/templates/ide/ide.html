@@ -401,6 +401,8 @@ try { if (localStorage.getItem('ide.sidebar.collapsed') === '1') document.docume
    均为自包含 IIFE，只依赖全局 fetch/DOM，放在 16_ 关闭大 IIFE 之后加载 #}
 {% include 'ide/js/63_实用工具箱.js' %}
 {% include 'ide/js/65_命令面板.js' %}
+{# 全局看门狗：监测主线程卡顿 / 点击失效 / 透明遮挡层并自动恢复响应，必须最后加载 #}
+{% include 'ide/js/99_全局看门狗_主线程卡顿与点击失效监测_自动恢复.js' %}
 </script>
 {# 自定义下拉框：把 IDE 里剩下的原生 <select> 统一升级成自绘下拉（各模块自带的 *-sel-native 会跳过） #}
 <script src="/static/js/custom-select.js"></script>

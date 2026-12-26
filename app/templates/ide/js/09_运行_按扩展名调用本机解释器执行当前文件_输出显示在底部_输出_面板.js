@@ -182,7 +182,7 @@
       rec.buf.forEach(function(l) {
         var s = document.createElement("span");
         if (l.c) s.className = l.c;
-        s.textContent = l.m;
+        s.innerHTML = (typeof tpLinkify === "function") ? tpLinkify(l.m, ROOT) : esc(l.m);
         frag.appendChild(s);
       });
       body.appendChild(frag);
@@ -200,7 +200,7 @@
     (curHist ? curHist.buf : []).forEach(function(l) {
       var s = document.createElement("span");
       if (l.c) s.className = l.c;
-      s.textContent = l.m;
+      s.innerHTML = (typeof tpLinkify === "function") ? tpLinkify(l.m, ROOT) : esc(l.m);
       body.appendChild(s);
     });
     body.scrollTop = body.scrollHeight;
@@ -365,7 +365,7 @@
     const body = $("opBody");
     const span = document.createElement("span");
     if (cls) span.className = cls;
-    span.textContent = (text || "");
+    span.innerHTML = (typeof tpLinkify === "function") ? tpLinkify(text || "", ROOT) : esc(text || "");
     body.appendChild(span);
     if (typeof opFindNewLine === "function") opFindNewLine(span);   // 搜索条开着时新行实时参与匹配
     opTrimLines(body);

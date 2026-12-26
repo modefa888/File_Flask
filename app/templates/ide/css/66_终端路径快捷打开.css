@@ -1,0 +1,39 @@
+/* 终端 / 输出里可点击的文件路径（见 66_终端路径快捷打开.js）
+   复用 .op-link 的配色语义：默认虚线下划线提示可点，悬停高亮 */
+.term-body a.tp-link,
+.op-body a.tp-link,
+.logview .log-line a.tp-link {
+  color: #4fc1ff;
+  text-decoration: underline;
+  text-decoration-style: dotted;
+  text-underline-offset: 2px;
+  cursor: pointer;
+  border-radius: 3px;
+  padding: 0 1px;
+  word-break: break-all;
+}
+.term-body a.tp-link:hover,
+.op-body a.tp-link:hover,
+.logview .log-line a.tp-link:hover {
+  color: #8ad8ff;
+  text-decoration-style: solid;
+  background: rgba(79, 193, 255, .14);
+}
+.term-body a.tp-link:active,
+.op-body a.tp-link:active,
+.logview .log-line a.tp-link:active {
+  background: rgba(79, 193, 255, .26);
+}
+.term-body a.tp-link.ask,
+.op-body a.tp-link.ask,
+.logview .log-line a.tp-link.ask { opacity: .6; }
+
+:where(html.theme-light) .term-body a.tp-link,
+:where(html.theme-light) .op-body a.tp-link,
+:where(html.theme-light) .logview .log-line a.tp-link { color: #005fb8; }
+:where(html.theme-light) .term-body a.tp-link:hover,
+:where(html.theme-light) .op-body a.tp-link:hover,
+:where(html.theme-light) .logview .log-line a.tp-link:hover {
+  color: #004f99;
+  background: rgba(0, 95, 184, .1);
+}

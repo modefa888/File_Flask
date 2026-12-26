@@ -744,6 +744,8 @@
     const sess = SESS[sid] = { term, fit, es: null, cols: term.cols, rows: term.rows, tab: tab, alive: true,
       home: home || "", cwd: cwd || home || "", cwdBuf: "",
       sysinfo: sysinfo || null };                    // 远端 home / 当前目录 / 系统信息（状态栏、说明卡用）
+    // 输出里的文件路径可点击：用自带的远程文件查看器 / 文件夹管理器打开（见 66_）
+    if (typeof tpRegisterXtermLinks === "function") tpRegisterXtermLinks(term, c, sess);
     tab.sshSid = sid;                              // 侧栏「常用命令」通过 tab 找到当前会话
     tab.sshCwd = sess.cwd;
     // 侧栏按钮跟着会话状态走：openSshTermTab 里的 renderSshList 早于本函数执行，

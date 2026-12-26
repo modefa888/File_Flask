@@ -29,7 +29,7 @@
     const body = $("logBody");
     const d = document.createElement("div");
     d.className = "log-line" + (cls ? " " + cls : "");
-    d.textContent = m;
+    d.innerHTML = (typeof tpLinkify === "function") ? tpLinkify(m, ROOT) : esc(String(m));
     body.appendChild(d);
     if (typeof opFindNewLine === "function") opFindNewLine(d);      // 搜索条开着时新行实时参与匹配
     while (body.childElementCount > LOG_BUF_MAX) {                  // 超上限淘汰最旧的行
@@ -85,7 +85,7 @@
       L.buf.forEach(l => {
         const d = document.createElement("div");
         d.className = "log-line" + (l.c ? " " + l.c : "");
-        d.textContent = l.m;
+        d.innerHTML = (typeof tpLinkify === "function") ? tpLinkify(l.m, ROOT) : esc(String(l.m));
         frag.appendChild(d);
       });
       body.appendChild(frag);

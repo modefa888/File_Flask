@@ -13,7 +13,7 @@
     if (!s || !s.body) return;
     const span = document.createElement("span");
     if (cls) span.className = cls;
-    span.textContent = text;
+    span.innerHTML = tpLinkify(text, s.cwd);
     s.body.appendChild(span);
     s.body.scrollTop = s.body.scrollHeight;
   }
@@ -57,7 +57,7 @@
     ansiSegments(text).forEach(seg => {
       const span = document.createElement("span");
       if (seg.cls.length) span.className = seg.cls.join(" ");
-      span.textContent = seg.text;
+      span.innerHTML = tpLinkify(seg.text, s.cwd);
       s.body.appendChild(span);
     });
     s.body.scrollTop = s.body.scrollHeight;

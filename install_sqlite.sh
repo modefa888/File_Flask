@@ -158,17 +158,43 @@ if ! "$PYTHON_BIN" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 8) else
 fi
 log "Python: $("$PYTHON_BIN" --version 2>&1)"
 
-# venv / pip 支持检查
-if [ "$SKIP_DEPS" != "1" ] && ! "$PYTHON_BIN" -m venv --help >/dev/null 2>&1; then
+# venv / pip 可用性探测（真正创建一次临时虚拟环境，避免 --help 误判）
+venv_works() {
+    local tmp
+    tmp="$(mktemp -d)" || return 1
+    if "$PYTHON_BIN" -m venv "$tmp/probe" >/dev/null 2>&1 \
+        && [ -x "$tmp/probe/bin/python" ] \
+        && "$tmp/probe/bin/python" -m pip --version >/dev/null 2>&1; then
+        rm -rf "$tmp"
+        return 0
+    fi
+    rm -rf "$tmp"
+    return 1
+}
+
+PYVER="$("$PYTHON_BIN" -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
+if ! venv_works; then
+    if [ "$SKIP_DEPS" = "1" ]; then
+        die "Python 缺少可用的 venv/ensurepip，且 SKIP_DEPS=1 已跳过依赖安装"
+    fi
+    log "检测到 Python 缺少 venv/ensurepip，正在安装系统依赖..."
     if command -v apt-get >/dev/null 2>&1; then
         install_system_packages python3-venv python3-pip python3-dev build-essential
+        venv_works || install_system_packages "python${PYVER}-venv"
     elif command -v dnf >/dev/null 2>&1 || command -v yum >/dev/null 2>&1; then
         install_system_packages python3-pip python3-devel gcc
     elif command -v apk >/dev/null 2>&1; then
         install_system_packages py3-pip py3-venv python3-dev build-base
+    elif command -v pacman >/dev/null 2>&1; then
+        install_system_packages python-pip base-devel
+    elif command -v zypper >/dev/null 2>&1; then
+        install_system_packages python3-pip python3-devel gcc
+    elif command -v brew >/dev/null 2>&1; then
+        :
     else
-        die "当前 Python 缺少 venv 模块，请安装 python3-venv / python3-pip"
+        die "当前 Python 缺少可用的 venv/ensurepip，请手动安装后重跑"
     fi
+    venv_works || die "venv 仍不可用，请手动执行: apt install python${PYVER}-venv python3-pip 后重跑"
 fi
 
 # ---------- 获取代码 ----------
@@ -199,9 +225,13 @@ fi
 # ---------- Python 虚拟环境与依赖 ----------
 VENV_DIR="$INSTALL_DIR/.venv"
 VENV_PYTHON="$VENV_DIR/bin/python"
-if [ ! -x "$VENV_PYTHON" ]; then
+if [ ! -x "$VENV_PYTHON" ] || ! "$VENV_PYTHON" -m pip --version >/dev/null 2>&1; then
     log "创建虚拟环境..."
-    "$PYTHON_BIN" -m venv "$VENV_DIR" || die "创建虚拟环境失败"
+    if [ -e "$VENV_DIR" ]; then
+        rm -rf "$VENV_DIR"
+    fi
+    "$PYTHON_BIN" -m venv "$VENV_DIR" \
+        || die "创建虚拟环境失败，请安装 python${PYVER}-venv（Debian/Ubuntu: apt install python${PYVER}-venv）后重跑"
 fi
 
 log "安装 Python 依赖..."

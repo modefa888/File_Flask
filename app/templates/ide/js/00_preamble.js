@@ -1701,6 +1701,9 @@
 
   /* ---------- 打开/切换标签 ---------- */
   function findTab(path) { return tabs.find(t => t.path === path); }
+  // 供 14_ 的「← → 导航历史」同步切换已打开标签使用（无需重新读盘 / 无异步锁）
+  window.__ideFindTab = findTab;
+  window.__ideActivateTab = activate;
 
   // 大文件阈值：超过则关闭语法高亮与全量脏值比对，保证流畅
   const BIG_FILE_BYTES = 400 * 1024;

@@ -215,8 +215,10 @@
     navHist.idx = navHist.list.length - 1;
     navBtns();
   }
-  // 单次导航：加 busy 单飞锁 + 超时兜底，避免「点 ← 回撤后马上切换标签」时
-  // 多个 openFile/activate 交错，或某个文件读取挂住导致整个页面卡死。
+  // 单次导航：
+  // 1) 目标标签已经在编辑器里打开时，直接同步 activate —— 不设 busy、不 await，
+  //    这样「点 ← → 在已打开标签之间来回切换」是纯同步操作，绝不因异步加载挂住而锁死箭头；
+  // 2) 目标已被关闭、需要重新读盘时，才走 openFileAt，并加 busy 单飞锁 + 5s 超时兜底。
   async function navGo(delta) {
     if (navHist.busy) return;
     let next = navHist.idx + delta;
@@ -229,6 +231,20 @@
     const target = navHist.list[next];
     if (!target) return;
     navHist.idx = next;
+    // 已打开的标签：同步切换，直接返回（含恢复光标行）
+    const existing = (typeof window.__ideFindTab === "function") ? window.__ideFindTab(target.path) : null;
+    if (existing) {
+      if (typeof window.__ideActivateTab === "function") window.__ideActivateTab(existing);
+      if (existing.cm && target.line) {
+        try {
+          const l = Math.max(0, Math.min(target.line | 0, existing.cm.lineCount() - 1));
+          existing.cm.setCursor(l, 0);
+        } catch (_) {}
+      }
+      navBtns();
+      return;
+    }
+    // 未打开：重新读盘，单飞锁 + 超时兜底
     navHist.lock = true;
     navHist.busy = true;
     navBtns();
@@ -236,7 +252,7 @@
     try {
       await Promise.race([
         openFileAt(target.path, target.name, target.line || 0, 0, 0),
-        new Promise(resolve => { timer = setTimeout(() => { timedOut = true; resolve(); }, 12000); }),
+        new Promise(resolve => { timer = setTimeout(() => { timedOut = true; resolve(); }, 5000); }),
       ]);
       if (timedOut && typeof toast === "function") toast("导航加载超时，已恢复响应", "warn");
     } catch (_) {

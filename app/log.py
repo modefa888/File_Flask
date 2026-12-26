@@ -1,7 +1,9 @@
-"""统一日志模块：控制台 + 每日轮转 JSON 文件日志。
+"""统一日志模块：控制台 + 每日轮转 JSON 文件日志（app.log）+ 错误日志（error.log）。
 
 所有业务模块通过 get_logger() 获取同一个名为 "fm" 的记录器，
 HTTP 请求/响应的 JSON 结构化日志由 app/__init__.py 的请求中间件写入。
+app.log 记录全部 INFO 及以上日志；error.log 只记录 ERROR / CRITICAL（含异常堆栈），
+便于快速定位报错，两者均按天轮转、保留 15 天。
 """
 import json
 import logging
@@ -106,6 +108,21 @@ def _build_logger(name: str = "fm") -> logging.Logger:
             break
     else:
         logger.warning("日志文件不可写，仅输出到控制台：%s", first_err)
+
+    # error.log：只记录 ERROR / CRITICAL（含异常堆栈），沿用与 app.log 相同的目录与轮转策略
+    if _LOG_DIR:
+        err_candidates = [
+            os.path.join(_LOG_DIR, "error.log"),
+            os.path.join(_LOG_DIR, "error_%s.log" % (os.environ.get("USER") or os.getuid())),
+        ]
+        for path in err_candidates:
+            handler, err = _open_file_handler(path)
+            if handler is not None:
+                handler.setLevel(logging.ERROR)
+                logger.addHandler(handler)
+                break
+        else:
+            logger.warning("错误日志文件不可写，错误仅写入 app.log 与控制台：%s", err)
     return logger
 
 

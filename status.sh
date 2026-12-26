@@ -290,7 +290,8 @@ if [ -d "$PROJECT_DIR/data" ]; then
 fi
 RUN_LOG="$PROJECT_DIR/logs/run.log"
 APP_LOG="$PROJECT_DIR/logs/app.log"
-for _lf in "$RUN_LOG" "$APP_LOG"; do
+ERROR_LOG="$PROJECT_DIR/logs/error.log"
+for _lf in "$RUN_LOG" "$APP_LOG" "$ERROR_LOG"; do
     if [ -f "$_lf" ]; then
         _mtime="$(stat -c '%y' "$_lf" 2>/dev/null | cut -d. -f1)"
         printf '  日志 %s: 最后写入 %s\n' "$(basename "$_lf")" "$_mtime"

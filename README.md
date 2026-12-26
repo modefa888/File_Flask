@@ -157,7 +157,7 @@ MySQL 连接、切换数据源，以及切换时勾选数据迁移（合并补�
 
 ### 其他
 - 移动端适配页面（`/m`）
-- JSON 结构化日志，每日轮转保留 15 天（`logs/app.log`），每次 HTTP 请求/响应均记录
+- JSON 结构化日志，每日轮转保留 15 天：`logs/app.log` 记录全部 INFO 及以上（含每次 HTTP 请求/响应），`logs/error.log` 只记录 ERROR / CRITICAL 与异常堆栈，方便快速排查报错；控制台 / nohup 输出在 `logs/run.log`
 - PyInstaller 打包支持（`FileManager.spec`，产物在 `dist/`）
 
 ## 目录结构

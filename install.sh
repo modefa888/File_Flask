@@ -537,7 +537,8 @@ log "✅ 安装并启动成功！"
 echo "   访问地址: http://${SERVER_IP}:${EFFECTIVE_PORT}"
 echo "   安装目录: $INSTALL_DIR"
 echo "   登录账号: 见 $ENV_FILE（默认 admin / admin123，建议修改）"
-echo "   运行日志: $RUN_LOG"
+echo "   控制台日志: $RUN_LOG"
+echo "   业务日志: $INSTALL_DIR/logs/app.log（全量）/ $INSTALL_DIR/logs/error.log（仅错误）"
 if [ "$use_systemd" = "1" ]; then
     echo "   常用命令: systemctl status $SERVICE_NAME | restart $SERVICE_NAME | stop $SERVICE_NAME"
 else

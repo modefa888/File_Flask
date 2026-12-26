@@ -311,7 +311,8 @@ SERVER_IP="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
 echo ""
 log "✅ 启动成功！"
 echo "   访问地址: http://${SERVER_IP}:${PORT}"
-echo "   运行日志: $RUN_LOG"
+echo "   控制台日志: $RUN_LOG"
+echo "   业务日志: $PROJECT_DIR/logs/app.log（全量）/ $PROJECT_DIR/logs/error.log（仅错误）"
 if systemd_active; then
     echo "   常用命令: systemctl status $SERVICE_NAME | restart $SERVICE_NAME | stop $SERVICE_NAME"
 else

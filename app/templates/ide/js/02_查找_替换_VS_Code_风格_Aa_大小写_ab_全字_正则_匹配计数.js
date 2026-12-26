@@ -1377,6 +1377,10 @@
       items.push({ divider: true });
     } else if (selText) {
       items.push({ label: "复制", sc: "Ctrl+C", act: () => copyText(selText) });
+      // 只读区域（运行输出 / 日志）选中英文 → 本地翻译
+      if (typeof ltHasEnglish === "function" && ltHasEnglish(selText)) {
+        items.push({ label: "本地翻译", icon: "bi-translate", act: () => ltPopShow(selText, x, y) });
+      }
       items.push({ divider: true });
     }
     items.push({ label: "查找", sc: "Ctrl+F", act: () => { activate(tab); ffOpen(false); } });

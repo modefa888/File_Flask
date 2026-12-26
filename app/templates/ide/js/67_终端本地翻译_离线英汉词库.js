@@ -953,3 +953,66 @@
     if (ltPop && e.target && !(e.target.closest && e.target.closest(".lt-pop"))) ltPopClose();
   }, true);
   document.addEventListener("keydown", e => { if (e.key === "Escape" && ltPop) ltPopClose(); });
+
+  /* ---------- 通用「译」小按钮：输出 / 运行日志 / 调试输出等只读文本区选中英文即浮出 ----------
+     SSH xterm 自带独立的「译」按钮（38_...js），这里排除 .xterm 避免重复；
+     编辑器右键菜单已有「本地翻译」，这里也排除 .CodeMirror / 输入框 / 按钮。 */
+  let ltSelBtn = null, ltSelTimer = null;
+  function ltSelBtnHide() {
+    if (ltSelTimer) { clearTimeout(ltSelTimer); ltSelTimer = null; }
+    if (ltSelBtn) { ltSelBtn.remove(); ltSelBtn = null; }
+  }
+  const LT_SEL_EXCLUDE =
+    ".lt-pop, .lt-sel-btn, .xterm, .CodeMirror, input, textarea, select, button, [contenteditable='true']";
+  document.addEventListener("mouseup", e => {
+    // 点在「译」按钮上时不要移除它，否则后续 click 事件无法派发
+    if (e.target && e.target.closest && e.target.closest(".lt-sel-btn")) return;
+    ltSelBtnHide();
+    if (e.button !== 0 || typeof ltHasEnglish !== "function" || typeof ltPopShow !== "function") return;
+    if (e.target && e.target.closest && e.target.closest(LT_SEL_EXCLUDE)) return;
+    ltSelTimer = setTimeout(() => {
+      ltSelTimer = null;
+      const sel = (window.getSelection() || "").toString().trim();
+      if (!sel || sel.length > 12000 || !ltHasEnglish(sel.slice(0, 4000))) return;
+      let x = e.clientX, y = e.clientY;
+      try {
+        const r = window.getSelection().getRangeAt(0).getBoundingClientRect();
+        if (r && (r.width || r.height)) { x = r.right; y = r.bottom; }
+      } catch (_) {}
+      const b = document.createElement("button");
+      b.className = "lt-sel-btn";
+      b.innerHTML = '<i class="bi bi-translate"></i> 译';
+      b.style.left = Math.max(6, Math.min(x + 10, window.innerWidth - 56)) + "px";
+      b.style.top = Math.max(6, y - 34) + "px";
+      b.onmousedown = ev => { ev.preventDefault(); ev.stopPropagation(); };
+      b.onclick = ev => { ev.stopPropagation(); ltSelBtnHide(); ltPopShow(sel, x, y); };
+      document.body.appendChild(b);
+      ltSelBtn = b;
+    }, 10);
+  });
+  document.addEventListener("mousedown", e => {
+    if (e.target && e.target.closest && e.target.closest(".lt-sel-btn")) return;
+    ltSelBtnHide();
+  }, true);
+  document.addEventListener("contextmenu", ltSelBtnHide);
+  document.addEventListener("keydown", e => { if (e.key === "Escape") ltSelBtnHide(); });
+
+  /* ---------- 底部面板标题栏「翻译」按钮：一键翻译当前可见输出（优先选中文本） ---------- */
+  function ltBindBottomTranslate() {
+    const btn = document.getElementById("bpTrBtn");
+    if (!btn || btn.dataset.ltBound) return;
+    btn.dataset.ltBound = "1";
+    btn.onclick = () => {
+      let text = (window.getSelection() || "").toString().trim();
+      if (!text) {
+        const pane = document.querySelector("#bottomPanel .bp-pane.active");
+        if (pane) text = (pane.innerText || pane.textContent || "").trim();
+      }
+      if (!text) { toast("当前输出面板没有可翻译的内容", "warn"); return; }
+      ltSelBtnHide();
+      const r = btn.getBoundingClientRect();
+      ltPopShow(text, r.left, r.bottom);
+    };
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", ltBindBottomTranslate);
+  else ltBindBottomTranslate();

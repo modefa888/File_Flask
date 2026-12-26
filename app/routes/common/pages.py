@@ -11,6 +11,7 @@ GET /m/tools      移动版工具台（短路径别名）
 GET /ide          IDE 代码编辑器页面
 GET /collab       协作编辑邀请链接落地页（携 token 加入）"""
 import re
+import time
 
 from flask import Blueprint, jsonify, make_response, redirect, render_template, request
 
@@ -117,15 +118,27 @@ def ide_entry():
                         app_version=config.APP_VERSION)
 
 
-# 前端主线程卡顿探针上报（见 ide/js/00_preamble.js 的 initStallProbe）：
-# 只把长任务时长 / 当时激活的标签记进日志，便于定位偶发卡死，不落库、不回显
+# 前端诊断上报（见 ide/js/00_preamble.js 的 initDiagReporter）：
+# kind = stall（主线程长任务）/ jserror（JS 异常）/ deadclick（点击无响应，可能被遮罩挡住）
+# 只把现场记进日志，便于定位偶发卡死，不落库、不回显
 @bp.route("/api/ide/diag", methods=["POST"])
 def ide_diag():
     try:
         d = request.get_json(silent=True) or {}
         raw = d.get("data") or ""
+        kind = str(d.get("kind") or "stall")[:24]
         if isinstance(raw, str) and len(raw) <= 2000:
-            _log.info("IDE_DIAG stall=%s", raw)
+            _log.info("IDE_DIAG %s=%s", kind, raw)
+            # 另存一份到 logs/ide_diag.log，排查时不用在 app.log 里大海捞针
+            try:
+                import os
+                from ...log import _LOG_DIR
+                if _LOG_DIR:
+                    p = os.path.join(_LOG_DIR, "ide_diag.log")
+                    with open(p, "a", encoding="utf-8") as f:
+                        f.write("%s [%s] %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), kind, raw))
+            except Exception:
+                pass
     except Exception:
         pass
     return jsonify({"ok": True})

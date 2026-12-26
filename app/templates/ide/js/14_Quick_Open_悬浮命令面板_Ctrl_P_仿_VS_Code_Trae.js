@@ -199,11 +199,13 @@
   qoMask.addEventListener("mousedown", (e) => { if (e.target === qoMask) qoClose(); });
 
   /* ---------- 编辑器导航历史（右上角 ← →） ---------- */
-  const navHist = { list: [], idx: -1, lock: false, busy: false };
+  const navHist = { list: [], idx: -1, lock: false, busy: false, busyAt: 0 };
   function navBtns() {
     $("tbNavBack").disabled = navHist.busy || navHist.idx <= 0;
     $("tbNavFwd").disabled = navHist.busy || navHist.idx >= navHist.list.length - 1;
   }
+  // 供 activate 收尾 / 会话恢复后校准按钮状态：清掉可能残留的 busy 锁
+  window.__ideNavSync = function () { navHist.busy = false; navHist.busyAt = 0; navBtns(); };
   function navPush(path, name) {
     if (navHist.lock || navHist.busy) return;
     const cur = navHist.list[navHist.idx];
@@ -216,11 +218,10 @@
     navBtns();
   }
   // 单次导航：
-  // 1) 目标标签已经在编辑器里打开时，直接同步 activate —— 不设 busy、不 await，
-  //    这样「点 ← → 在已打开标签之间来回切换」是纯同步操作，绝不因异步加载挂住而锁死箭头；
+  // 1) 目标标签已经在编辑器里打开时，直接同步 activate —— 不设 busy、不 await、也不看 busy，
+  //    这样「点 ← → 在已打开标签之间来回切换」是纯同步操作，绝不会被上一次异步导航的锁拖住；
   // 2) 目标已被关闭、需要重新读盘时，才走 openFileAt，并加 busy 单飞锁 + 5s 超时兜底。
   async function navGo(delta) {
-    if (navHist.busy) return;
     let next = navHist.idx + delta;
     // 跳过内部虚拟路径（\u0000 工具视图 / \u0001 差异视图等）：它们不是真实文件，
     // 交给 openFileAt 会拼出错误路径甚至卡在加载态
@@ -230,23 +231,30 @@
     }
     const target = navHist.list[next];
     if (!target) return;
-    navHist.idx = next;
     // 已打开的标签：同步切换，直接返回（含恢复光标行）
     const existing = (typeof window.__ideFindTab === "function") ? window.__ideFindTab(target.path) : null;
     if (existing) {
-      if (typeof window.__ideActivateTab === "function") window.__ideActivateTab(existing);
-      if (existing.cm && target.line) {
-        try {
+      navHist.idx = next;
+      navHist.busy = false;          // 已打开标签的切换不依赖异步状态，顺手解除可能残留的锁
+      navHist.busyAt = 0;
+      try {
+        if (typeof window.__ideActivateTab === "function") window.__ideActivateTab(existing);
+        if (existing.cm && target.line) {
           const l = Math.max(0, Math.min(target.line | 0, existing.cm.lineCount() - 1));
           existing.cm.setCursor(l, 0);
-        } catch (_) {}
+        }
+      } catch (e) {
+        try { if (window.__ideDiagError) window.__ideDiagError("navGo.sync", e); } catch (_) {}
       }
       navBtns();
       return;
     }
-    // 未打开：重新读盘，单飞锁 + 超时兜底
+    // 未打开：重新读盘，单飞锁 + 超时兜底；锁超过 8s 视为残留自动解除
+    if (navHist.busy && Date.now() - (navHist.busyAt || 0) < 8000) return;
+    navHist.idx = next;
     navHist.lock = true;
     navHist.busy = true;
+    navHist.busyAt = Date.now();
     navBtns();
     let timer = null, timedOut = false;
     try {
@@ -255,12 +263,14 @@
         new Promise(resolve => { timer = setTimeout(() => { timedOut = true; resolve(); }, 5000); }),
       ]);
       if (timedOut && typeof toast === "function") toast("导航加载超时，已恢复响应", "warn");
-    } catch (_) {
+    } catch (e) {
+      try { if (window.__ideDiagError) window.__ideDiagError("navGo.open", e); } catch (_) {}
       if (typeof toast === "function") toast("导航跳转失败", "warn");
     } finally {
       if (timer) clearTimeout(timer);
       navHist.lock = false;
       navHist.busy = false;
+      navHist.busyAt = 0;
       navBtns();
     }
   }

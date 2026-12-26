@@ -57,6 +57,133 @@
     } catch (_) {}
   })();
 
+  /* ---------- 诊断上报（只记录现场，不影响交互） ----------
+     1) jserror   ：全局捕获未处理异常 / Promise 拒绝，连同当前标签一起上报；
+     2) deadclick ：点了标签或右上角 ← → 后 600ms 内激活标签没有变化（页面「点了没反应」），
+                    把点击位置最上层元素 + 所有可能挡住页面的全屏 fixed 层一起上报，
+                    用来区分「被透明遮罩挡住」还是「事件处理抛错」。
+     上报汇总到 logs/ide_diag.log（见 routes/common/pages.py 的 /api/ide/diag）。 */
+  (function initDiagReporter() {
+    const sent = Object.create(null);
+    let sentCount = 0;
+    function desc(el) {
+      if (!el) return "null";
+      if (el.nodeType !== 1) return String(el.nodeName || "text");
+      let s = el.tagName.toLowerCase();
+      if (el.id) s += "#" + el.id;
+      const c = (typeof el.className === "string" ? el.className : "").trim();
+      if (c) s += "." + c.split(/\s+/).slice(0, 4).join(".");
+      return s.slice(0, 120);
+    }
+    function send(kind, obj) {
+      try {
+        if (sentCount >= 12) return;
+        const raw = JSON.stringify(Object.assign({ kind: kind }, obj || {})).slice(0, 1800);
+        const key = kind + "|" + raw.slice(0, 80);
+        if (sent[key]) return;
+        sent[key] = 1; sentCount++;
+        fetch("/api/ide/diag", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ kind: kind, data: raw }), keepalive: true,
+        }).catch(() => {});
+      } catch (_) {}
+    }
+    window.__ideDiag = send;
+    window.__ideDiagError = function (where, err) {
+      send("jserror", {
+        where: String(where || "").slice(0, 60),
+        msg: String((err && err.message) || err || "").slice(0, 240),
+        stack: err && err.stack ? String(err.stack).split("\n").slice(0, 5).join(" | ").slice(0, 900) : "",
+        active: window.__ideLastActive || "",
+      });
+    };
+    window.addEventListener("error", function (e) {
+      const err = e && e.error;
+      send("jserror", {
+        where: ((e && e.filename) || "").split("/").pop() + ":" + ((e && e.lineno) || 0) + ":" + ((e && e.colno) || 0),
+        msg: String((e && e.message) || (err && err.message) || "error").slice(0, 240),
+        stack: err && err.stack ? String(err.stack).split("\n").slice(0, 5).join(" | ").slice(0, 900) : "",
+        active: window.__ideLastActive || "",
+        restoring: !!window.__ideRestoringSession,
+      });
+    }, true);
+    window.addEventListener("unhandledrejection", function (e) {
+      const r = e && e.reason;
+      send("jserror", {
+        where: "unhandledrejection",
+        msg: String((r && r.message) || r || "").slice(0, 240),
+        stack: r && r.stack ? String(r.stack).split("\n").slice(0, 5).join(" | ").slice(0, 900) : "",
+        active: window.__ideLastActive || "",
+      });
+    });
+    /* 全屏 fixed 层盘点：命中「覆盖大部分视口 + pointer-events 不为 none」的可见元素 */
+    function overlays() {
+      const out = [], vw = innerWidth * innerHeight;
+      if (!vw) return out;
+      let all;
+      try { all = document.querySelectorAll("body *"); } catch (_) { return out; }
+      for (let i = 0; i < all.length && out.length < 6; i++) {
+        const n = all[i];
+        let cs;
+        try { cs = getComputedStyle(n); } catch (_) { continue; }
+        if (cs.position !== "fixed" || cs.display === "none" || cs.visibility === "hidden" ||
+            cs.pointerEvents === "none" || parseFloat(cs.opacity || "1") < 0.05) continue;
+        const r = n.getBoundingClientRect();
+        if (r.width * r.height < vw * 0.6) continue;
+        out.push(desc(n) + " z=" + cs.zIndex + " pe=" + cs.pointerEvents);
+      }
+      return out;
+    }
+    let down = null;
+    document.addEventListener("pointerdown", function (e) {
+      try {
+        const t = e.target;
+        const hit = t && t.closest ? t.closest(".tab, #tbNavBack, #tbNavFwd") : null;
+        if (hit) {
+          down = { x: e.clientX, y: e.clientY, kind: hit.id || "tab", cls: desc(hit),
+                   seq: window.__ideNavSeq || 0 };
+          return;
+        }
+        down = null;
+        // 事件目标不是标签/箭头，但点击坐标恰好落在某个标签或箭头矩形内 →
+        // 说明点击被别的元素（通常是透明遮罩层）截走了，立即上报现场
+        const x = e.clientX, y = e.clientY;
+        const cands = document.querySelectorAll(".tab, #tbNavBack, #tbNavFwd");
+        for (let i = 0; i < cands.length; i++) {
+          const r = cands[i].getBoundingClientRect();
+          if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
+            send("blocked", {
+              hit: desc(t), expected: desc(cands[i]), x: Math.round(x), y: Math.round(y),
+              overlays: overlays(),
+              active: window.__ideLastActive || "",
+              restoring: !!window.__ideRestoringSession,
+            });
+            break;
+          }
+        }
+      } catch (_) { down = null; }
+    }, true);
+    document.addEventListener("click", function (e) {
+      const d = down; down = null;
+      if (!d) return;
+      try { if (e.target && e.target.closest && e.target.closest(".t-close")) return; } catch (_) {}
+      setTimeout(function () {
+        if ((window.__ideNavSeq || 0) !== d.seq) return;   // 激活标签变了 → 正常
+        const top = document.elementFromPoint(d.x, d.y);
+        send("deadclick", {
+          touched: d.cls, x: Math.round(d.x), y: Math.round(d.y),
+          top: desc(top),
+          overlays: overlays(),
+          active: window.__ideLastActive || "",
+          tabs: document.querySelectorAll(".tab").length,
+          navBackDisabled: !!($("tbNavBack") && $("tbNavBack").disabled),
+          navFwdDisabled: !!($("tbNavFwd") && $("tbNavFwd").disabled),
+          restoring: !!window.__ideRestoringSession,
+        });
+      }, 600);
+    }, true);
+  })();
+
   /* 组装编辑器左侧 gutters：自动并入「代码折叠」列。
      背景：requirements.txt / package.json / 可运行文件等模块会用自己的 setOption("gutters", …)
      整份覆盖 gutters；若这里不带上折叠列，行号旁的折叠三角会整列消失。
@@ -493,6 +620,7 @@
     // 会话恢复结束（含失败）：依赖「标签已就位」的模块（如 API 管理面板）此时再建标签，
     // 否则它们会在文件 / V2Ray 等标签恢复之前抢先插入，刷新后标签顺序每次都不同
     ideEmit("sessionRestored");
+    try { if (typeof window.__ideNavSync === "function") window.__ideNavSync(); } catch (_) {}
     markSessionRestored();
   }
   /* ---------------- 标签顺序复原 ----------------
@@ -2503,38 +2631,57 @@
   }
 
   function activate(tab) {
-    if (tab) window.__ideLastActive = (tab.name || "") + " | " + (tab.path || "");
-    mountHost(tab);   // 编辑器容器必须先在所属组里，切换才会真正显示内容
-    tabs.forEach(t => { if (t.group === tab.group) { t.host.classList.remove("active"); t.el.classList.remove("active"); } });
-    tab.host.classList.add("active"); tab.el.classList.add("active");
+    if (!tab) return;
+    try { window.__ideLastActive = (tab.name || "") + " | " + (tab.path || ""); } catch (_) {}
+    // 每一步单独兜底：某个子系统（树高亮 / 查找面板 / 插件钩子…）抛错不能中断切换，
+    // 否则「点了标签/箭头没反应」会一直持续下去，整页看起来像卡死。
+    const step = (tag, fn) => {
+      try { return fn(); } catch (e) {
+        try { if (window.__ideDiag) window.__ideDiag("activate", {
+          step: tag, err: String((e && e.message) || e).slice(0, 200),
+          stack: e && e.stack ? String(e.stack).split("\n").slice(0, 4).join(" | ").slice(0, 700) : "",
+          active: window.__ideLastActive || "",
+        }); } catch (_) {}
+      }
+    };
+    step("mountHost", () => mountHost(tab));   // 编辑器容器必须先在所属组里，切换才会真正显示内容
+    step("tabClass", () => tabs.forEach(t => {
+      if (t === tab || t.group !== tab.group) return;
+      if (t.host) t.host.classList.remove("active");
+      if (t.el) t.el.classList.remove("active");
+    }));
+    step("showHost", () => { if (tab.host) tab.host.classList.add("active"); if (tab.el) tab.el.classList.add("active"); });
     active = tab; curGroup = tab.group; groupActive.set(tab.group, tab);
+    window.__ideNavSeq = (window.__ideNavSeq || 0) + 1;   // 激活序号：点击探针据此判断「点了有没有反应」
     // 拆分按钮只跟当前激活组走
-    groupBundles.forEach((b, gid) => b.el.classList.toggle("active-group", gid === tab.group));
+    step("groupActive", () => groupBundles.forEach((b, gid) => b.el.classList.toggle("active-group", gid === tab.group)));
     // 切换显示后重绘，修正隐藏期间创建/变更导致的尺寸测量偏差
-    scheduleRefresh(tab);
+    step("refresh", () => scheduleRefresh(tab));
     // SSH 终端：面包屑 / 状态栏显示「SSH 终端 / 连接名」，
     // 否则会把 \u0000ssh:<id> 原样画出来（开头的 \u0000 控制字符显示成一个方框）
-    if (String(tab.path || "").indexOf("\u0000ssh:") === 0) renderBreadcrumbs("SSH 终端/" + (tab.name || ""));
-    else renderBreadcrumbs(tab.displayPath || tab.path);
-    updateStatus();
-    refreshTreeDirty(); ffOnTabChange();
-    revealInTree(tab.path);          // 树列表跟随当前打开的文件高亮
-    scrollTabIntoView(tab);
-    scheduleSessionSaveTabs();
-    // 广播「当前标签已切换」给插件（状态栏自定义项、面板等据此刷新）
-    ideEmit("activeTabChanged", {
-      path: tab.path, name: tab.name, group: tab.group, pluginView: !!tab.pluginView
+    step("crumbs", () => {
+      if (String(tab.path || "").indexOf("\u0000ssh:") === 0) renderBreadcrumbs("SSH 终端/" + (tab.name || ""));
+      else renderBreadcrumbs(tab.displayPath || tab.path);
     });
-    if (typeof dbcSyncOpenMarks === "function") dbcSyncOpenMarks();   // 数据库侧栏高亮跟随当前标签
-    if (typeof apiSyncOpenMarks === "function") apiSyncOpenMarks();   // API 调试侧栏高亮跟随当前标签
-    if (typeof fmSyncOpenMarks === "function") fmSyncOpenMarks();     // 文件夹管理器侧栏高亮跟随当前标签
-    if (active && typeof active.onActivate === "function") {          // 自定义视图（V2Ray 等）：切换回来时刷新内容
-      try { active.onActivate(); } catch (_) {}
-    }
-    if (typeof sshSyncOpenMarks === "function") sshSyncOpenMarks();   // SSH 终端侧栏高亮跟随当前标签
-    if (typeof runnerViewOnActivate === "function") runnerViewOnActivate();   // 后台任务轮询跟随当前标签
-    if (active && typeof active.onFmActivate === "function") active.onFmActivate();   // 文件夹管理器：切回时刷新目录
-    syncDocTitle();   // 浏览器标签页标题跟随当前标签名
+    step("status", () => updateStatus());
+    step("dirty", () => refreshTreeDirty());
+    step("ff", () => ffOnTabChange());
+    step("reveal", () => revealInTree(tab.path));   // 树列表跟随当前打开的文件高亮
+    step("scrollTab", () => scrollTabIntoView(tab));
+    step("saveSession", () => scheduleSessionSaveTabs());
+    // 广播「当前标签已切换」给插件（状态栏自定义项、面板等据此刷新）
+    step("emit", () => ideEmit("activeTabChanged", {
+      path: tab.path, name: tab.name, group: tab.group, pluginView: !!tab.pluginView
+    }));
+    step("dbc", () => { if (typeof dbcSyncOpenMarks === "function") dbcSyncOpenMarks(); });   // 数据库侧栏高亮跟随当前标签
+    step("api", () => { if (typeof apiSyncOpenMarks === "function") apiSyncOpenMarks(); });   // API 调试侧栏高亮跟随当前标签
+    step("fm", () => { if (typeof fmSyncOpenMarks === "function") fmSyncOpenMarks(); });      // 文件夹管理器侧栏高亮跟随当前标签
+    step("onActivate", () => { if (active && typeof active.onActivate === "function") active.onActivate(); });
+    step("ssh", () => { if (typeof sshSyncOpenMarks === "function") sshSyncOpenMarks(); });   // SSH 终端侧栏高亮跟随当前标签
+    step("runner", () => { if (typeof runnerViewOnActivate === "function") runnerViewOnActivate(); });
+    step("fmActivate", () => { if (active && typeof active.onFmActivate === "function") active.onFmActivate(); });
+    step("navSync", () => { if (typeof window.__ideNavSync === "function") window.__ideNavSync(); });  // 校准 ← → 可用状态
+    step("title", () => syncDocTitle());   // 浏览器标签页标题跟随当前标签名
   }
   async function closeTab(tab) {
     const i = tabs.indexOf(tab);

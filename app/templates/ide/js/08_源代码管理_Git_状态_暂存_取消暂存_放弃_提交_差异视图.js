@@ -572,7 +572,9 @@
       '</div>';
     ov.classList.add("show");
     const list = $("pushHistList");
-    let lastSig = "";                 // 上次渲染的数据签名：没变化就不重建 DOM
+    let lastSig = "";                 // 静态数据签名：没变化就不重建 DOM，实时进度原地刷新
+    const openIds = new Set();        // 已展开的记录 id（重建列表时保留展开状态）
+    const seenIds = new Set();        // 已见过的记录 id（推送中首次出现时自动展开）
 
     /* git 统计行转中文："5 files changed, 189 insertions(+), 2 deletions(-)"
        → "已更改 5 个文件，189 行插入(+)，2 行删除(-)" */
@@ -585,16 +587,76 @@
       return s;
     }
 
+    /* 从 git 进度行提取当前阶段百分比："Writing objects: 100% (3/3), 300 bytes…"
+       系统语言可能是中文，git 输出会变成「写入对象中: 100% (3/3)…」，两种都要识别 */
+    const PH_STAGES = [
+      ["Counting objects|对象计数中", "统计对象"],
+      ["Compressing objects|压缩对象中", "压缩对象"],
+      ["Writing objects|写入对象中", "写入对象"],
+      ["Resolving deltas|解析增量中|解析差异中", "解析差异"],
+    ];
+    function phProg(lines) {
+      let best = null;
+      PH_STAGES.forEach(([en, zh]) => {
+        let last = null;
+        lines.forEach(ln => {
+          const m = String(ln).match(new RegExp("^(?:" + en + "):\\s+(\\d+)%\\s+\\((\\d+)/(\\d+)\\)"));
+          if (m) last = m;
+        });
+        if (last) best = { zh: zh, pct: +last[1], cur: last[2], total: last[3] };
+      });
+      return best;
+    }
+    /* 原地刷新「推送中」记录的进度条 / 实时输出，不重建整个列表 */
+    function paintLive(row, it) {
+      if (!row) return;
+      const lines = Array.isArray(it.live) ? it.live : [];
+      const pr = phProg(lines);
+      const nameEl = row.querySelector("[data-ph-live-name]");
+      const trackEl = row.querySelector("[data-ph-live-track]");
+      const barEl = row.querySelector("[data-ph-live-bar]");
+      const valEl = row.querySelector("[data-ph-live-val]");
+      const pctEl = row.querySelector("[data-ph-live-pct]");
+      const logEl = row.querySelector("[data-ph-live-log]");
+      if (pr) {
+        if (nameEl) nameEl.textContent = pr.zh;
+        if (barEl) barEl.style.width = pr.pct + "%";
+        if (valEl) valEl.textContent = pr.pct + "%（" + pr.cur + "/" + pr.total + "）";
+        if (pctEl) pctEl.textContent = " " + pr.pct + "%";
+      } else {
+        if (nameEl) nameEl.textContent = "等待远程响应";
+        if (barEl) barEl.style.width = "";
+        if (valEl) valEl.textContent = "";
+        if (pctEl) pctEl.textContent = "";
+      }
+      if (trackEl) trackEl.classList.toggle("wait", !pr);
+      if (logEl) {
+        const txt = lines.length
+          ? lines.slice(-6).join("\n")
+          : "正在推送到远程仓库，实时输出会显示在这里…";
+        if (logEl.textContent !== txt) {
+          logEl.textContent = txt;
+          logEl.scrollTop = logEl.scrollHeight;
+        }
+      }
+    }
+
     async function load() {
       try {
         const r = await fetch("/api/git/push/history?repo=" + encodeURIComponent(gitState.repo) + "&limit=100");
         const d = await r.json();
         if (d.error) throw new Error(d.error);
         const items = d.items || [];
-        /* 数据没变化就跳过重绘：轮询每 2.5s 重建整个列表会让「推送中」的旋转图标
-           反复从 0 度开始，多条记录一起转时看起来就是一堆图标在乱转。 */
+        /* 静态信号没变化（只有 running 记录的实时输出在变）→ 原地刷新进度和日志，
+           避免列表重建导致折叠状态丢失、旋转图标反复从 0 度开始 */
         const sig = JSON.stringify(items.map(x => [x.id, x.status, x.ok, x.detail || ""]));
-        if (sig === lastSig) return;
+        if (sig === lastSig) {
+          items.forEach(it => {
+            if (it.status !== "running") return;
+            paintLive(list.querySelector('.ph-i[data-ph-id="' + it.id + '"]'), it);
+          });
+          return;
+        }
         lastSig = sig;
 
         if (!items.length) {
@@ -603,6 +665,12 @@
           if (sum0) sum0.textContent = "";
           return;
         }
+        /* 新出现的「推送中」记录默认展开，打开面板就能直接看到实时进度 */
+        items.forEach(it => {
+          if (seenIds.has(it.id)) return;
+          seenIds.add(it.id);
+          if (it.status === "running") openIds.add(it.id);
+        });
         /* 标题栏统计：成功 / 失败 / 推送中 */
         const isInterrupt = (x) => /推送中断/.test(String(x.detail || ""));
         const nOk = items.filter(x => x.status !== "running" && x.ok).length;
@@ -625,6 +693,7 @@
           const stCls = running ? "st-run" : interrupted ? "st-warn" : (it.ok ? "st-ok" : "st-fail");
           const row = document.createElement("div");
           row.className = "ph-i " + stCls + (running ? " running" : "");
+          row.dataset.phId = it.id;
           /* 头部行：时间 / 分支 / 结果 + 折叠箭头；点击展开详情 */
           const head = document.createElement("div");
           head.className = "ph-l1 ph-head";
@@ -633,7 +702,7 @@
             (it.branch ? '<span class="ph-br"></span>' : '') +
             '<span class="ph-sp"></span>' +
             (running
-              ? '<span class="ph-run"><i class="spin"></i> 推送中</span>'
+              ? '<span class="ph-run"><i class="spin"></i> 推送中<b class="ph-run-pct" data-ph-live-pct></b></span>'
               : interrupted
                 ? '<span class="ph-ok warn">⚠ 中断</span>'
                 : '<span class="ph-ok ' + (it.ok ? "ok" : "no") + '">' + (it.ok ? "✓ 成功" : "✕ 失败") + '</span>') +
@@ -643,23 +712,37 @@
           row.appendChild(head);
           list.appendChild(row);
 
-          /* 主体（默认折叠）：报错信息放最上面，提交明细在下面 */
+          /* 主体（默认折叠；推送中的记录自动展开）：实时进度 / 报错信息放最上面，提交明细在下面 */
+          const isOpen = openIds.has(it.id);
           const body = document.createElement("div");
           body.className = "ph-body";
-          body.style.display = "none";
+          body.style.display = isOpen ? "" : "none";
+          if (isOpen) head.querySelector(".ph-tw").className = "bi bi-chevron-down ph-tw";
           row.appendChild(body);
 
-          const dt = document.createElement("div");
-          // 详情按结果着色：失败红色报错块最醒目，中断黄、推送中蓝、成功灰
-          dt.className = "ph-detail " + (running ? "run" : interrupted ? "warn" : (it.ok ? "ok" : "err"));
           if (running) {
-            dt.innerHTML = '<i class="bi bi-hourglass-split"></i>正在推送到远程仓库，结束后这里会显示结果…';
-          } else if (!it.ok && !interrupted && it.detail) {
-            dt.innerHTML = '<i class="bi bi-exclamation-triangle"></i>' + esc(String(it.detail));
+            /* 推送中：阶段进度条 + 实时输出日志（后续轮询原地刷新，不重建 DOM） */
+            const live = document.createElement("div");
+            live.className = "ph-live";
+            live.innerHTML =
+              '<div class="ph-prog">' +
+                '<span class="ph-prog-n" data-ph-live-name>等待远程响应</span>' +
+                '<span class="ph-prog-t" data-ph-live-track><i data-ph-live-bar></i></span>' +
+                '<span class="ph-prog-v" data-ph-live-val></span>' +
+              '</div>' +
+              '<div class="ph-detail run ph-live-log" data-ph-live-log>正在推送到远程仓库，实时输出会显示在这里…</div>';
+            body.appendChild(live);
           } else {
-            dt.textContent = it.detail || (it.ok ? "推送成功" : "—");
+            const dt = document.createElement("div");
+            // 详情按结果着色：失败红色报错块最醒目，中断黄、成功灰
+            dt.className = "ph-detail " + (interrupted ? "warn" : (it.ok ? "ok" : "err"));
+            if (!it.ok && !interrupted && it.detail) {
+              dt.innerHTML = '<i class="bi bi-exclamation-triangle"></i>' + esc(String(it.detail));
+            } else {
+              dt.textContent = it.detail || (it.ok ? "推送成功" : "—");
+            }
+            body.appendChild(dt);
           }
-          body.appendChild(dt);
 
           // 本次推送的提交明细（样式对齐图形区的提交悬浮卡）
           let cmts = [];
@@ -686,13 +769,19 @@
             body.appendChild(cd);
           });
 
-          // 点击头部切换折叠；展开后箭头转下
+          // 点击头部切换折叠；展开后箭头转下（展开状态记入 openIds，列表重建后保留）
           head.addEventListener("click", () => {
             const open = body.style.display === "none";
             body.style.display = open ? "" : "none";
+            if (open) openIds.add(it.id); else openIds.delete(it.id);
             const tw = head.querySelector(".ph-tw");
             if (tw) tw.className = "bi " + (open ? "bi-chevron-down" : "bi-chevron-right") + " ph-tw";
           });
+        });
+        /* 首次渲染就把「推送中」记录填上实时进度 / 输出 */
+        items.forEach(it => {
+          if (it.status !== "running") return;
+          paintLive(list.querySelector('.ph-i[data-ph-id="' + it.id + '"]'), it);
         });
       } catch (e) {
         list.innerHTML = '<div class="ph-empty">读取推送记录失败：' + esc(String(e.message || e)) + '</div>';
@@ -700,10 +789,10 @@
     }
     load();
 
-    // 实时刷新：推送开始 / 结束时广播事件；另加轮询兜底（其他页面发起的推送也能看到）
+    // 实时刷新：推送开始 / 结束时广播事件；另加 1s 轮询兜底（推送中原地刷新进度）
     const onHistChanged = () => { if (list.isConnected) load(); };
     window.addEventListener("git-push-hist-changed", onHistChanged);
-    const poll = setInterval(onHistChanged, 2500);
+    const poll = setInterval(onHistChanged, 1000);
     const closeAll = () => {
       clearInterval(poll);
       window.removeEventListener("git-push-hist-changed", onHistChanged);

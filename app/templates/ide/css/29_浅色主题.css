@@ -409,6 +409,10 @@ html.theme-light body { background: #ffffff; color: #1f2328; }
 :where(html.theme-light) .ph-detail.warn { background: #fff5e0; border-color: #e6d19a; color: #7a5300; }
 :where(html.theme-light) .ph-detail.run { background: #eaf3fd; border-color: #c3ddf6; color: #0a5cad; }
 :where(html.theme-light) .ph-detail.ok { color: #8a929c; }
+:where(html.theme-light) .ph-prog-n { color: #0a5cad; }
+:where(html.theme-light) .ph-prog-t { background: #e7eef7; box-shadow: inset 0 0 0 1px #c3ddf6; }
+:where(html.theme-light) .ph-prog-t > i { background: linear-gradient(90deg, #0969da, #58a6ff 60%, #a5d6ff); }
+:where(html.theme-light) .ph-prog-v { color: #6a7280; }
 :where(html.theme-light) .ph-cmt { background: #fbfbfc; border-color: #e6e8eb; }
 :where(html.theme-light) .ph-cmt-s { color: #333; }
 :where(html.theme-light) .ph-cmt-s .bi { color: #c98a00; }

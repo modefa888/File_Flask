@@ -1339,6 +1339,20 @@ def _remote_op(verb, timeout):
     auth_url = _auth_remote_url(origin_url, creds)
 
     proxy = _proxy_cfg(creds) if _is_http_remote(origin_url) else ""
+
+    # 推送：先解析分支并立刻落一条「推送中」记录（含本次提交明细），
+    # 这样点推送后记录面板马上出现并显示实时进度；探活失败也会回写失败原因
+    branch, has_upstream = "", False
+    push_commits = []
+    hid = None
+    if verb == "push":
+        proc_br, _ = _git(root, ["rev-parse", "--abbrev-ref", "HEAD"])
+        branch = (proc_br.stdout.strip() if proc_br and proc_br.returncode == 0 else "")
+        proc_up, _ = _git(root, ["rev-parse", "--abbrev-ref", f"{branch}@{{upstream}}"])
+        has_upstream = bool(proc_up and proc_up.returncode == 0)
+        push_commits = _push_commit_list(root, branch, has_upstream)
+        hid = _push_hist_start(root, branch, push_commits)
+
     # 先探直连端口：网络不通时立刻失败，避免 git 卡满 120s、
     # 用户反复点推送堆出一堆「推送中」记录
     reachable, why = _probe_remote(origin_url)
@@ -1351,18 +1365,16 @@ def _remote_op(verb, timeout):
             else:
                 why += "；兜底代理 " + _mask_proxy(proxy) + " 也不可用：" + proxy_why
         if not use_proxy:
+            _push_hist_finish(hid, False, why)
             return jsonify({"ok": False, "error": why, "output": ""}), 400
 
     args = [verb]
-    branch = ""
     if verb == "fetch":
         args += ["--prune", "--progress", auth_url]
     elif verb == "push":
+        # --progress：非终端（管道）下也输出进度行，供记录面板实时展示
+        args += ["--progress"]
         # 分支没有上游时自动发布（push -u <url> <branch>）
-        proc_br, _ = _git(root, ["rev-parse", "--abbrev-ref", "HEAD"])
-        branch = (proc_br.stdout.strip() if proc_br and proc_br.returncode == 0 else "")
-        proc_up, _ = _git(root, ["rev-parse", "--abbrev-ref", f"{branch}@{{upstream}}"])
-        has_upstream = bool(proc_up and proc_up.returncode == 0)
         if not has_upstream and branch and branch != "HEAD":
             args += ["-u", auth_url, branch]
         else:
@@ -1370,17 +1382,12 @@ def _remote_op(verb, timeout):
     else:  # pull
         args += ["--progress", auth_url]
 
-    # push 开始先落一条「推送中」记录（含本次要推送的提交明细），结束后回写结果
-    push_commits = []
-    if verb == "push":
-        push_commits = _push_commit_list(root, branch, has_upstream)
-    hid = _push_hist_start(root, branch, push_commits) if verb == "push" else None
-
     # 低速断开：连接建立后 20 秒内几乎没有数据（<1KB/s）就主动断，避免半死不活地挂着
-    lkey = _live_key(root, verb) if verb in ("fetch", "pull") else ""
+    # 抓取 / 拉取 / 推送统一流式执行，进度实时写入 _REMOTE_LIVE
+    lkey = _live_key(root, verb) if verb in ("fetch", "pull") else ("push|%s" % hid if hid else "")
     def _run(via_proxy):
         full = ["-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=20"] + args
-        if lkey:                        # 抓取 / 拉取：流式执行，进度实时写入 _REMOTE_LIVE
+        if lkey:
             return _git_live(root, full, timeout=timeout, proxy=via_proxy, lkey=lkey)
         return _git(root, full, timeout=timeout, proxy=via_proxy)
 
@@ -1604,6 +1611,33 @@ def api_git_push():
 _PUSH_HIST_KEEP = 2000                   # 推送记录最多保留条数（超出从旧到新删）
 _ACTIVE_PUSH = set()                     # 本进程正在执行的推送记录 id（用来识别僵尸 running）
 
+# git 推送 / 抓取的进度行（英文或中文 locale）：
+#   "对象计数中: 22% (37/167)" / "Counting objects:  22% (37/167)" / "枚举对象中: 3, 完成."
+# 这些行只适合实时展示进度，不应写进推送记录的最终输出里刷屏
+_RE_GIT_PROGRESS_LINE = re.compile(
+    r"^\s*(?:"
+    r"(?:Counting|Compressing|Writing|Receiving|Resolving|Enumerating) objects"
+    r"|Delta compression using"
+    r"|Total \d+"
+    r"|对象计数中|压缩对象中|写入对象中|接收对象中|解析增量中|枚举对象中"
+    r"|使用 \d+ 个线程进行压缩|总共 \d+"
+    r")"
+)
+_RE_GIT_PROGRESS_ANY = re.compile(r"\d+%\s*\(\d+/\d+\)")
+
+
+def _push_clean_output(detail):
+    """去掉推送输出里的进度刷屏行，保留 To / 分支 / 报错等有信息量的内容。"""
+    kept = []
+    for ln in str(detail or "").splitlines():
+        s = ln.strip()
+        if not s:
+            continue
+        if _RE_GIT_PROGRESS_LINE.match(s) or _RE_GIT_PROGRESS_ANY.search(s):
+            continue
+        kept.append(ln.rstrip())
+    return "\n".join(kept)
+
 
 def _cleanup_orphan_pushes():
     """进程启动时把上次运行遗留的「推送中」全部标记为中断。
@@ -1664,11 +1698,14 @@ def _push_hist_start(repo, branch, commits):
     超过 30 分钟仍是 running 的一律标记为失败。
     """
     try:
+        # 时间阈值在 Python 里算好再传参：SQLite / MySQL 都兼容
+        # （datetime('now','localtime') 是 SQLite 方言，MySQL 下会直接报错导致记录写不进去）
+        cutoff = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() - 30 * 60))
         with store_tx() as conn:
             conn.execute(
                 "UPDATE git_push_history SET ok=0, status='fail', "
                 "detail=CASE WHEN detail='' OR detail IS NULL THEN '推送中断（服务重启或进程被杀）' ELSE detail END "
-                "WHERE status='running' AND ts <= datetime('now', 'localtime', '-30 minutes')")
+                "WHERE status='running' AND ts <= ?", (cutoff,))
             cur = conn.execute(
                 "INSERT INTO git_push_history (ts, repo, branch, ok, status, commits, detail) "
                 "VALUES (?,?,?,?,?,?,?)",
@@ -1683,15 +1720,21 @@ def _push_hist_start(repo, branch, commits):
 
 
 def _push_hist_finish(hid, ok, detail):
-    """push 结束后把记录回写为成功 / 失败。"""
+    """push 结束后把记录回写为成功 / 失败，并清掉该次推送的实时进度缓存。
+
+    detail 去掉刷屏的进度行并放宽长度上限，避免最终结果（To / 分支 / 报错）
+    被进度行挤到 600 字截断之外；同时把可能带出的远程凭据打码。
+    """
     if not hid:
         return
     _ACTIVE_PUSH.discard(hid)
+    _REMOTE_LIVE.pop("push|%s" % hid, None)
+    clean = _mask_url_cred(_push_clean_output(detail)).strip()[:4000]
     try:
         with store_tx() as conn:
             conn.execute("UPDATE git_push_history SET ok=?, status=?, detail=? WHERE id=?",
                          (1 if ok else 0, "ok" if ok else "fail",
-                          (detail or "").strip()[:600], hid))
+                          clean, hid))
     except Exception as e:                                  # noqa: BLE001
         _log.warning("更新推送记录失败：%s", e)
 
@@ -1709,11 +1752,13 @@ def api_git_push_history_list():
     # 一定是服务重启 / 进程被杀留下的。直接标成「推送中断」，否则会一直显示“推送中”，
     # 让人误以为还没推成功、需要重新推送。
     try:
+        # 时间阈值在 Python 里算好再传参（SQLite / MySQL 都兼容，避免 SQLite 方言 datetime() 在 MySQL 报错）
+        cutoff150 = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() - 150))
         with store_tx() as conn:
             if _ACTIVE_PUSH:
                 rows = conn.execute(
                     "SELECT id FROM git_push_history WHERE status='running' "
-                    "AND ts <= datetime('now', 'localtime', '-150 seconds')").fetchall()
+                    "AND ts <= ?", (cutoff150,)).fetchall()
             else:
                 # 本进程没有任何推送在执行：所有 running 都是上次运行留下的
                 rows = conn.execute(
@@ -1743,7 +1788,15 @@ def api_git_push_history_list():
     except Exception as e:                                  # noqa: BLE001
         _log.warning("读取推送记录失败：%s", e)
         return jsonify({"error": "读取推送记录失败：%s" % e}), 500
-    return jsonify({"items": [dict(r) for r in rows], "total": len(rows)})
+    # 推送中的记录附带实时输出行（git stderr 进度），供记录面板展示进度条 / 日志
+    items = []
+    for r in rows:
+        d = dict(r)
+        if d.get("status") == "running":
+            live = _REMOTE_LIVE.get("push|%s" % d["id"]) or {}
+            d["live"] = [_mask_url_cred(ln) for ln in (live.get("lines") or [])][-8:]
+        items.append(d)
+    return jsonify({"items": items, "total": len(items)})
 
 
 @bp.route("/api/git/push/history", methods=["DELETE"])

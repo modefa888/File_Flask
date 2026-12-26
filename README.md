@@ -50,6 +50,14 @@ curl -fsSL https://raw.githubusercontent.com/modefa888/File_Flask/main/install_m
 
 两个脚本都会自动选择 systemd（有权限时）或 nohup 后台运行并等待端口就绪；重复执行仅更新代码与依赖，保留 `.env` 与 `data/` 数据，遇到远端分支被强制更新时会安全重置代码并保留用户数据。PyPI 官方源不可达时会自动回退清华 / 阿里云 / 华为云镜像，也可用 `PIP_INDEX_URL` 指定源。全部选项见 `bash install_sqlite.sh --help` / `bash install_mysql.sh --help`。
 
+**检查运行状态**（Python 环境、依赖、.env、进程、端口/HTTP、SQLite/MySQL 后端、磁盘与日志）：
+
+```bash
+bash status.sh                                    # 本机项目目录
+curl -fsSL https://raw.githubusercontent.com/modefa888/File_Flask/main/status.sh \
+  | INSTALL_DIR=/opt/file_flask bash              # 远程服务器
+```
+
 > 若服务暴露到公网，建议设置 `ENABLE_EXEC=false` 关闭在线命令执行能力，并修改默认账号密码。
 
 ### 存储后端（SQLite / MySQL）

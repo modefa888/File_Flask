@@ -180,12 +180,14 @@
     const tab = await openFile(abs, name);
     if (!tab || !tab.cm) return;
     const cm = tab.cm;
-    const l = Math.max(0, Math.min(line, cm.lineCount() - 1));
-    const ch = Math.max(0, Math.min(col, cm.getLine(l).length));
-    const end = Math.min(cm.getLine(l).length, ch + Math.max(1, len || 0));
+    const l = Math.max(0, Math.min(line | 0, cm.lineCount() - 1));
+    const lineText = cm.getLine(l) || "";
+    const ch = Math.max(0, Math.min(col | 0, lineText.length));
+    const end = Math.min(lineText.length, ch + Math.max(1, len || 0));
     cm.setSelection({ line: l, ch }, { line: l, ch: end });
     scrollLineToComfort(cm, l);
-    cm.focus();
+    // 打开期间用户已主动切到别的标签：只把内容挂好，别抢焦点（避免与切标签互相打架）
+    if (active === tab) cm.focus();
   }
 
   /* ---------- 在文件中替换 ---------- */

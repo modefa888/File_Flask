@@ -199,13 +199,13 @@
   qoMask.addEventListener("mousedown", (e) => { if (e.target === qoMask) qoClose(); });
 
   /* ---------- 编辑器导航历史（右上角 ← →） ---------- */
-  const navHist = { list: [], idx: -1, lock: false };
+  const navHist = { list: [], idx: -1, lock: false, busy: false };
   function navBtns() {
-    $("tbNavBack").disabled = navHist.idx <= 0;
-    $("tbNavFwd").disabled = navHist.idx >= navHist.list.length - 1;
+    $("tbNavBack").disabled = navHist.busy || navHist.idx <= 0;
+    $("tbNavFwd").disabled = navHist.busy || navHist.idx >= navHist.list.length - 1;
   }
   function navPush(path, name) {
-    if (navHist.lock) return;
+    if (navHist.lock || navHist.busy) return;
     const cur = navHist.list[navHist.idx];
     if (cur && cur.path === path) return;
     if (cur && active && active.cm) cur.line = active.cm.getCursor().line;   // 记录离开时位置
@@ -215,14 +215,38 @@
     navHist.idx = navHist.list.length - 1;
     navBtns();
   }
+  // 单次导航：加 busy 单飞锁 + 超时兜底，避免「点 ← 回撤后马上切换标签」时
+  // 多个 openFile/activate 交错，或某个文件读取挂住导致整个页面卡死。
   async function navGo(delta) {
-    const target = navHist.list[navHist.idx + delta];
+    if (navHist.busy) return;
+    let next = navHist.idx + delta;
+    // 跳过内部虚拟路径（\u0000 工具视图 / \u0001 差异视图等）：它们不是真实文件，
+    // 交给 openFileAt 会拼出错误路径甚至卡在加载态
+    while (next >= 0 && next < navHist.list.length &&
+           /[\u0000-\u001f]/.test(String(navHist.list[next].path || ""))) {
+      next += delta;
+    }
+    const target = navHist.list[next];
     if (!target) return;
-    navHist.idx += delta;
+    navHist.idx = next;
     navHist.lock = true;
-    try { await openFileAt(target.path, target.name, target.line || 0, 0, 0); }
-    finally { navHist.lock = false; }
+    navHist.busy = true;
     navBtns();
+    let timer = null, timedOut = false;
+    try {
+      await Promise.race([
+        openFileAt(target.path, target.name, target.line || 0, 0, 0),
+        new Promise(resolve => { timer = setTimeout(() => { timedOut = true; resolve(); }, 12000); }),
+      ]);
+      if (timedOut && typeof toast === "function") toast("导航加载超时，已恢复响应", "warn");
+    } catch (_) {
+      if (typeof toast === "function") toast("导航跳转失败", "warn");
+    } finally {
+      if (timer) clearTimeout(timer);
+      navHist.lock = false;
+      navHist.busy = false;
+      navBtns();
+    }
   }
   /* ---------- 专注模式 ---------- */
   let zenSaved = null;

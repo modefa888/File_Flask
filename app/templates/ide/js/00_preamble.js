@@ -417,7 +417,13 @@
         // 其它内部虚拟视图（\u0000 前缀，如未识别的工具视图）：不是真实文件，直接跳过。
         // 否则 openFile 会去后端读一个不存在的路径，刷新后冒出「路径不存在」的错误标签
         if (t.path.indexOf("\u0000") >= 0) continue;
-        await openFile(t.path, t.name, t.group || 0).catch(() => {});
+        // 单个文件读取挂住时不能让整个会话恢复卡死（最多等 10s 就继续下一个）
+        let rTimer = null;
+        await Promise.race([
+          openFile(t.path, t.name, t.group || 0).catch(() => {}),
+          new Promise(resolve => { rTimer = setTimeout(resolve, 10000); }),
+        ]);
+        if (rTimer) clearTimeout(rTimer);
         // 先把第一个恢复出来的标签显示上，避免整段恢复过程编辑区一片空白；
         // 恢复结束后会统一切到上次的活动标签（只切一次，不会逐个文件闪）
         if (!active && tabs.length) activate(tabs[tabs.length - 1]);

@@ -48,7 +48,7 @@ curl -fsSL https://raw.githubusercontent.com/modefa888/File_Flask/main/install_m
   | MYSQL_HOST=10.0.0.10 MYSQL_USER=file_flask MYSQL_PASSWORD='数据库密码' bash
 ```
 
-两个脚本都会自动选择 systemd（有权限时）或 nohup 后台运行并等待端口就绪；重复执行仅更新代码与依赖，保留 `.env` 与 `data/` 数据。全部选项见 `bash install_sqlite.sh --help` / `bash install_mysql.sh --help`。
+两个脚本都会自动选择 systemd（有权限时）或 nohup 后台运行并等待端口就绪；重复执行仅更新代码与依赖，保留 `.env` 与 `data/` 数据，遇到远端分支被强制更新时会安全重置代码并保留用户数据。PyPI 官方源不可达时会自动回退清华 / 阿里云 / 华为云镜像，也可用 `PIP_INDEX_URL` 指定源。全部选项见 `bash install_sqlite.sh --help` / `bash install_mysql.sh --help`。
 
 > 若服务暴露到公网，建议设置 `ENABLE_EXEC=false` 关闭在线命令执行能力，并修改默认账号密码。
 

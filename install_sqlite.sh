@@ -202,8 +202,15 @@ mkdir -p "$(dirname "$INSTALL_DIR")"
 if [ -d "$INSTALL_DIR/.git" ]; then
     log "更新已有代码..."
     git -C "$INSTALL_DIR" fetch --depth 1 origin "$BRANCH" || die "拉取代码失败，请检查网络与仓库地址"
-    if ! git -C "$INSTALL_DIR" merge --ff-only FETCH_HEAD; then
-        warn "本地代码有未提交改动，无法快进合并，保留现有代码"
+    if ! git -C "$INSTALL_DIR" merge --ff-only FETCH_HEAD 2>/dev/null; then
+        if [ -n "$(git -C "$INSTALL_DIR" status --porcelain --untracked-files=no)" ]; then
+            warn "本地代码有未提交改动，无法快进合并，保留现有代码"
+        else
+            # 远端分支被强制更新或历史重写（forced update / unrelated histories）
+            # .env、data/、.venv 均在 .gitignore 中，reset 不会删除用户数据
+            log "远端分支历史已更新，安全重置代码到最新版本（保留 .env 与 data/）..."
+            git -C "$INSTALL_DIR" reset --hard FETCH_HEAD || die "重置代码失败"
+        fi
     fi
 elif [ -e "$INSTALL_DIR" ]; then
     if [ -z "$(ls -A "$INSTALL_DIR")" ]; then
@@ -234,10 +241,56 @@ if [ ! -x "$VENV_PYTHON" ] || ! "$VENV_PYTHON" -m pip --version >/dev/null 2>&1;
         || die "创建虚拟环境失败，请安装 python${PYVER}-venv（Debian/Ubuntu: apt install python${PYVER}-venv）后重跑"
 fi
 
+# ---------- pip 源自动选择（官方源不通时自动回退国内镜像） ----------
+PIP_MIRRORS=(
+    "https://pypi.tuna.tsinghua.edu.cn/simple"
+    "https://mirrors.aliyun.com/pypi/simple/"
+    "https://repo.huaweicloud.com/repository/pypi/simple"
+)
+url_reachable() {
+    "$VENV_PYTHON" - "$1" <<'PY' >/dev/null 2>&1
+import sys, urllib.request
+try:
+    r = urllib.request.urlopen(sys.argv[1], timeout=4)
+    r.read(1)
+except Exception:
+    sys.exit(1)
+PY
+}
+PIP_OPTS=(--timeout 30 --retries 3)
+if [ -n "${PIP_INDEX_URL:-}" ]; then
+    PIP_OPTS+=(--index-url "$PIP_INDEX_URL")
+    log "使用指定 pip 源: $PIP_INDEX_URL"
+elif ! url_reachable "https://pypi.org/simple/"; then
+    _mirror=""
+    for _m in "${PIP_MIRRORS[@]}"; do
+        if url_reachable "$_m"; then
+            _mirror="$_m"
+            break
+        fi
+    done
+    if [ -n "$_mirror" ]; then
+        PIP_OPTS+=(--index-url "$_mirror")
+        log "PyPI 官方源不可达，自动切换镜像: $_mirror"
+    fi
+fi
+
 log "安装 Python 依赖..."
-"$VENV_PYTHON" -m pip install --upgrade pip -q || warn "pip 升级失败，继续安装依赖"
-"$VENV_PYTHON" -m pip install -r "$INSTALL_DIR/requirements.txt" -q \
-    || die "依赖安装失败，可尝试设置国内镜像 PIP_INDEX_URL 后重跑"
+"$VENV_PYTHON" -m pip install "${PIP_OPTS[@]}" --upgrade pip -q \
+    || warn "pip 升级失败（非必需，继续安装依赖）"
+if ! "$VENV_PYTHON" -m pip install "${PIP_OPTS[@]}" -r "$INSTALL_DIR/requirements.txt" -q; then
+    warn "当前 pip 源安装失败，尝试备用国内镜像..."
+    _ok=0
+    for _m in "${PIP_MIRRORS[@]}"; do
+        log "尝试镜像: $_m"
+        if "$VENV_PYTHON" -m pip install --timeout 30 --retries 3 --index-url "$_m" \
+            -r "$INSTALL_DIR/requirements.txt" -q; then
+            _ok=1
+            break
+        fi
+    done
+    [ "$_ok" = "1" ] || die "依赖安装失败，可手动执行: $VENV_PYTHON -m pip install -r $INSTALL_DIR/requirements.txt"
+fi
 
 if [ "$INSTALL_PLAYWRIGHT" = "1" ]; then
     log "安装 Playwright Chromium 内核（首次约 150MB）..."

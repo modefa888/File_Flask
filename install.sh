@@ -34,6 +34,8 @@ File_Flask 一键安装并运行 —— SQLite 版（无需数据库服务）
 环境变量:
   INSTALL_DIR          安装目录，默认 $HOME/file_flask
   REPO_URL             仓库地址，默认 https://github.com/modefa888/File_Flask.git
+  GIT_MIRROR           自定义 Git 加速镜像前缀或完整 URL，例如 https://ghproxy.net/
+  GIT_AUTO_MIRROR      设为 0 关闭自动镜像探测，直接走 REPO_URL（默认 1，自动探测国内镜像）
   BRANCH               分支，默认 main
   PORT                 服务端口，默认 5001（首次写入 .env，之后仅显式传入时更新）
   HOST                 监听地址，默认 0.0.0.0
@@ -87,8 +89,55 @@ SKIP_START="${SKIP_START:-0}"
 SKIP_DEPS="${SKIP_DEPS:-0}"
 PYTHON_BIN="${PYTHON_BIN:-}"
 
+
+# ---------- Git 仓库自动加速（国内镜像探测，clone 与 fetch 均走加速源） ----------
+GIT_MIRRORS=(
+    "https://ghproxy.net/"
+    "https://gh-proxy.com/"
+    "https://ghfast.top/"
+    "https://hub.gitmirror.com/"
+    "https://gitclone.com/"
+)
+git_mirror_url() {
+    local mirror="$1" repo="$2" tail
+    tail="${repo#https://github.com/}"
+    if [ "$mirror" = "https://gitclone.com/" ]; then
+        printf '%sgithub.com/%s' "$mirror" "$tail"
+    else
+        printf '%s%s' "$mirror" "$repo"
+    fi
+}
+git_probe() {
+    if command -v timeout >/dev/null 2>&1; then
+        timeout 12 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=8             ls-remote --heads "$1" "$BRANCH" >/dev/null 2>&1
+    else
+        git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=8             ls-remote --heads "$1" "$BRANCH" >/dev/null 2>&1
+    fi
+}
+GIT_SOURCE="$REPO_URL"
+if [ -n "${GIT_MIRROR:-}" ]; then
+    case "$GIT_MIRROR" in
+        http*) GIT_SOURCE="$GIT_MIRROR" ;;
+        *)     GIT_SOURCE="$(git_mirror_url "$GIT_MIRROR" "$REPO_URL")" ;;
+    esac
+    log "使用指定 Git 镜像: $GIT_SOURCE"
+elif [ "${GIT_AUTO_MIRROR:-1}" != "0" ] && [[ "$REPO_URL" == https://github.com/* ]]; then
+    log "探测国内 Git 加速镜像..."
+    for _gm in "${GIT_MIRRORS[@]}"; do
+        _cand="$(git_mirror_url "$_gm" "$REPO_URL")"
+        if git_probe "$_cand"; then
+            GIT_SOURCE="$_cand"
+            log "已选用 Git 加速镜像: $_gm"
+            break
+        fi
+    done
+    unset _gm _cand
+    [ "$GIT_SOURCE" = "$REPO_URL" ] && warn "加速镜像均不可用，回退官方源（可能较慢）"
+fi
+
 log "安装目录: $INSTALL_DIR"
 log "仓库地址: $REPO_URL (分支: $BRANCH)"
+log "Git 拉取源: $GIT_SOURCE"
 log "存储后端: SQLite (data/storage/store.db)"
 log "默认端口: $HOST:$PORT（已有 .env 时以 .env 为准，显式传 PORT 可覆盖）"
 
@@ -203,7 +252,7 @@ fi
 mkdir -p "$(dirname "$INSTALL_DIR")"
 if [ -d "$INSTALL_DIR/.git" ]; then
     log "更新已有代码..."
-    git -C "$INSTALL_DIR" fetch --depth 1 origin "$BRANCH" || die "拉取代码失败，请检查网络与仓库地址"
+    git -C "$INSTALL_DIR" fetch --depth 1 "$GIT_SOURCE" "$BRANCH" || die "拉取代码失败，请检查网络与仓库地址"
     if ! git -C "$INSTALL_DIR" merge --ff-only FETCH_HEAD 2>/dev/null; then
         if [ -n "$(git -C "$INSTALL_DIR" status --porcelain --untracked-files=no)" ]; then
             warn "本地代码有未提交改动，无法快进合并，保留现有代码"
@@ -217,15 +266,17 @@ if [ -d "$INSTALL_DIR/.git" ]; then
 elif [ -e "$INSTALL_DIR" ]; then
     if [ -z "$(ls -A "$INSTALL_DIR")" ]; then
         log "目录已存在且为空，直接克隆..."
-        git clone --depth 1 --branch "$BRANCH" "$REPO_URL" "$INSTALL_DIR" \
-            || die "克隆失败，请检查仓库地址与分支: $REPO_URL ($BRANCH)"
+        git clone --depth 1 --branch "$BRANCH" "$GIT_SOURCE" "$INSTALL_DIR" \
+            || die "克隆失败，请检查仓库地址与分支: $GIT_SOURCE ($BRANCH)"
+        git -C "$INSTALL_DIR" remote set-url origin "$REPO_URL"
     else
         die "目录 $INSTALL_DIR 已存在且不是本项目的 Git 仓库，为避免覆盖数据已中止；请更换 INSTALL_DIR 或手动移走该目录"
     fi
 else
     log "克隆仓库..."
-    git clone --depth 1 --branch "$BRANCH" "$REPO_URL" "$INSTALL_DIR" \
-        || die "克隆失败，请检查仓库地址与分支: $REPO_URL ($BRANCH)"
+    git clone --depth 1 --branch "$BRANCH" "$GIT_SOURCE" "$INSTALL_DIR" \
+        || die "克隆失败，请检查仓库地址与分支: $GIT_SOURCE ($BRANCH)"
+    git -C "$INSTALL_DIR" remote set-url origin "$REPO_URL"
 fi
 
 [ -f "$INSTALL_DIR/run.py" ] && [ -f "$INSTALL_DIR/requirements.txt" ] \

@@ -48,7 +48,7 @@ curl -fsSL --connect-timeout 10 --max-time 60 https://raw.githubusercontent.com/
   | MYSQL_HOST=10.0.0.10 MYSQL_USER=file_flask MYSQL_PASSWORD='数据库密码' bash
 ```
 
-两个脚本都会自动选择 systemd（有权限时）或 nohup 后台运行并等待端口就绪；重复执行仅更新代码与依赖，保留 `.env` 与 `data/` 数据，遇到远端分支被强制更新时会安全重置代码并保留用户数据。PyPI 官方源不可达时会自动回退清华 / 阿里云 / 华为云镜像，也可用 `PIP_INDEX_URL` 指定源。全部选项见 `bash install_sqlite.sh --help` / `bash install_mysql.sh --help`。
+两个脚本都会自动选择 systemd（有权限时）或 nohup 后台运行并等待端口就绪；重复执行仅更新代码与依赖，保留 `.env` 与 `data/` 数据，遇到远端分支被强制更新时会安全重置代码并保留用户数据。国内网络下会自动探测 GitHub 加速镜像（ghproxy.net / gh-proxy.com / ghfast.top 等）用于 clone 与 fetch，镜像均不可用则回退官方；可用 `GIT_MIRROR=https://ghproxy.net/` 指定镜像、`GIT_AUTO_MIRROR=0` 关闭自动探测。PyPI 官方源不可达时会自动回退清华 / 阿里云 / 华为云镜像，也可用 `PIP_INDEX_URL` 指定源。全部选项见 `bash install_sqlite.sh --help` / `bash install_mysql.sh --help`。
 
 **一键启动 / 重启 / 停止**（不重装依赖、不更新代码，读取 `.env` 中的 HOST/PORT，自动选择 systemd 或 nohup）：
 

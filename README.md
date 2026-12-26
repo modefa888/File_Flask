@@ -14,6 +14,44 @@ python run.py --debug             # 调试模式（代码改动自动重载）
 
 默认账号：`admin / admin123`（见 `app/config.py`）
 
+### 远程服务器一键安装并运行
+
+提供两个版本，均自动安装系统依赖、创建虚拟环境、生成 `.env`、后台启动服务：
+
+**SQLite 版**（`STORE_BACKEND=sqlite`，无需数据库服务，开箱即用）：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/modefa888/File_Flask/main/install_sqlite.sh | bash
+```
+
+（`install.sh` 为 SQLite 版的兼容入口，与 `install_sqlite.sh` 内容一致。）
+
+**MySQL 版**（`STORE_BACKEND=mysql`，自动安装并初始化本机 MariaDB/MySQL，创建专用库与账号；也可连接外部 MySQL）：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/modefa888/File_Flask/main/install_mysql.sh | bash
+```
+
+自定义端口 / 登录密码 / 安装目录 / 数据库参数：
+
+```bash
+# SQLite 版
+curl -fsSL https://raw.githubusercontent.com/modefa888/File_Flask/main/install_sqlite.sh \
+  | PORT=8080 AUTH_PASSWORD='你的密码' INSTALL_DIR=/opt/file_flask bash
+
+# MySQL 版（不传 MYSQL_PASSWORD 时自动生成随机密码并写入 .env）
+curl -fsSL https://raw.githubusercontent.com/modefa888/File_Flask/main/install_mysql.sh \
+  | PORT=8080 MYSQL_PASSWORD='数据库密码' MYSQL_DB=file_flask bash
+
+# MySQL 版连接已有外部 MySQL
+curl -fsSL https://raw.githubusercontent.com/modefa888/File_Flask/main/install_mysql.sh \
+  | MYSQL_HOST=10.0.0.10 MYSQL_USER=file_flask MYSQL_PASSWORD='数据库密码' bash
+```
+
+两个脚本都会自动选择 systemd（有权限时）或 nohup 后台运行并等待端口就绪；重复执行仅更新代码与依赖，保留 `.env` 与 `data/` 数据。全部选项见 `bash install_sqlite.sh --help` / `bash install_mysql.sh --help`。
+
+> 若服务暴露到公网，建议设置 `ENABLE_EXEC=false` 关闭在线命令执行能力，并修改默认账号密码。
+
 ### 存储后端（SQLite / MySQL）
 
 统一存储库支持两套后端共存，通过环境变量或 `.env` 择一启用，默认 SQLite：

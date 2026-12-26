@@ -50,6 +50,19 @@ curl -fsSL --connect-timeout 10 --max-time 60 https://raw.githubusercontent.com/
 
 两个脚本都会自动选择 systemd（有权限时）或 nohup 后台运行并等待端口就绪；重复执行仅更新代码与依赖，保留 `.env` 与 `data/` 数据，遇到远端分支被强制更新时会安全重置代码并保留用户数据。PyPI 官方源不可达时会自动回退清华 / 阿里云 / 华为云镜像，也可用 `PIP_INDEX_URL` 指定源。全部选项见 `bash install_sqlite.sh --help` / `bash install_mysql.sh --help`。
 
+**一键启动 / 重启 / 停止**（不重装依赖、不更新代码，读取 `.env` 中的 HOST/PORT，自动选择 systemd 或 nohup）：
+
+```bash
+bash start.sh                                     # 启动（已在运行则不重复启动）
+bash start.sh restart                             # 重启
+bash start.sh stop                                # 停止
+INSTALL_DIR=/opt/file_flask bash start.sh         # 指定项目目录
+curl -fsSL --connect-timeout 10 --max-time 60 https://raw.githubusercontent.com/modefa888/File_Flask/main/start.sh \
+  | INSTALL_DIR=/opt/file_flask bash              # 远程服务器
+```
+
+可选 `RUN_MODE=auto|systemd|nohup|foreground`、`PYTHON_BIN`、`OPEN_BROWSER=1`、`FORCE=1`，详见 `bash start.sh --help`。与 `install_*.sh` / `status.sh` 共用同一套 PID 文件与 systemd 服务名。
+
 **检查运行状态**（Python 环境、依赖、.env、进程、端口/HTTP、SQLite/MySQL 后端、磁盘与日志）：
 
 ```bash

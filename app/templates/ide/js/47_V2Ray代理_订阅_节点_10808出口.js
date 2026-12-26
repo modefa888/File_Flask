@@ -1438,7 +1438,7 @@
     const d = V2.clients;
     let inner = "";
     if (!d) {
-      inner = '<div class="v2v-empty"><i class="bi bi-arrow-repeat"></i><b>加载中…</b></div>';
+      inner = '<div class="v2v-empty"><i class="v2-spin v2v-empty-spin"></i><b>加载中…</b></div>';
     } else if (d.error) {
       inner = '<div class="v2v-empty"><i class="bi bi-x-circle"></i><b>' + esc(d.error) + "</b></div>";
     } else if (!d.items || !d.items.length) {

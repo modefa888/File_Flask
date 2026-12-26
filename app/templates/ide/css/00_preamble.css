@@ -8,3 +8,20 @@
     position: fixed; inset: 0; width: 100%;
     display: flex; flex-direction: column;
   }
+
+  /* ============================================================================
+     全局统一「⭕ 圆环旋转」加载图标（.wb-ring）
+     替代 bootstrap-icons 的 bi-arrow-repeat 等字形旋转：字形在字框内不居中，
+     rotate 时会抖动偏摆；纯 CSS 圆环稳定居中，颜色继承 currentColor 自动适配深浅主题。
+     用法：<i class="wb-ring"></i> 或给原有 <i class="bi bi-arrow-repeat"> 追加 wb-ring
+     （::before 字形会被自动隐藏）。尺寸可用局部规则覆盖 width/height/border-width。
+     ============================================================================ */
+  @keyframes wbRingSpin { to { transform: rotate(360deg); } }
+  .wb-ring {
+    display: inline-block; flex: none; box-sizing: border-box;
+    width: 13px; height: 13px;
+    border: 2px solid currentColor; border-top-color: transparent;
+    border-radius: 50%; vertical-align: -2px;
+    animation: wbRingSpin .85s linear infinite;
+  }
+  .wb-ring::before, .wb-ring::after { content: none !important; display: none !important; }

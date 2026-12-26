@@ -43,7 +43,15 @@
     background: #33363a; border-left: 1px solid #4a4a4a; }
   .g-ai-split #gitGenMsgMore:hover { background: #45494e; }
   .g-ai-split button:disabled { opacity: .55; cursor: default; }
-  .g-ai-split.busy #gitGenMsg i::before { display: inline-block; line-height: 1; animation: gspin .9s linear infinite; }
+  .g-ai-split.busy #gitGenMsg i::before {
+    content: "" !important; display: inline-block; box-sizing: border-box;
+    width: 12px; height: 12px; vertical-align: -2px;
+    /* 清除上方星星图标的渐变文字裁剪与透明色，否则圆环 currentColor 会是透明而不可见 */
+    background: none; -webkit-background-clip: border-box; background-clip: border-box;
+    color: inherit; -webkit-text-fill-color: currentColor;
+    border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%;
+    animation: wbRingSpin .85s linear infinite;
+  }
   @keyframes gspin { to { transform: rotate(360deg); } }
   .g-btn.block { display: block; width: 100%; padding: 8px 12px; margin-top: 6px; font-size: 13px; }
   .g-btn {
@@ -140,8 +148,14 @@
     border: 2px solid #45484c; border-top-color: #6c9fd0;
     animation: gspin .8s linear infinite;
   }
-  /* 已有内容时刷新：头部刷新按钮图标转圈，提示正在重新读取状态 */
-  #gitRefresh.busy i { animation: gspin 1s linear infinite; display: inline-block; }
+  /* 已有内容时刷新：头部刷新按钮显示 ⭕ 圆环，提示正在重新读取状态 */
+  #gitRefresh.busy i {
+    display: inline-block; box-sizing: border-box;
+    width: 13px; height: 13px; vertical-align: -2px;
+    border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%;
+    animation: wbRingSpin .85s linear infinite;
+  }
+  #gitRefresh.busy i::before { content: none !important; display: none !important; }
   /* 分组标题右侧的批量操作按钮 */
   /* 用 visibility 占位（而不是 display:none），鼠标移入不会改变行高，列表不会抖动 */
   .git-sec-head .git-acts {

@@ -1889,7 +1889,7 @@
       const running = box._pending > 0;
       const ttl = box._head.querySelector(".ttl");
       ttl.innerHTML = running
-        ? '<i class="bi bi-arrow-repeat spin"></i> 正在执行… <span style="color:#9aa4b2">' +
+        ? '<i class="wb-ring"></i> 正在执行… <span style="color:#9aa4b2">' +
           esc(box._live) + (box._pending > 1 ? " 等 " + box._pending + " 项" : "") + "</span>"
         : "已执行 " + box._list.length + " 步";
       box._head.querySelector(".sum").textContent = aiStepsSummary(box._list);

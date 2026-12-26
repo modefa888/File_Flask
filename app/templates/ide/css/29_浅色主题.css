@@ -2071,6 +2071,8 @@ html.theme-light body { background: #ffffff; color: #1f2328; }
 :where(html.theme-light) .ssh-item.active .ssh-acts button { color: #0b5c9a; }
 :where(html.theme-light) .ssh-item.active .ssh-acts button:hover { background: #b3d3f0; color: #08304f; }
 :where(html.theme-light) .ssh-item.active .ssh-acts button.ssh-stop { color: #14804a; }
+:where(html.theme-light) .ssh-acts [data-act="newterm"]:hover { color: #005fb8; }
+:where(html.theme-light) .ssh-sess-n { background: #d6e8fa; color: #005fb8; }
 :where(html.theme-light) .ssh-list .ph { color: #6b6b6b; }
 :where(html.theme-light) .ssh-list .ph.warn { color: #b26a00; }
 :where(html.theme-light) .ssh-list .ph code { background: #ececec; color: #1f2328; }
@@ -2086,6 +2088,10 @@ html.theme-light body { background: #ffffff; color: #1f2328; }
 /* 编辑器区远程终端外框（终端画布配色由 JS 主题控制） */
 :where(html.theme-light) .ssh-term-wrap { background: #ffffff; }
 :where(html.theme-light) .ssh-term-bar { background: #f3f3f3; border-bottom-color: #e0e0e0; color: #333333; }
+:where(html.theme-light) .ssh-term-ping { background: #ececec; color: #707070; border-color: #dcdcdc; }
+:where(html.theme-light) .ssh-term-ping.good { background: #e8f6ee; color: #1e8e4e; border-color: #b7e2c8; }
+:where(html.theme-light) .ssh-term-ping.mid  { background: #fdf3e4; color: #a86b17; border-color: #f0d8b0; }
+:where(html.theme-light) .ssh-term-ping.bad  { background: #fdecec; color: #c62828; border-color: #f3c2c2; }
 :where(html.theme-light) .ssh-term-x { color: #6b6b6b; }
 :where(html.theme-light) .ssh-term-x:hover { background: #e0e0e0; color: #000000; }
 
@@ -2511,6 +2517,10 @@ html.theme-light .ide-chat-dock .icd-bubble .icd-chat-loc { color: #a06a00; }
   border-color: #9cc4e8; background: #e8f1fb; color: #0b5c9a;
 }
 :where(html.theme-light) .ssh-term-ai:hover { background: #dbe9f8; color: #005fb8; border-color: #7fb0dc; }
+:where(html.theme-light) .ssh-term-tr {
+  border-color: #a7ddc2; background: #e6f6ee; color: #137a4b;
+}
+:where(html.theme-light) .ssh-term-tr:hover { background: #d5efe1; color: #0b5e39; border-color: #6cc79c; }
 :where(html.theme-light) .tai-pop-hd { cursor: move; }
 /* 终端 AI 历史记录（42） */
 :where(html.theme-light) .tai-pop-hbtn { color: #6b7d8d; }

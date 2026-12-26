@@ -80,11 +80,11 @@ html.theme-light #sshconnPanel .ssh-tools .g-ico:hover { background: #e7ebef; bo
   background: inherit; box-shadow: 0 0 0 1px var(--border, #333);
 }
 .ssh-item:hover .ssh-acts { display: flex; }
-/* 已打开的连接：不悬停也常显第一个按钮，「播放（未连接）/ 停止（已连接）」一眼可见；
-   编辑 / 复制 / 删除仍然只在悬停时出现，避免挤占文字宽度。
-   常显时去掉操作条自身的底色和描边，只留一个干净的图标；悬停恢复整块操作区 */
+/* 已打开的连接：不悬停只常显「播放/停止」一个按钮；
+   新开会话 / 编辑 / 复制 / 删除 / 文件管理器只在悬停时出现，避免挤占文字宽度。
+   常显时去掉操作条自身的底色和描边，只留干净的图标；悬停恢复整块操作区 */
 .ssh-item.open > .ssh-acts { display: flex; background: none; box-shadow: none; padding: 0; }
-.ssh-item.open > .ssh-acts button:not([data-act="open"]) { display: none; }
+.ssh-item.open:not(:hover) > .ssh-acts button:not([data-act="open"]) { display: none; }
 .ssh-item.open:hover > .ssh-acts {
   background: inherit; box-shadow: 0 0 0 1px var(--border, #333); padding: 2px 4px;
 }
@@ -95,9 +95,17 @@ html.theme-light #sshconnPanel .ssh-tools .g-ico:hover { background: #e7ebef; bo
 }
 .ssh-acts button:hover { background: var(--bg-elev3, #353842); color: var(--fg, #ddd); }
 .ssh-acts [data-act="open"]:hover { color: #4ec98a; }
+.ssh-acts [data-act="newterm"]:hover { color: #4da3ff; }
 .ssh-acts button.ssh-stop { color: #4ec98a; }
 .ssh-acts button.ssh-stop:hover { color: #ff6b6b; }
 .ssh-acts [data-act="del"]:hover { color: #ff6b6b; }
+/* 同一连接开了多个会话时的数量徽标 */
+.ssh-sess-n {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 16px; height: 16px; padding: 0 4px; margin-left: 6px;
+  border-radius: 8px; font-size: 10px; font-weight: 600; line-height: 1;
+  background: rgba(77, 163, 255, .2); color: #7fb6e8; vertical-align: 1px;
+}
 
 /* 编辑器区终端
    注意：不要给 .ssh-host 写 display（会盖过 .cm-host{display:none}，导致非激活标签叠在一起）；
@@ -109,6 +117,18 @@ html.theme-light #sshconnPanel .ssh-tools .g-ico:hover { background: #e7ebef; bo
 }
 .ssh-term-t { display: flex; align-items: center; gap: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ssh-term-t > i { color: #4da3ff; }
+/* 实时延迟徽标：紧跟会话标题右侧，good(<80ms 绿) / mid(<200ms 黄) / bad(≥200ms 红) / off(断开灰) */
+.ssh-term-ping {
+  flex: none; display: inline-flex; align-items: center; gap: 4px;
+  padding: 1px 7px; border-radius: 9px; font-size: 11px; line-height: 1.5;
+  white-space: nowrap; font-variant-numeric: tabular-nums;
+  background: rgba(255,255,255,.06); color: #9aa0a6; border: 1px solid rgba(255,255,255,.12);
+}
+.ssh-term-ping .bi { font-size: 11px; }
+.ssh-term-ping.good { background: rgba(78,201,138,.12); color: #4ec98a; border-color: rgba(78,201,138,.42); }
+.ssh-term-ping.mid  { background: rgba(224,164,88,.12); color: #e0a458; border-color: rgba(224,164,88,.42); }
+.ssh-term-ping.bad  { background: rgba(255,107,107,.12); color: #ff6b6b; border-color: rgba(255,107,107,.42); }
+.ssh-term-ping.off  { opacity: .65; }
 /* 连接状态徽标：连接中…（黄）/ 已连接（绿）/ 已断开（红）；
    紧跟在 AI 按钮后面（推到最右的是 AI 按钮的 margin-left:auto），三者成组靠右 */
 .ssh-term-st {
@@ -152,8 +172,12 @@ html.theme-light .ssh-offline-s { color: #7a7f87; }
 /* 点击连接后先打开标签页：页内显示连接进度 / 失败原因与重试入口 */
 .ssh-item.connecting .ssh-acts button[data-act="open"] { color: #e0a458; }
 .ssh-item.connecting .ssh-acts button[data-act="open"] .bi {
-  display: inline-block; animation: sshConnSpin .9s linear infinite;
+  display: inline-block; box-sizing: border-box;
+  width: 13px; height: 13px; vertical-align: -2px;
+  border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%;
+  animation: wbRingSpin .85s linear infinite;
 }
+.ssh-item.connecting .ssh-acts button[data-act="open"] .bi::before { content: none !important; display: none !important; }
 .ssh-item.connecting .ssh-acts button[data-act="open"]:hover { color: #ffd08a; }
 @keyframes sshConnSpin { to { transform: rotate(360deg); } }
 .ssh-connecting {
@@ -284,8 +308,12 @@ html.theme-light .ssh-motd-acts button:hover { background: #eef1f4; color: #1f23
 #sshTest { flex: none; }
 #sshTest > i { display: inline-block; }
 #sshTest.loading { cursor: progress; opacity: .85; }
-#sshTest.loading > i::before { display: inline-block; line-height: 1; animation: ssh-spin .85s linear infinite; }
-@keyframes ssh-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+#sshTest.loading > i::before {
+  content: "" !important; display: inline-block; box-sizing: border-box;
+  width: 12px; height: 12px; vertical-align: -2px;
+  border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%;
+  animation: wbRingSpin .85s linear infinite;
+}
 .ssh-test-msg {
   display: none; align-items: center; gap: 5px;
   flex: 0 1 auto; min-width: 0; max-width: 200px;
@@ -321,6 +349,15 @@ html.theme-light .ssh-motd-acts button:hover { background: #eef1f4; color: #1f23
   font-family: inherit; font-size: 11.5px; line-height: 1;
 }
 .ssh-term-ai:hover { background: rgba(56, 139, 253, .26); color: #cfe6fb; border-color: #4b8cc0; }
+/* 本地翻译入口（标题栏「翻译」按钮）：一键翻译当前屏幕英文 */
+.ssh-term-tr {
+  height: 22px; padding: 0 9px; border-radius: 11px; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 4px;
+  border: 1px solid rgba(78,201,138,.42); background: rgba(78,201,138,.12); color: #6ee0a6;
+  font-family: inherit; font-size: 11.5px; line-height: 1; white-space: nowrap;
+}
+.ssh-term-tr:hover { background: rgba(78,201,138,.24); color: #b4f5d3; border-color: #4ec98a; }
+.ssh-term-ai + .ssh-term-tr { margin-left: 0; }
 .ssh-term-ai + .ssh-term-x { margin-left: 0; }
 
 /* ---------- 自定义下拉框（替换原生 select 弹层） ---------- */
@@ -464,3 +501,249 @@ html.theme-light .ssh-sel-opt:hover,
 html.theme-light .ssh-sel-opt.kb { background: #f1f3f6; color: #11151b; }
 html.theme-light .ssh-sel-opt.on { background: #e8f1fb; color: #0550ae; }
 html.theme-light .ssh-sel-opt > .bi { color: #0969da; }
+
+/* ---------- 连接历史 / 每次连接时长悬浮框（点击连接项的时钟按钮弹出） ---------- */
+.ssh-acts [data-act="hist"]:hover { color: #e0a458; }
+.ssh-hist-pop {
+  position: fixed; z-index: 10020; width: 340px; max-width: calc(100vw - 16px);
+  background: #252526; border: 1px solid rgba(255,255,255,.14); border-radius: 8px;
+  box-shadow: 0 10px 32px rgba(0,0,0,.48); color: #d4d4d4; font-size: 12px;
+  overflow: hidden;
+}
+.ssh-hist-hd {
+  display: flex; align-items: center; gap: 7px; padding: 8px 8px 8px 11px;
+  background: #2d2d30; border-bottom: 1px solid rgba(255,255,255,.08);
+  cursor: move; touch-action: none;
+  user-select: none; -webkit-user-select: none;
+}
+.ssh-hist-hd button { cursor: pointer; touch-action: auto; }
+.ssh-hist-pop.dragging { box-shadow: 0 16px 42px rgba(0,0,0,.6); }
+.ssh-hist-pop.dragging * { cursor: grabbing !important; }
+.ssh-hist-hd > .bi-clock-history { color: #e0a458; font-size: 14px; flex: none; }
+.ssh-hist-title {
+  flex: 1; min-width: 0; font-weight: 600; color: #e8e8e8;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.ssh-hist-src {
+  flex: none; padding: 1px 6px; border-radius: 8px; font-size: 10px; font-weight: 500;
+  background: rgba(255,255,255,.07); color: #9aa0a6; white-space: nowrap;
+}
+.ssh-hist-src.db { background: rgba(78,201,138,.14); color: #4ec98a; }
+.ssh-hist-clr, .ssh-hist-x {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 22px; height: 22px; padding: 0; border: none; border-radius: 4px;
+  background: transparent; color: #9aa4ad; font-size: 11px; cursor: pointer;
+}
+.ssh-hist-clr:hover { background: rgba(255,107,107,.14); color: #ff6b6b; }
+.ssh-hist-x:hover { background: rgba(255,255,255,.09); color: #fff; }
+.ssh-hist-sum {
+  display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px;
+  padding: 8px 10px; background: rgba(255,255,255,.03);
+  border-bottom: 1px solid rgba(255,255,255,.07);
+}
+.ssh-hist-sum > div {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 6px;
+  padding: 5px 8px; border-radius: 5px; background: rgba(255,255,255,.05);
+}
+.ssh-hist-sum span { color: #9aa0a6; }
+.ssh-hist-sum b { color: #fff; font-weight: 600; font-variant-numeric: tabular-nums; }
+.ssh-hist-list { max-height: 46vh; overflow: auto; padding: 4px 0; }
+.ssh-hist-row {
+  display: flex; gap: 8px; padding: 7px 11px;
+  border-bottom: 1px solid rgba(255,255,255,.05);
+}
+.ssh-hist-row:last-child { border-bottom: none; }
+.ssh-hist-dot {
+  flex: none; width: 7px; height: 7px; border-radius: 50%;
+  margin-top: 5px; background: #4ec98a;
+}
+.ssh-hist-dot.live { background: #4da3ff; box-shadow: 0 0 0 3px rgba(77,163,255,.18); }
+.ssh-hist-dot.err { background: #ff6b6b; }
+.ssh-hist-rb { flex: 1; min-width: 0; }
+.ssh-hist-r1 { display: flex; align-items: center; gap: 6px; color: #e2e2e2; }
+.ssh-hist-dur { color: #9fd0ff; font-variant-numeric: tabular-nums; }
+.ssh-hist-tag {
+  margin-left: auto; padding: 0 6px; border-radius: 8px; font-size: 10px; line-height: 1.65;
+  background: rgba(255,255,255,.08); color: #b5b5b5;
+}
+.ssh-hist-tag.live { background: rgba(77,163,255,.16); color: #7fb6e8; }
+.ssh-hist-tag.err { background: rgba(255,107,107,.14); color: #ff8a8a; }
+.ssh-hist-r2 {
+  margin-top: 2px; color: #8e949b; font-size: 11px; font-variant-numeric: tabular-nums;
+}
+.ssh-hist-empty { padding: 24px 12px; text-align: center; color: #9aa; line-height: 1.9; }
+.ssh-hist-empty > .bi { font-size: 24px; opacity: .6; }
+.ssh-hist-empty small { color: #777; }
+
+html.theme-light .ssh-acts [data-act="hist"]:hover { color: #a86b17; }
+html.theme-light .ssh-hist-pop {
+  background: #ffffff; border-color: #d6dbe2; color: #1f2328;
+  box-shadow: 0 10px 32px rgba(31,35,40,.18);
+}
+html.theme-light .ssh-hist-hd { background: #f3f5f7; border-bottom-color: #e2e6eb; }
+html.theme-light .ssh-hist-title { color: #1f2328; }
+html.theme-light .ssh-hist-src { background: #e9ecef; color: #6e7781; }
+html.theme-light .ssh-hist-src.db { background: #e6f6ed; color: #1e8e4e; }
+html.theme-light .ssh-hist-clr,
+html.theme-light .ssh-hist-x { color: #6b7280; }
+html.theme-light .ssh-hist-clr:hover { background: #fceaea; color: #c62828; }
+html.theme-light .ssh-hist-x:hover { background: #e5e8ec; color: #1f2328; }
+html.theme-light .ssh-hist-sum { background: #fafbfc; border-bottom-color: #e8ecf0; }
+html.theme-light .ssh-hist-sum > div { background: #f0f3f6; }
+html.theme-light .ssh-hist-sum span { color: #6b7280; }
+html.theme-light .ssh-hist-sum b { color: #1f2328; }
+html.theme-light .ssh-hist-row { border-bottom-color: #eef1f4; }
+html.theme-light .ssh-hist-r1 { color: #1f2328; }
+html.theme-light .ssh-hist-dur { color: #005fb8; }
+html.theme-light .ssh-hist-tag { background: #eceff2; color: #57606a; }
+html.theme-light .ssh-hist-tag.live { background: #ddecfc; color: #005fb8; }
+html.theme-light .ssh-hist-tag.err { background: #fdeaea; color: #c62828; }
+html.theme-light .ssh-hist-r2 { color: #6e7781; }
+html.theme-light .ssh-hist-empty { color: #6b7280; }
+html.theme-light .ssh-hist-empty small { color: #8c959f; }
+
+/* ---------- 常用命令：名称 + 命令各显示一行，多余隐藏，悬停看详情 ---------- */
+.ssh-cmd .ssh-name,
+.ssh-cmd .ssh-sub {
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: normal;
+}
+.ssh-cmd-pop {
+  position: fixed; z-index: 10021; width: 360px; max-width: calc(100vw - 16px);
+  background: #252526; border: 1px solid rgba(255,255,255,.14); border-radius: 8px;
+  box-shadow: 0 10px 32px rgba(0,0,0,.48); color: #d4d4d4; font-size: 12px;
+  overflow: hidden;
+}
+.ssh-cmd-pop-hd {
+  display: flex; align-items: center; gap: 7px; padding: 7px 8px 7px 11px;
+  background: #2d2d30; border-bottom: 1px solid rgba(255,255,255,.08);
+  color: #e8e8e8; font-weight: 600;
+}
+.ssh-cmd-pop-hd > .bi-terminal { color: #7fbf7f; font-size: 14px; flex: none; }
+.ssh-cmd-pop-hd > span { flex: 1; }
+.ssh-cmd-pop-x {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 22px; height: 22px; padding: 0; border: none; border-radius: 4px;
+  background: transparent; color: #9aa4ad; font-size: 11px; cursor: pointer;
+}
+.ssh-cmd-pop-x:hover { background: rgba(255,255,255,.09); color: #fff; }
+.ssh-cmd-pop-body { padding: 9px 11px; max-height: 50vh; overflow: auto; }
+.ssh-cmd-pop-name { color: #e6e6e6; font-weight: 600; margin-bottom: 6px; word-break: break-word; }
+.ssh-cmd-pop-code {
+  margin: 0; padding: 8px 10px; border-radius: 5px;
+  background: rgba(0,0,0,.28); border: 1px solid rgba(255,255,255,.08);
+  color: #d7d7d7; font-family: Menlo, Consolas, monospace; font-size: 12px;
+  line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text;
+}
+.ssh-cmd-pop-acts {
+  display: flex; gap: 6px; padding: 8px 11px;
+  border-top: 1px solid rgba(255,255,255,.08);
+}
+.ssh-cmd-pop-acts button {
+  flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  padding: 5px 8px; border: 1px solid rgba(255,255,255,.12); border-radius: 5px;
+  background: rgba(255,255,255,.05); color: #cfd6dd; font-size: 12px; cursor: pointer;
+}
+.ssh-cmd-pop-acts button:hover {
+  background: rgba(77,163,255,.18); border-color: rgba(77,163,255,.4); color: #fff;
+}
+.ssh-cmd-pop-acts [data-a="run"]:hover {
+  background: rgba(78,201,138,.18); border-color: rgba(78,201,138,.4); color: #d8ffe9;
+}
+
+html.theme-light .ssh-cmd-pop {
+  background: #ffffff; border-color: #d6dbe2; color: #1f2328;
+  box-shadow: 0 10px 32px rgba(31,35,40,.18);
+}
+html.theme-light .ssh-cmd-pop-hd { background: #f3f5f7; border-bottom-color: #e2e6eb; color: #1f2328; }
+html.theme-light .ssh-cmd-pop-x { color: #6b7280; }
+html.theme-light .ssh-cmd-pop-x:hover { background: #e5e8ec; color: #1f2328; }
+html.theme-light .ssh-cmd-pop-name { color: #1f2328; }
+html.theme-light .ssh-cmd-pop-code {
+  background: #f6f8fa; border-color: #e2e6eb; color: #24292f;
+}
+html.theme-light .ssh-cmd-pop-acts { border-top-color: #e8ecf0; }
+html.theme-light .ssh-cmd-pop-acts button {
+  background: #f3f5f7; border-color: #d8dee4; color: #3d4450;
+}
+html.theme-light .ssh-cmd-pop-acts button:hover {
+  background: #e8f1fb; border-color: #b6d4f5; color: #0550ae;
+}
+html.theme-light .ssh-cmd-pop-acts [data-a="run"]:hover {
+  background: #e8f6ee; border-color: #b7e2c8; color: #1e8e4e;
+}
+
+/* ---------- 命令详情悬浮框：系统 AI 自动分析命令功能 ---------- */
+.ssh-cmd-ai { padding: 7px 11px; border-top: 1px solid rgba(255,255,255,.08); }
+.ssh-cmd-ai-btn {
+  display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%;
+  padding: 5px 8px; border: 1px solid rgba(224,164,88,.42); border-radius: 5px;
+  background: rgba(224,164,88,.10); color: #e0a458; font-size: 12px; cursor: pointer;
+}
+.ssh-cmd-ai-btn:hover { background: rgba(224,164,88,.2); border-color: #e0a458; color: #ffd08a; }
+.ssh-cmd-ai-btn.done { border-color: rgba(77,163,255,.36); background: rgba(77,163,255,.10); color: #7fb6e8; }
+.ssh-cmd-ai-btn:disabled { opacity: .75; cursor: wait; }
+.ssh-cmd-ai-body {
+  margin-top: 7px; padding: 8px 10px; border-radius: 5px; font-size: 12px; line-height: 1.65;
+  background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.07);
+  color: #d4d4d4; max-height: 32vh; overflow: auto;
+}
+.ssh-cmd-ai-body code {
+  padding: 1px 4px; border-radius: 3px; background: rgba(0,0,0,.3);
+  color: #9fd0ff; font-family: Menlo, Consolas, monospace; font-size: 11px;
+}
+.ssh-cmd-ai-wait, .ssh-cmd-ai-err { display: inline-flex; align-items: center; gap: 6px; }
+.ssh-cmd-ai-err { color: #ff8a8a; }
+.ssh-cmd-ai-spin {
+  display: inline-block; box-sizing: border-box;
+  width: 12px; height: 12px; vertical-align: -2px;
+  border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%;
+  animation: wbRingSpin .85s linear infinite;
+}
+.ssh-cmd-ai-spin::before { content: none !important; display: none !important; }
+
+html.theme-light .ssh-cmd-ai { border-top-color: #e8ecf0; }
+html.theme-light .ssh-cmd-ai-btn {
+  background: #fdf3e4; border-color: #f0d8b0; color: #a86b17;
+}
+html.theme-light .ssh-cmd-ai-btn:hover { background: #fae9cf; border-color: #e0a458; color: #8a550e; }
+html.theme-light .ssh-cmd-ai-btn.done { background: #e8f1fb; border-color: #b6d4f5; color: #0550ae; }
+html.theme-light .ssh-cmd-ai-body {
+  background: #f6f8fa; border-color: #e2e6eb; color: #24292f;
+}
+html.theme-light .ssh-cmd-ai-body code { background: #eaeef2; color: #0550ae; }
+html.theme-light .ssh-cmd-ai-err { color: #c62828; }
+
+/* ---------- 本地命令库分析结果：分段 / 标签 / 风险徽标 ---------- */
+.ssh-cmd-ai-btn {
+  border-color: rgba(77,163,255,.42); background: rgba(77,163,255,.10); color: #7fb6e8;
+}
+.ssh-cmd-ai-btn:hover { background: rgba(77,163,255,.2); border-color: #4da3ff; color: #bcdcff; }
+.ssh-cmd-ai-sec { padding: 4px 0; border-bottom: 1px dashed rgba(255,255,255,.07); line-height: 1.7; }
+.ssh-cmd-ai-sec:last-child { border-bottom: none; padding-bottom: 0; }
+.ssh-cmd-ai-sec:first-child { padding-top: 0; }
+.ssh-cmd-ai-lb {
+  display: inline-block; min-width: 34px; margin-right: 7px; padding: 0 5px; border-radius: 3px;
+  background: rgba(255,255,255,.08); color: #9fb6c9; font-size: 11px; font-weight: 600;
+  text-align: center; vertical-align: 1px;
+}
+.ssh-risk {
+  display: inline-block; padding: 0 7px; border-radius: 9px; font-size: 11px; font-weight: 600;
+  line-height: 1.7; margin-right: 3px;
+}
+.ssh-risk.low  { background: rgba(78,201,138,.16); color: #6ee0a6; }
+.ssh-risk.mid  { background: rgba(224,164,88,.18); color: #f0bc72; }
+.ssh-risk.high { background: rgba(255,107,107,.18); color: #ff8f8f; }
+
+html.theme-light .ssh-cmd-ai-btn {
+  background: #e8f1fb; border-color: #b6d4f5; color: #0550ae;
+}
+html.theme-light .ssh-cmd-ai-btn:hover { background: #d9eafc; border-color: #8dbef2; color: #034ea0; }
+html.theme-light .ssh-cmd-ai-sec { border-bottom-color: #edf0f3; }
+html.theme-light .ssh-cmd-ai-lb { background: #eaeef2; color: #57606a; }
+html.theme-light .ssh-risk.low  { background: #e3f6ec; color: #1a8a52; }
+html.theme-light .ssh-risk.mid  { background: #fdf1e0; color: #a86b17; }
+html.theme-light .ssh-risk.high { background: #fdeaea; color: #c62828; }

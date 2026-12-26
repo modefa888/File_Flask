@@ -19,11 +19,297 @@
   const SSH_VIEW_PREFIX = "\u0000ssh:";        // 编辑器区终端 tab 的 path 前缀（不可见字符，避免与文件路径冲突）
   const SESS = {};                          // sid -> { term, fit, es, cols, rows, tab }
   const SSHC = { conns: [], editing: null, paramiko: true };
+  /* HTTP/1.1 下浏览器对同一域名并发连接数有限（Chrome 通常 6 个），每个 SSH 会话
+     要占 1 条永久 SSE 长连接 + 命令输入 / 延迟探测等短连接；不做上限的话连开多个
+     会把连接池占满，导致整个页面（含所有终端）卡死。留足余量给短请求，最多同时
+     活跃 4 个会话、同时建连 2 个。 */
+  const SSH_MAX_SESSIONS = 4;
+  const SSH_MAX_CONNECTING = 2;
+  function sshAliveCount() {
+    return Object.keys(SESS).filter(sid => SESS[sid] && SESS[sid].alive).length;
+  }
+  function sshConnectingCount() {
+    return tabs.filter(t => t && t.isSshTerm && t.sshConnecting).length;
+  }
+
+  /* 同一连接可开多个独立会话：每个会话一个标签，用 slot 区分。
+     slot=1 沿用旧 path（\u0000ssh:<id>）以兼容旧会话快照；slot>=2 用 \u0000ssh:<id>#<slot>。 */
+  function sshSlotOf(tab) {
+    const s = tab && Number(tab.sshSlot);
+    return s >= 1 ? s : 1;
+  }
+  function sshTabPath(c, slot) {
+    return SSH_VIEW_PREFIX + c.id + (slot > 1 ? "#" + slot : "");
+  }
+  function sshTabsOf(c) {
+    if (!c || !c.id) return [];
+    const p0 = SSH_VIEW_PREFIX + c.id;
+    return tabs.filter(t => t && t.isSshTerm && t.connId === c.id &&
+      (t.path === p0 || t.path.indexOf(p0 + "#") === 0));
+  }
+  function sshNextSlot(c) {
+    const used = new Set(sshTabsOf(c).map(sshSlotOf));
+    let s = 1;
+    while (used.has(s)) s++;
+    return s;
+  }
+  function sshTabName(c, slot) {
+    let tn = String(c.name == null ? "" : c.name).replace(/[\u0000-\u001f\u007f]/g, "").trim();
+    if (!tn || /^ssh:/.test(tn)) tn = (c.user || "root") + "@" + (c.host || "远程主机");
+    return slot > 1 ? tn + " #" + slot : tn;
+  }
 
   function api(path, opts) {
     return fetch(path, Object.assign({ headers: { "Content-Type": "application/json" } }, opts))
       .then(r => r.json()).catch(() => ({ error: "请求失败" }));
   }
+
+  /* ==================================================================
+     连接历史 & 每次连接时长：持久化到后端 store.db 的 ssh_history 表
+     （GET/POST /api/ssh/history*），localStorage 仅作秒开缓存与后端未重启时的降级。
+     每条记录 {id(sid), start, end, dur, status}：
+       status = online(进行中) / closed(主动断开) / eof(远端关闭) / error(掉线) /
+                reconnect(重连切换) / unload(页面关闭 / 服务重启)
+     ================================================================== */
+  const SSH_HIST_KEY = "ide.ssh.connHistory";
+  const SSH_HIST_MIGRATED_KEY = "ide.ssh.histMigrated";
+  const SSH_HIST_MAX = 100;                           // 单个连接最多保留 100 条
+  let sshHistDbReady = false;                         // 后端新接口是否可用
+  function sshHistLoad() {
+    try {
+      const d = JSON.parse(localStorage.getItem(SSH_HIST_KEY) || "{}");
+      return (d && typeof d === "object" && !Array.isArray(d)) ? d : {};
+    } catch (_) { return {}; }
+  }
+  function sshHistSave(all) {
+    try { localStorage.setItem(SSH_HIST_KEY, JSON.stringify(all)); } catch (_) { /* 忽略 */ }
+  }
+  function sshHistPost(path, body) {
+    return api(path, { method: "POST", body: JSON.stringify(body || {}) }).then(d => {
+      if (d && d.ok) sshHistDbReady = true;
+      return d;
+    }).catch(() => null);
+  }
+  function sshHistStart(connId, sid) {
+    if (!connId || !sid) return;
+    const all = sshHistLoad();
+    const list = Array.isArray(all[connId]) ? all[connId] : [];
+    const start = Date.now();
+    list.unshift({ id: sid, start: start, end: 0, dur: 0, status: "online" });
+    all[connId] = list.slice(0, SSH_HIST_MAX);
+    sshHistSave(all);
+    sshHistPost("/api/ssh/history/start", { conn_id: connId, sid: sid, start: start });
+  }
+  function sshHistFinish(sid, status) {
+    if (!sid) return;
+    const all = sshHistLoad();
+    let changed = false;
+    Object.keys(all).forEach(k => {
+      const list = all[k];
+      if (!Array.isArray(list)) return;
+      list.forEach(r => {
+        if (r && r.id === sid && !r.end) {
+          r.end = Date.now();
+          r.dur = Math.max(0, r.end - (r.start || r.end));
+          r.status = status || "closed";
+          changed = true;
+        }
+      });
+    });
+    if (changed) sshHistSave(all);
+    sshHistPost("/api/ssh/history/finish", { sid: sid, status: status || "closed" });
+  }
+  function sshHistFinishAll(status) {
+    const all = sshHistLoad();
+    let changed = false;
+    const finished = [];
+    Object.keys(all).forEach(k => {
+      const list = all[k];
+      if (!Array.isArray(list)) return;
+      list.forEach(r => {
+        if (r && !r.end) {
+          r.end = Date.now();
+          r.dur = Math.max(0, r.end - (r.start || r.end));
+          r.status = status || "unload";
+          changed = true;
+          finished.push({ sid: r.id, status: r.status });
+        }
+      });
+    });
+    if (changed) sshHistSave(all);
+    return finished;
+  }
+  function sshHistDelete(connId) {
+    const all = sshHistLoad();
+    if (all[connId]) { delete all[connId]; sshHistSave(all); }
+  }
+  function sshHistDurFmt(ms) {
+    const s = Math.max(0, Math.floor((ms || 0) / 1000));
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), ss = s % 60;
+    if (h) return h + "小时" + (m ? m + "分" : "") + (ss ? ss + "秒" : "");
+    if (m) return m + "分" + ss + "秒";
+    return ss + "秒";
+  }
+  function sshHistTimeFmt(ts) {
+    if (!ts) return "--";
+    const d = new Date(ts), p = n => String(n).padStart(2, "0");
+    return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " +
+      p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
+  }
+  function sshHistStatusText(r) {
+    if (!r.end) return "连接中";
+    return ({ closed: "已断开", eof: "远端关闭", error: "异常断开",
+      reconnect: "已重连", unload: "页面关闭" })[r.status] || "已断开";
+  }
+  /* 首次打开悬浮框时，把之前仅存于 localStorage 的历史一次性迁入数据库；
+     只有 sync 成功才打标，后端未重启时保留本地记录，待重启后自动补迁。 */
+  function sshHistMigrateOnce() {
+    try { if (localStorage.getItem(SSH_HIST_MIGRATED_KEY) === "1") return Promise.resolve(); }
+    catch (_) { return Promise.resolve(); }
+    const all = sshHistLoad();
+    const keys = Object.keys(all).filter(k => Array.isArray(all[k]) && all[k].length);
+    if (!keys.length) {
+      try { localStorage.setItem(SSH_HIST_MIGRATED_KEY, "1"); } catch (_) {}
+      return Promise.resolve();
+    }
+    return Promise.all(keys.map(k => sshHistPost("/api/ssh/history/sync", { conn_id: k, items: all[k] })))
+      .then(res => {
+        if (res.some(d => d && d.ok)) {
+          try { localStorage.setItem(SSH_HIST_MIGRATED_KEY, "1"); } catch (_) {}
+        }
+      });
+  }
+  /* 从数据库拉取最新历史，成功后覆盖本地缓存 */
+  function sshHistPull(c) {
+    return api("/api/ssh/history?conn_id=" + encodeURIComponent(c.id), { method: "GET" })
+      .then(d => {
+        if (!d || !d.ok || !Array.isArray(d.history)) return null;
+        sshHistDbReady = true;
+        const all = sshHistLoad();
+        all[c.id] = d.history;
+        sshHistSave(all);
+        return d.history;
+      }).catch(() => null);
+  }
+
+  /* 悬浮框：挂在 body 上（侧栏 .side-panel 有 overflow:auto，放里面会被裁掉），
+     定位到按钮右侧、超出视口时自动翻到下方/左侧。 */
+  let sshHistPop = null, sshHistPopTimer = null;
+  function sshHistPopClose() {
+    if (sshHistPop) { sshHistPop.remove(); sshHistPop = null; }
+    if (sshHistPopTimer) { clearInterval(sshHistPopTimer); sshHistPopTimer = null; }
+  }
+  function sshHistPopOpen(c, btn) {
+    const wasSame = sshHistPop && sshHistPop.dataset.connId === c.id;
+    sshHistPopClose();
+    if (wasSame) return;
+    const pop = document.createElement("div");
+    pop.className = "ssh-hist-pop";
+    pop.dataset.connId = c.id;
+    pop.innerHTML =
+      '<div class="ssh-hist-hd"><i class="bi bi-clock-history"></i>' +
+        '<span class="ssh-hist-title">连接历史 · ' + esc(c.name || ((c.user || "root") + "@" + c.host)) + '</span>' +
+        '<span class="ssh-hist-src" title="历史记录持久化保存在服务器数据库中">本地缓存</span>' +
+        '<button class="ssh-hist-clr" title="清空该连接的全部历史"><i class="bi bi-trash"></i></button>' +
+        '<button class="ssh-hist-x" title="关闭"><i class="bi bi-x-lg"></i></button>' +
+      '</div>' +
+      '<div class="ssh-hist-sum"></div>' +
+      '<div class="ssh-hist-list"></div>';
+    document.body.appendChild(pop);
+    sshHistPop = pop;
+    if (typeof window.wbPopDrag === "function") {
+      window.wbPopDrag(pop, { allow: ".ssh-hist-hd", scrollArea: ".ssh-hist-list" });
+    }
+
+    function render() {
+      const list = (sshHistLoad()[c.id] || []).filter(r => r && r.start);
+      const sum = pop.querySelector(".ssh-hist-sum");
+      const box = pop.querySelector(".ssh-hist-list");
+      const live = list.filter(r => !r.end);
+      const done = list.filter(r => r.end && r.dur > 0);
+      const total = done.reduce((a, r) => a + r.dur, 0) +
+        live.reduce((a, r) => a + Math.max(0, Date.now() - r.start), 0);
+      const avg = done.length ? total / (done.length + live.length) : 0;
+      const max = done.reduce((a, r) => Math.max(a, r.dur), 0);
+      sum.innerHTML =
+        '<div><span>连接次数</span><b>' + list.length + '</b></div>' +
+        '<div><span>累计时长</span><b>' + sshHistDurFmt(total) + '</b></div>' +
+        '<div><span>平均时长</span><b>' + (list.length ? sshHistDurFmt(avg) : "--") + '</b></div>' +
+        '<div><span>最长一次</span><b>' + (done.length ? sshHistDurFmt(max) : "--") + '</b></div>';
+      if (!list.length) {
+        box.innerHTML = '<div class="ssh-hist-empty"><i class="bi bi-clock-history"></i><br>暂无连接历史<br><small>点击连接后会自动记录每次时长</small></div>';
+        return;
+      }
+      box.innerHTML = list.map((r, i) => {
+        const ms = r.end ? (r.dur || 0) : Math.max(0, Date.now() - r.start);
+        const st = sshHistStatusText(r);
+        const cls = !r.end ? "live" : (r.status === "error" ? "err" : "done");
+        return '<div class="ssh-hist-row">' +
+          '<span class="ssh-hist-dot ' + cls + '"></span>' +
+          '<div class="ssh-hist-rb">' +
+            '<div class="ssh-hist-r1"><b>第 ' + (list.length - i) + ' 次</b>' +
+              '<span class="ssh-hist-dur"> ' + sshHistDurFmt(ms) + '</span>' +
+              '<span class="ssh-hist-tag ' + cls + '">' + st + '</span></div>' +
+            '<div class="ssh-hist-r2">' + sshHistTimeFmt(r.start) +
+              (r.end ? ' → ' + sshHistTimeFmt(r.end) : ' → 进行中…') + '</div>' +
+          '</div>' +
+        '</div>';
+      }).join("");
+    }
+    render();
+    if (sshHistPopTimer) clearInterval(sshHistPopTimer);
+    sshHistPopTimer = setInterval(() => {
+      if (!document.body.contains(pop)) { sshHistPopClose(); return; }
+      render();
+    }, 1000);
+
+    pop.querySelector(".ssh-hist-x").onclick = sshHistPopClose;
+    pop.querySelector(".ssh-hist-clr").onclick = async () => {
+      const ok = typeof uiConfirm === "function"
+        ? await uiConfirm("清空连接历史", "确定清空「" + c.name + "」的全部连接历史吗？", "清空", true)
+        : true;
+      if (!ok) return;
+      await sshHistPost("/api/ssh/history/clear", { conn_id: c.id });
+      sshHistDelete(c.id);
+      render();
+    };
+
+    // 定位：优先贴按钮右侧；右边放不下就放到按钮下方，再兜底左移 / 上移
+    const rect = btn.getBoundingClientRect();
+    const popRect = pop.getBoundingClientRect();
+    const w = popRect.width || 320, h = popRect.height || 300, gap = 8;
+    let left = rect.right + gap, top = rect.top - 6;
+    if (left + w > window.innerWidth - 8) left = rect.left - w - gap;
+    if (left < 8) left = Math.max(8, Math.min(window.innerWidth - w - 8, rect.left));
+    if (top + h > window.innerHeight - 8) top = window.innerHeight - h - 8;
+    if (top < 8) top = 8;
+    pop.style.left = left + "px";
+    pop.style.top = top + "px";
+
+    // 数据库优先：先迁移旧本地记录，再拉取数据库最新覆盖缓存并刷新悬浮框
+    sshHistMigrateOnce().then(() => sshHistPull(c)).then(dbList => {
+      if (!dbList || sshHistPop !== pop || !document.body.contains(pop)) return;
+      const src = pop.querySelector(".ssh-hist-src");
+      if (src) { src.textContent = "已存数据库"; src.classList.add("db"); }
+      render();
+    });
+  }
+  // 页面刷新 / 关闭时结束进行中的会话，用 sendBeacon 尽力把结算写回数据库
+  window.addEventListener("beforeunload", () => {
+    const fin = sshHistFinishAll("unload");
+    try {
+      fin.forEach(x => navigator.sendBeacon("/api/ssh/history/finish",
+        new Blob([JSON.stringify({ sid: x.sid, status: x.status })], { type: "application/json" })));
+    } catch (_) {}
+  });
+  // 点击别处 / 按 Esc 关闭历史悬浮框（排除历史按钮本身，避免 point 时先关后开）
+  document.addEventListener("mousedown", e => {
+    if (!sshHistPop) return;
+    if (e.target.closest && (e.target.closest(".ssh-hist-pop") || e.target.closest('[data-act="hist"]'))) return;
+    sshHistPopClose();
+  }, true);
+  document.addEventListener("keydown", e => { if (e.key === "Escape") sshHistPopClose(); }, true);
+
   function base64ToBytes(b64) {
     const bin = atob(b64), len = bin.length;
     const out = new Uint8Array(len);
@@ -306,11 +592,11 @@
     }
     box.innerHTML = "";
     SSHC.conns.forEach(c => {
-      const tab0 = findTab(SSH_VIEW_PREFIX + c.id);
-      const open = !!tab0;                                  // 标签存在（可能是刷新后保留的未连接占位）
-      const focused = !!(tab0 && tab0.host.classList.contains("active"));   // 当前正在前台看的那个
-      const online = !!(tab0 && tab0.sshSid && SESS[tab0.sshSid]);
-      const connecting = !!(tab0 && tab0.sshConnecting);
+      const list = sshTabsOf(c);                            // 该连接的全部会话标签（同一服务器可多开）
+      const open = list.length > 0;                         // 标签存在（可能是刷新后保留的未连接占位）
+      const focused = list.some(t => t.host.classList.contains("active"));   // 当前正在前台看的那个
+      const online = list.some(t => t.sshSid && SESS[t.sshSid]);
+      const connecting = list.some(t => t.sshConnecting);
       const item = document.createElement("div");
       item.className = "ssh-item" + (open ? " open" : "") + (focused ? " active" : "") +
         (connecting ? " connecting" : "");
@@ -319,17 +605,21 @@
         '<div class="ssh-main">' +
           '<i class="bi bi-hdd-network"></i>' +
           '<div class="ssh-meta">' +
-            '<div class="ssh-name">' + esc(c.name) + '</div>' +
+            '<div class="ssh-name">' + esc(c.name) +
+              (list.length > 1 ? '<span class="ssh-sess-n" title="已打开 ' + list.length + ' 个会话">' + list.length + '</span>' : '') +
+            '</div>' +
             '<div class="ssh-sub">' + esc(c.user || "root") + '@' + esc(c.host) + ':' + esc(String(c.port || 22)) +
               (c.remark ? ' · ' + esc(c.remark) : '') + '</div>' +
           '</div>' +
         '</div>' +
         '<div class="ssh-acts">' +
           (online
-            ? '<button data-act="open" title="断开并关闭终端" class="ssh-stop"><i class="bi bi-stop-fill"></i></button>'
+            ? '<button data-act="open" title="断开并关闭该连接的全部会话" class="ssh-stop"><i class="bi bi-stop-fill"></i></button>'
             : connecting
               ? '<button data-act="open" title="连接中…（点击查看进度）" class="ssh-connecting-btn"><i class="bi bi-arrow-repeat"></i></button>'
               : '<button data-act="open" title="' + (open ? "连接（标签已保留，当前未连接）" : "连接并打开终端") + '"><i class="bi bi-play-fill"></i></button>') +
+          '<button data-act="hist" title="连接历史与每次连接时长"><i class="bi bi-clock-history"></i></button>' +
+          '<button data-act="newterm" title="新开一个独立会话（同一服务器可同时开多个终端）"><i class="bi bi-terminal-plus"></i></button>' +
           '<button data-act="edit" title="编辑"><i class="bi bi-pencil-square"></i></button>' +
           '<button data-act="dup" title="复制连接"><i class="bi bi-files"></i></button>' +
           '<button data-act="del" title="删除"><i class="bi bi-trash"></i></button>' +
@@ -343,16 +633,18 @@
       }
       item.querySelector('[data-act="open"]').onclick = () => {
         if (!online) { connectSsh(c); return; }    // 未连接（没有标签，或只剩占位标签）→ 建连
-        // 已连接：按钮是「停止」，断开会话并关闭对应终端标签
-        const tab = tab0;
-        if (!tab) return;
-        if (typeof closeTab === "function") { closeTab(tab); return; }
-        try { if (typeof tab.onBeforeClose === "function") tab.onBeforeClose(); } catch (e) { /* 忽略 */ }
-        try { tab.host.remove(); } catch (e) { /* 忽略 */ }
-        const i = tabs.indexOf(tab);
-        if (i >= 0) tabs.splice(i, 1);
+        // 已连接：按钮是「停止」，断开并关闭该连接的所有会话标签
+        list.slice().forEach(tab => {
+          if (typeof closeTab === "function") { closeTab(tab); return; }
+          try { if (typeof tab.onBeforeClose === "function") tab.onBeforeClose(); } catch (e) { /* 忽略 */ }
+          try { tab.host.remove(); } catch (e) { /* 忽略 */ }
+          const i = tabs.indexOf(tab);
+          if (i >= 0) tabs.splice(i, 1);
+        });
         renderTabsAll();
       };
+      item.querySelector('[data-act="hist"]').onclick = (e) => sshHistPopOpen(c, e.currentTarget);
+      item.querySelector('[data-act="newterm"]').onclick = () => sshNewSession(c);
       item.querySelector('[data-act="edit"]').onclick = () => openSshEditor(c);
       item.querySelector('[data-act="dup"]').onclick = () => openSshEditor(Object.assign({}, c, { id: "", name: c.name + " 副本" }));
       item.querySelector('[data-act="del"]').onclick = () => deleteSsh(c);
@@ -378,9 +670,22 @@
     if (!box) return;
     box.querySelectorAll(".ssh-item").forEach(item => {
       if (!item.dataset.id) return;                    // 「常用命令」项没有连接 id，不参与
-      const t = findTab(SSH_VIEW_PREFIX + item.dataset.id);
-      item.classList.toggle("open", !!t);
-      item.classList.toggle("active", !!(t && t.host.classList.contains("active")));
+      const c = SSHC.conns.find(x => x && x.id === item.dataset.id);
+      const list = sshTabsOf(c);
+      item.classList.toggle("open", list.length > 0);
+      item.classList.toggle("active", list.some(t => t.host.classList.contains("active")));
+      const badge = item.querySelector(".ssh-sess-n");
+      if (list.length > 1) {
+        if (badge) badge.textContent = list.length;
+        else {
+          const n = document.createElement("span");
+          n.className = "ssh-sess-n";
+          n.title = "已打开 " + list.length + " 个会话";
+          n.textContent = list.length;
+          const nm = item.querySelector(".ssh-name");
+          if (nm) nm.appendChild(n);
+        }
+      } else if (badge) badge.remove();
     });
   }
   window.sshSyncOpenMarks = sshSyncOpenMarks;
@@ -398,7 +703,8 @@
   function sshSessionSave() {
     if (!sshSessionAllowed()) return;
     try {
-      const ids = tabs.filter(t => t && t.isSshTerm && t.connId).map(t => t.connId);
+      const ids = tabs.filter(t => t && t.isSshTerm && t.connId)
+        .map(t => ({ id: t.connId, slot: sshSlotOf(t) }));
       localStorage.setItem(SSH_OPEN_KEY, JSON.stringify(ids));
     } catch (_) { /* localStorage 不可用则放弃 */ }
   }
@@ -436,16 +742,19 @@
   function sshSessionRestore() {
     if (!sshSessionAllowed() || !SSHC.paramiko) return;
     sshCleanStaleTabs();
-    let ids;
-    try { ids = JSON.parse(localStorage.getItem(SSH_OPEN_KEY) || "[]"); } catch (_) { return; }
-    if (!Array.isArray(ids) || !ids.length) return;
+    let recs;
+    try { recs = JSON.parse(localStorage.getItem(SSH_OPEN_KEY) || "[]"); } catch (_) { return; }
+    if (!Array.isArray(recs) || !recs.length) return;
     let first = null;
-    ids.forEach(id => {
+    recs.forEach(rec => {
+      // 兼容旧版只存连接 id 字符串的快照
+      const id = typeof rec === "string" ? rec : (rec && rec.id);
+      const slot = (rec && Number(rec.slot)) || 1;
       const c = SSHC.conns.find(x => x && x.id === id);
       if (!c) return;
       // 单个连接数据异常不应拖垮整轮恢复
       try {
-        const t = openSshPlaceholderTab(c);        // 只恢复标签，不建连
+        const t = openSshPlaceholderTab(c, slot);  // 只恢复标签，不建连
         if (!first) first = t;
       } catch (e) { console.warn("SSH 标签恢复失败", id, e); }
     });
@@ -460,20 +769,18 @@
   }
 
   /* 打开（或复用）一个 SSH 标签页，只建标签不建连：连接过程先在页内展示进度 */
-  function sshEnsureTab(c) {
-    const path = SSH_VIEW_PREFIX + c.id;
+  function sshEnsureTab(c, slot) {
+    slot = slot || 1;
+    const path = sshTabPath(c, slot);
     const exist = findTab(path);
     if (exist) return exist;
     const host = document.createElement("div");
     host.className = "cm-host ssh-host";
-    // 标签名清掉控制字符（\u0000 会被浏览器画成方框），空则退回 user@host
-    let tn = String(c.name == null ? "" : c.name).replace(/[\u0000-\u001f\u007f]/g, "").trim();
-    if (!tn || /^ssh:/.test(tn)) tn = (c.user || "root") + "@" + (c.host || "远程主机");
     const tab = {
-      path: path, name: tn, host: host,
+      path: path, name: sshTabName(c, slot), host: host,
       // 图标颜色与左侧「终端连接」活动栏图标同源（--ide-c-ssh）
       iconHtml: '<i class="bi bi-hdd-network" style="color:var(--ide-c-ssh)"></i>',
-      isSshTerm: true, connId: c.id,
+      isSshTerm: true, connId: c.id, sshSlot: slot,
       // 必须带编辑组：mountHost 按 group 找容器，缺了 host 永远挂不进编辑区（页面一片空白）
       group: (typeof curGroup === "number" && curGroup >= 0) ? curGroup : 0,
     };
@@ -537,7 +844,7 @@
     wrap.className = "ssh-term-wrap";
     const head = sshConnBar(tab, c, "连接失败");
     head.st.classList.add("bad");
-    head.st.onclick = () => { if (!tab.sshConnecting) connectSsh(c); };
+    head.st.onclick = () => { if (!tab.sshConnecting) sshConnectTab(tab, c); };
     const body = document.createElement("div");
     body.className = "ssh-connecting ssh-conn-err";
     body.innerHTML =
@@ -546,18 +853,15 @@
       '<div class="ssh-conn-err-m">' + esc(msg || "连接失败") + '</div>' +
       '<div class="ssh-conn-err-act"><button class="g-btn ssh-retry"><i class="bi bi-arrow-clockwise"></i> 重试连接</button></div>';
     const retry = body.querySelector(".ssh-retry");
-    if (retry) retry.onclick = () => { if (!tab.sshConnecting) connectSsh(c); };
+    if (retry) retry.onclick = () => { if (!tab.sshConnecting) sshConnectTab(tab, c); };
     wrap.appendChild(head.bar);
     wrap.appendChild(body);
     tab.host.appendChild(wrap);
     sshConnBindClose(tab);
   }
 
-  async function connectSsh(c) {
-    const existing = findTab(SSH_VIEW_PREFIX + c.id);
-    if (existing && existing.sshSid && SESS[existing.sshSid]) { activate(existing); return; }   // 已连接：聚焦
-    if (existing && existing.sshConnecting) { activate(existing); return; }                    // 正在连接：聚焦进度页
-    const tab = existing || sshEnsureTab(c);
+  /* 在指定标签上建立会话（新建会话 / 复用占位或失败标签共用） */
+  async function sshConnectTab(tab, c) {
     tab.onUserClick = null;                        // 复用刷新后保留的占位标签：解除占位行为
     tab.onActivate = null;
     tab.sshPlaceholder = false;
@@ -584,28 +888,50 @@
       toast("连接失败：" + ((r && r.error) || "连接失败"), "err");
       return;
     }
+    sshHistStart(c.id, r.id);                      // 记录一次连接开始，断开时写入时长
     tab.host.innerHTML = "";                       // 清掉进度页，换成真正的终端
     buildSshTerm(tab, c, r.id, r.home, r.cwd, r.sysinfo);
     sshSessionSave();
   }
 
-  function openSshTermTab(c, sid, home, cwd, sysinfo) {
-    const path = SSH_VIEW_PREFIX + c.id;
-    const host = document.createElement("div");
-    host.className = "cm-host ssh-host";
-    // 标签名清掉控制字符（\u0000 会被浏览器画成方框），空则退回 user@host
-    let tn = String(c.name == null ? "" : c.name).replace(/[\u0000-\u001f\u007f]/g, "").trim();
-    if (!tn || /^ssh:/.test(tn)) tn = (c.user || "root") + "@" + (c.host || "远程主机");
-    const tab = {
-      path: path, name: tn, host: host,
-      // 图标颜色与左侧「终端连接」活动栏图标同源（--ide-c-ssh）
-      iconHtml: '<i class="bi bi-hdd-network" style="color:var(--ide-c-ssh)"></i>',
-      isSshTerm: true, connId: c.id,
-      // 必须带编辑组：mountHost 按 group 找容器，缺了 host 永远挂不进编辑区（页面一片空白）
-      group: (typeof curGroup === "number" && curGroup >= 0) ? curGroup : 0,
-    };
-    tabs.push(tab);
-    renderTabsAll();
+  /* 建连前的并发闸门：超出浏览器连接上限就友好拒绝，避免占满连接池把整个页面拖死。
+     正在建连中的请求也计入，防止用户连点瞬间并发建多个 SSH + SSE。 */
+  function sshCanConnect(mode) {
+    const alive = sshAliveCount(), busy = sshConnectingCount();
+    if (busy >= SSH_MAX_CONNECTING) {
+      toast("正在建立 SSH 连接，请稍等片刻再开", "warn");
+      return false;
+    }
+    if (alive + busy >= SSH_MAX_SESSIONS) {
+      toast("浏览器同域并发连接有限，最多同时打开 " + SSH_MAX_SESSIONS +
+        " 个 SSH 会话；请先关闭一个再" + (mode === "new" ? "新开" : "连接"), "warn");
+      return false;
+    }
+    return true;
+  }
+
+  /* 点连接项 / 整行：已有会话就聚焦，否则复用占位或失败标签、或新建第一个会话 */
+  function connectSsh(c) {
+    const list = sshTabsOf(c);
+    const live = list.find(t => t.sshSid && SESS[t.sshSid] && SESS[t.sshSid].alive);
+    if (live) { activate(live); return; }          // 已连接：聚焦
+    const busy = list.find(t => t.sshConnecting);
+    if (busy) { activate(busy); return; }          // 正在连接：聚焦进度页
+    const idle = list.find(t => !t.sshSid || !SESS[t.sshSid] || !SESS[t.sshSid].alive);
+    if (!idle && !sshCanConnect("open")) return;   // 要新建会话：先过并发闸门
+    const tab = idle || sshEnsureTab(c, sshNextSlot(c));
+    return sshConnectTab(tab, c);
+  }
+
+  /* 新开一个独立会话：同一台服务器可同时开多个终端，各自独立 shell */
+  function sshNewSession(c) {
+    if (!sshCanConnect("new")) return;
+    const tab = sshEnsureTab(c, sshNextSlot(c));
+    return sshConnectTab(tab, c);
+  }
+
+  function openSshTermTab(c, sid, home, cwd, sysinfo, slot) {
+    const tab = sshEnsureTab(c, slot || 1);
     renderSshList();    // 侧栏该项立即转为「已打开」（绿色停止按钮 + 高亮）
     buildSshTerm(tab, c, sid, home, cwd, sysinfo);
     activate(tab);
@@ -613,19 +939,18 @@
   }
 
   /* ---------- 刷新后恢复的占位标签：只显示连接信息，点击才建连 ---------- */
-  function openSshPlaceholderTab(c) {
-    const path = SSH_VIEW_PREFIX + c.id;
+  function openSshPlaceholderTab(c, slot) {
+    slot = slot || 1;
+    const path = sshTabPath(c, slot);
     const exist = findTab(path);
     if (exist) return exist;                        // 已存在（真实终端或占位）不重复建
     const host = document.createElement("div");
     host.className = "cm-host ssh-host";
-    let tn = String(c.name == null ? "" : c.name).replace(/[\u0000-\u001f\u007f]/g, "").trim();
-    if (!tn || /^ssh:/.test(tn)) tn = (c.user || "root") + "@" + (c.host || "远程主机");
     const tab = {
-      path: path, name: tn, host: host,
+      path: path, name: sshTabName(c, slot), host: host,
       // 图标颜色与左侧「终端连接」活动栏图标同源（--ide-c-ssh）
       iconHtml: '<i class="bi bi-hdd-network" style="color:var(--ide-c-ssh)"></i>',
-      isSshTerm: true, connId: c.id, sshPlaceholder: true,
+      isSshTerm: true, connId: c.id, sshSlot: slot, sshPlaceholder: true,
       // 与真实终端一致：mountHost 按 group 找容器
       group: (typeof curGroup === "number" && curGroup >= 0) ? curGroup : 0,
     };
@@ -672,7 +997,7 @@
     const go = () => {
       if (tab.sshBusy) return;
       tab.sshBusy = true;
-      Promise.resolve(connectSsh(c)).finally(() => { tab.sshBusy = false; });
+      Promise.resolve(sshConnectTab(tab, c)).finally(() => { tab.sshBusy = false; });
     };
     btn.onclick = go;
     // 只有「用户点标签」才建连：不能挂到 onActivate 上，因为会话恢复、
@@ -708,6 +1033,13 @@
       : '<i class="bi bi-stars"></i> AI';
     aiBtn.title = "AI 助手：用中文描述要执行的命令，判断风险并解读输出（Ctrl+Shift+I）";
     bar.appendChild(aiBtn);
+
+    // 本地翻译按钮：一键翻译当前终端屏幕英文（离线词库，不联网；若已有选中则优先翻译选中部分）
+    const trBtn = document.createElement("button");
+    trBtn.className = "ssh-term-tr";
+    trBtn.innerHTML = '<i class="bi bi-translate"></i> 翻译';
+    trBtn.title = "本地翻译当前屏幕英文（离线词库，不联网；先选中则只翻译选中部分）";
+    bar.appendChild(trBtn);
 
     const st = document.createElement("span");        // 连接状态徽标：连接中… / 已连接 / 已断开
     st.className = "ssh-term-st";
@@ -746,6 +1078,69 @@
       sysinfo: sysinfo || null };                    // 远端 home / 当前目录 / 系统信息（状态栏、说明卡用）
     // 输出里的文件路径可点击：用自带的远程文件查看器 / 文件夹管理器打开（见 66_）
     if (typeof tpRegisterXtermLinks === "function") tpRegisterXtermLinks(term, c, sess);
+
+    /* 实时延迟徽标：插在标题「… · root@host:port」右侧、AI 按钮左侧（终端标题栏空白区）。
+       每 2.5s 通过 /api/ssh/ping 走现有 SSH 会话做一次空命令往返，测得端到端 RTT。
+       颜色分级：<80ms 绿 / <200ms 黄 / ≥200ms 红；断开或探测失败显示 --。 */
+    const pingEl = document.createElement("span");
+    pingEl.className = "ssh-term-ping";
+    pingEl.innerHTML = '<i class="bi bi-activity"></i> --';
+    pingEl.title = "SSH 实时往返延迟";
+    bar.insertBefore(pingEl, aiBtn);
+    let pingBusy = false, pingPath = "/api/ssh/ping";
+    async function sshPingTick() {
+      if (!sess.alive || !document.body.contains(bar)) {
+        clearInterval(sess.pingTimer);             // 会话关闭 / 标签移除：停掉定时器
+        return;
+      }
+      // 只探测当前激活的会话：后台标签不产生延迟请求，避免多会话时请求叠加占满连接池；
+      // 切回标签后最多 2.5 秒就会自动刷新徽标。
+      if (pingBusy || document.hidden || active !== tab) return;
+      pingBusy = true;
+      try {
+        let d = null, ms = 0;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const useStat = pingPath === "/api/ssh/fs/stat";
+          const payload = useStat
+            ? { id: c.id, path: sess.home || "." }  // 复用已有 SFTP 连接做一次 stat 往返
+            : { id: sid };
+          const t0 = performance.now();
+          const r = await fetch(pingPath, {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload)
+          });
+          if (r.status === 404 && !useStat) {       // 后端未重启、新路由未加载：降级到现有 stat 接口
+            pingPath = "/api/ssh/fs/stat";
+            continue;
+          }
+          d = await r.json();
+          ms = Math.max(0, Math.round(performance.now() - t0));
+          break;
+        }
+        if (!sess.alive) return;
+        if (!d || d.error) {
+          pingEl.className = "ssh-term-ping off";
+          pingEl.innerHTML = '<i class="bi bi-activity"></i> --';
+          pingEl.title = d && d.error ? "延迟探测失败：" + d.error : "延迟探测失败";
+        } else {
+          const lv = ms < 80 ? "good" : (ms < 200 ? "mid" : "bad");
+          pingEl.className = "ssh-term-ping " + lv;
+          pingEl.innerHTML = '<i class="bi bi-activity"></i> ' + ms + " ms";
+          pingEl.title = "SSH 实时往返延迟：" + ms + " ms" +
+            (d.ms != null ? "（远端 " + d.ms + " ms）" : "") + " · 每 2.5 秒刷新";
+        }
+      } catch (e) {
+        if (sess.alive) {
+          pingEl.className = "ssh-term-ping off";
+          pingEl.innerHTML = '<i class="bi bi-activity"></i> --';
+        }
+      } finally {
+        pingBusy = false;
+      }
+    }
+    sess.pingTimer = setInterval(sshPingTick, 2500);
+    sshPingTick();
+
     tab.sshSid = sid;                              // 侧栏「常用命令」通过 tab 找到当前会话
     tab.sshCwd = sess.cwd;
     // 侧栏按钮跟着会话状态走：openSshTermTab 里的 renderSshList 早于本函数执行，
@@ -763,6 +1158,10 @@
       st.className = "ssh-term-st bad";
       st.innerHTML = '<i class="bi bi-arrow-clockwise"></i> 已断开';
       st.title = "点击重新连接";
+      clearInterval(sess.pingTimer);                   // 断开：停止延迟探测并置灰
+      pingEl.className = "ssh-term-ping off";
+      pingEl.innerHTML = '<i class="bi bi-activity"></i> --';
+      pingEl.title = "SSH 已断开";
       sshBadgeSync();                                  // 远端断开 / 网络掉线：活动栏已连接数减一
     }
     st.onclick = () => { if (!reconnecting && !sess.alive) doReconnect(); };
@@ -790,6 +1189,7 @@
       try { ro.disconnect(); } catch (e) { /* 忽略 */ }
       try { es.close(); } catch (e) { /* 忽略 */ }
       try { term.dispose(); } catch (e) { /* 忽略 */ }
+      sshHistFinish(sid, "reconnect");
       api("/api/ssh/close", { method: "POST", body: JSON.stringify({ id: sid }) });
       delete SESS[sid];
       reconnecting = false;
@@ -973,8 +1373,62 @@
     // 挂到 tab 上：编辑器右键菜单（02_ 的 openEditorCtxMenu）识别 SSH 终端标签后，
     // 「复制 / 粘贴」直接走终端的选区和系统剪贴板，不再需要单独的右键菜单
     tab.sshHasSel = () => !!term.getSelection();
+    tab.sshGetSel = () => term.getSelection() || "";
     tab.sshCopy = () => sshCopySel();
     tab.sshPasteFromClipboard = sshReadClipboard;
+
+    // 抓取当前终端可见屏幕文本（xterm buffer 的 viewport 起始行开始 term.rows 行）
+    function sshScreenText() {
+      try {
+        const buf = term.buffer.active;
+        const start = Math.max(0, buf.viewportY || 0);
+        const end = Math.min(buf.length, start + term.rows);
+        const lines = [];
+        for (let i = start; i < end; i++) {
+          const ln = buf.getLine(i);
+          if (!ln) continue;
+          const s = String(ln.translateToString(true) || "").replace(/\s+$/, "");
+          if (s.trim()) lines.push(s);
+        }
+        return lines.join("\n");
+      } catch (e) { return ""; }
+    }
+    // 标题栏「翻译」按钮：一键翻译当前屏幕（或选中部分），零网络请求
+    trBtn.onclick = () => {
+      if (typeof ltPopShow !== "function") { toast("本地翻译模块未加载，请 Ctrl+F5 刷新页面", "err"); return; }
+      let text = "";
+      try { text = (term.getSelection() || "").trim(); } catch (e) { /* 忽略 */ }
+      if (!text) text = sshScreenText().trim();
+      if (!text) { toast("当前终端没有可翻译的内容", "warn"); return; }
+      const r = trBtn.getBoundingClientRect();
+      ltPopShow(text, r.right, r.bottom);
+    };
+
+    // 选中英文后浮出「译」小按钮：离线词库翻译，不联网不调 AI
+    // 加定时器合并与长度上限，避免整页拖选时反复建按钮 / 大段翻译卡住网页
+    let ltSelBtn = null, ltSelTimer = null;
+    function ltSelBtnHide() { if (ltSelBtn) { ltSelBtn.remove(); ltSelBtn = null; } }
+    term.element.addEventListener("mouseup", ev => {
+      clearTimeout(ltSelTimer);
+      ltSelBtnHide();
+      if (ev.button !== 0 || typeof ltHasEnglish !== "function" || typeof ltPopShow !== "function") return;
+      ltSelTimer = setTimeout(() => {
+        ltSelTimer = null;
+        const sel = term.getSelection() || "";
+        if (!sel || sel.length > 12000 || !ltHasEnglish(sel.slice(0, 4000))) return;
+        const b = document.createElement("button");
+        b.className = "lt-sel-btn";
+        b.innerHTML = '<i class="bi bi-translate"></i> 译';
+        b.style.left = Math.max(6, Math.min(ev.clientX + 10, window.innerWidth - 56)) + "px";
+        b.style.top = Math.max(6, ev.clientY - 34) + "px";
+        b.onmousedown = e => { e.preventDefault(); e.stopPropagation(); };
+        b.onclick = e => { e.stopPropagation(); const t = term.getSelection() || sel; ltSelBtnHide(); ltPopShow(t, ev.clientX, ev.clientY); };
+        document.body.appendChild(b);
+        ltSelBtn = b;
+      }, 10);
+    });
+    term.element.addEventListener("contextmenu", () => { clearTimeout(ltSelTimer); ltSelBtnHide(); });
+    tab.sshTranslate = () => trBtn.click();
 
     // 终端容器尺寸变化 → 重新适配并告知远端
     function syncFit() {
@@ -1141,6 +1595,8 @@
     es.onmessage = ev => {
       let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
       if (m.eof) {                                     // 远端主动断开（服务器关闭连接 / exit 退出等）
+        try { es.close(); } catch (e) { /* 已关闭 */ }   // 立即释放 SSE 长连接，别让 EventSource 自动重连占着连接
+        sshHistFinish(sid, "eof");
         sess.alive = false;
         setDead();                                     // 徽标转为可点击的「已断开」，点击重连
         try { if (sess.capture && !sess.capture.done) sess.capture.finish(); } catch (e) { /* 忽略 */ }
@@ -1177,6 +1633,7 @@
     es.onerror = () => {                                 // SSE 意外断开（网络掉线 / 后端重启等）
       try { es.close(); } catch (e) { /* 已关闭 */ }
       if (sess.alive) {
+        sshHistFinish(sid, "error");
         sess.alive = false;
         setDead();                                     // 徽标转为可点击的「已断开」，点击重连
         term.write("\r\n\x1b[33m[连接已断开]\x1b[0m\r\n");
@@ -1185,7 +1642,11 @@
     };
 
     function doClose() {
+      sshHistFinish(sid, "closed");
       sess.alive = false;                                // 主动关闭：不再触发「连接已断开」提示
+      clearInterval(sess.pingTimer);
+      clearTimeout(motdTimer);
+      clearTimeout(sess._fitT);
       try { if (sess.capture && !sess.capture.done) sess.capture.finish(); } catch (e) { /* 忽略 */ }
       try { ro.disconnect(); } catch (e) {}
       try { es.close(); } catch (e) {}
@@ -1377,6 +1838,9 @@
     if (!ok) return;
     const d = await api("/api/ssh/delete", { method: "POST", body: JSON.stringify({ id: c.id }) });
     if (d.error) { toast(d.error, "err"); return; }
+    sshHistPopClose();
+    sshHistDelete(c.id);
+    sshHistPost("/api/ssh/history/clear", { conn_id: c.id });   // 兼容尚未重启的旧后端
     toast("已删除：" + c.name, "ok");
     loadSshConns();
   }
@@ -1401,6 +1865,7 @@
     return keys.length ? keys[0] : "";
   }
   function sshCmdSend(m, exec) {
+    sshCmdPopHide(0);
     const cmdText = String(m.cmd || "").trim();
     if (!cmdText) return;
     const sid = activeSshSid();
@@ -1410,7 +1875,400 @@
     try { if (s && s.term) s.term.focus(); } catch (e) { /* 忽略 */ }
     toast((exec ? "已在当前终端执行：" : "已粘贴到当前终端：") + (m.name || cmdText), "ok");
   }
+  /* 常用命令悬停详情悬浮框：默认列表只显示两行（名称 + 命令首行，多余隐藏），
+     鼠标划过时在条目右侧弹出完整名称与完整命令，并可一键用「本地命令知识库」分析命令功能。
+     ---------------------------------------------------------------------------
+     本地命令知识库（纯前端规则解析，不联网 / 不调用任何 AI）：
+       · SSH_CMD_KB：主命令条目 { d:功能, a:{参数:说明}, r:基础风险 0低/1中/2高, n:注意事项 }
+       · SSH_CMD_COMMON_ARGS：通用短参数说明
+       · SSH_CMD_RISKS：危险模式正则 [{ re, level, why }]
+     扩展方法：直接往 SSH_CMD_KB / SSH_CMD_RISKS 增删条目即可（也可在控制台修改
+     window.SSH_CMD_KB），无需改动任何后端或重启服务，Ctrl+F5 生效。
+     --------------------------------------------------------------------------- */
+  const SSH_CMD_KB = {
+    /* 文件与目录 */
+    ls:       { d:"列出目录内容", r:0, a:{ "-l":"详细列表（权限/所有者/大小/时间）", "-a":"显示包含 . 开头的隐藏文件", "-h":"以 KB/MB/GB 易读单位显示大小", "-t":"按修改时间排序", "-S":"按文件大小排序", "-R":"递归列出子目录" } },
+    cd:       { d:"切换当前工作目录", r:0 },
+    pwd:      { d:"显示当前所在目录的完整路径", r:0 },
+    mkdir:    { d:"创建目录", r:0, a:{ "-p":"自动创建多级父目录，已存在不报错" } },
+    rmdir:    { d:"删除空目录", r:0 },
+    touch:    { d:"创建空文件或更新文件时间戳", r:0 },
+    cat:      { d:"查看 / 拼接输出文件内容", r:0, a:{ "-n":"显示行号", "-A":"显示不可见字符" } },
+    less:     { d:"分页查看文件内容（支持上下翻页 / 搜索）", r:0 },
+    more:     { d:"分页查看文件内容", r:0 },
+    head:     { d:"查看文件开头若干行（默认 10 行）", r:0, a:{ "-n":"指定显示行数" } },
+    tail:     { d:"查看文件末尾若干行（默认 10 行）", r:0, a:{ "-n":"指定显示行数", "-f":"持续跟踪文件新增内容，常用于实时看日志" } },
+    cp:       { d:"复制文件或目录", r:1, a:{ "-r":"递归复制目录", "-R":"递归复制目录", "-p":"保留权限/属主/时间戳", "-f":"覆盖已存在文件不提示", "-i":"覆盖前逐个询问" } },
+    mv:       { d:"移动或重命名文件 / 目录", r:1, a:{ "-f":"覆盖不提示", "-i":"覆盖前询问" } },
+    rm:       { d:"删除文件或目录", r:2, a:{ "-r":"递归删除目录及其内容", "-R":"递归删除目录及其内容", "-f":"强制删除且不提示", "-i":"删除前逐个询问确认" }, n:"删除后通常无法恢复，执行前务必核对目标路径" },
+    find:     { d:"按条件递归查找文件", r:0, a:{ "-name":"按文件名通配符匹配", "-type":"按类型（f 文件 / d 目录）", "-mtime":"按修改时间筛选", "-size":"按文件大小筛选", "-exec":"对查到的每个结果执行指定命令", "-delete":"直接删除匹配到的文件" } },
+    tree:     { d:"以树状结构显示目录层级", r:0, a:{ "-L":"限制最大显示层级", "-d":"只显示目录" } },
+    du:       { d:"统计目录 / 文件占用的磁盘空间", r:0, a:{ "-h":"易读单位", "-s":"只显示总计", "-d":"限制统计目录深度", "--max-depth":"限制统计目录深度" } },
+    df:       { d:"查看各分区磁盘空间使用情况", r:0, a:{ "-h":"易读单位（GB/MB）", "-T":"显示文件系统类型", "-i":"显示 inode 使用情况" } },
+    ln:       { d:"创建硬链接或软链接", r:0, a:{ "-s":"创建软链接（符号链接）", "-f":"覆盖已有同名链接" } },
+    chmod:    { d:"修改文件或目录的读 / 写 / 执行权限", r:1, a:{ "-R":"递归应用到子目录与文件" }, n:"777 或递归放权会降低系统安全性，建议按需最小授权" },
+    chown:    { d:"修改文件或目录的所有者 / 所属组", r:1, a:{ "-R":"递归应用" } },
+    chgrp:    { d:"修改文件或目录的所属组", r:1, a:{ "-R":"递归应用" } },
+    tar:      { d:"打包 / 解包归档文件", r:1, a:{ "-c":"创建归档", "-x":"解包归档", "-z":"使用 gzip 压缩或解压", "-j":"使用 bzip2 压缩或解压", "-f":"指定归档文件名", "-v":"显示处理过程", "-C":"切换到指定目录后再操作" } },
+    zip:      { d:"压缩为 .zip 归档", r:0, a:{ "-r":"递归压缩目录", "-q":"静默模式" } },
+    unzip:    { d:"解压 .zip 归档", r:0, a:{ "-d":"解压到指定目录", "-l":"只列出压缩包内容" } },
+    gzip:     { d:"压缩文件（生成 .gz）", r:0, a:{ "-d":"解压", "-k":"保留原文件" } },
+    gunzip:   { d:"解压 .gz 文件", r:0 },
+    rsync:    { d:"高效同步 / 传输文件（支持增量与远程）", r:1, a:{ "-a":"归档模式，保留权限/属主/时间戳等", "-v":"详细输出", "-z":"传输时压缩", "-P":"显示进度并支持断点续传", "--delete":"删除目标端多出的文件", "-e":"指定远程 shell（如 ssh -p 2222）" }, n:"--delete 会删除目标端多余文件，务必确认源/目标目录" },
+    scp:      { d:"通过 SSH 在本地与远程主机之间复制文件", r:0, a:{ "-r":"递归复制目录", "-P":"指定远程 SSH 端口", "-i":"指定私钥文件", "-p":"保留文件时间戳与权限" } },
+    sftp:     { d:"基于 SSH 的安全文件传输交互客户端", r:0, a:{ "-P":"指定端口", "-i":"指定私钥" } },
+    tee:      { d:"把标准输出同时写到屏幕和文件", r:0, a:{ "-a":"追加到文件末尾（默认覆盖）" } },
+
+    /* 文本处理 */
+    grep:     { d:"在文本或文件内容中搜索匹配的行", r:0, a:{ "-i":"忽略大小写", "-r":"递归搜索目录", "-R":"递归并跟随符号链接", "-n":"显示匹配行号", "-v":"反向匹配（排除）", "-E":"使用扩展正则表达式", "-c":"只输出匹配行数", "-l":"只输出文件名" } },
+    sed:      { d:"流式文本编辑（替换 / 删除 / 提取行）", r:1, a:{ "-i":"直接改写原文件（加后缀则先备份）", "-e":"指定编辑脚本", "-n":"取消默认输出" }, n:"-i 会直接修改源文件，重要文件建议先备份" },
+    awk:      { d:"按列 / 模式对文本进行扫描与格式化处理", r:0, a:{ "-F":"指定输入字段分隔符" } },
+    cut:      { d:"按分隔符截取文本中的指定列", r:0, a:{ "-d":"指定分隔符", "-f":"指定字段序号", "-c":"按字符位置截取" } },
+    sort:     { d:"对文本行进行排序", r:0, a:{ "-r":"逆序", "-n":"按数值大小排序", "-u":"去重后输出", "-k":"按指定列排序" } },
+    uniq:     { d:"去除相邻重复行（通常配合 sort 使用）", r:0, a:{ "-c":"统计每行重复次数", "-d":"只显示重复行" } },
+    wc:       { d:"统计行数 / 单词数 / 字节数", r:0, a:{ "-l":"只统计行数", "-c":"只统计字节数", "-w":"只统计单词数" } },
+    echo:     { d:"输出文本或变量的值", r:0, a:{ "-e":"解释反斜杠转义", "-n":"不输出末尾换行" } },
+    printf:   { d:"按指定格式输出文本", r:0 },
+    diff:     { d:"逐行比较两个文件的差异", r:0, a:{ "-u":"以 unified 统一格式输出", "-r":"递归比较目录" } },
+    tr:       { d:"转换或删除输入中的字符", r:0 },
+    xargs:    { d:"把标准输出转换为另一条命令的参数", r:0, a:{ "-n":"每次传递的参数个数", "-I":"用占位符逐条替换执行", "-0":"以 NUL 分隔输入" } },
+
+    /* 进程 / 系统状态 */
+    ps:       { d:"查看当前运行的进程快照", r:0, a:{ "aux":"列出所有用户的完整进程信息", "-ef":"以完整格式列出全部进程" } },
+    top:      { d:"实时动态查看进程与 CPU / 内存占用", r:0 },
+    htop:     { d:"交互式实时查看进程与资源占用（top 增强版）", r:0 },
+    kill:     { d:"向指定 PID 进程发送信号（默认请求终止）", r:1, a:{ "-9":"发送 SIGKILL 强制立即终止", "-l":"列出所有信号名称" }, n:"-9 不给进程保存/清理的机会，可能导致数据丢失" },
+    pkill:    { d:"按进程名批量发送信号", r:1, a:{ "-9":"强制终止", "-f":"匹配完整命令行" } },
+    killall:  { d:"按进程名批量终止进程", r:1, a:{ "-9":"强制终止" } },
+    free:     { d:"查看物理内存与交换分区使用情况", r:0, a:{ "-h":"易读单位", "-m":"以 MB 显示", "-g":"以 GB 显示" } },
+    uname:    { d:"显示内核版本与系统架构信息", r:0, a:{ "-a":"显示全部信息" } },
+    uptime:   { d:"查看系统运行时长与平均负载", r:0 },
+    whoami:   { d:"显示当前登录用户名", r:0 },
+    id:       { d:"显示当前用户的 UID / GID 及所属组", r:0 },
+    w:        { d:"查看当前在线用户及其正在执行的命令", r:0 },
+    last:     { d:"查看历史登录记录", r:0 },
+    lsof:     { d:"列出进程打开的文件与网络连接", r:0, a:{ "-i":"按网络地址/端口筛选", "-i :端口":"查看占用指定端口的进程" } },
+    ss:       { d:"查看套接字与端口监听状态（netstat 替代）", r:0, a:{ "-t":"TCP", "-u":"UDP", "-l":"仅显示监听中", "-n":"以数字显示端口", "-p":"显示对应进程" } },
+    netstat:  { d:"查看网络连接、监听端口与路由统计", r:0, a:{ "-tulnp":"列出所有 TCP/UDP 监听端口及对应进程", "-an":"以数字显示全部连接" } },
+    date:     { d:"显示或设置系统日期与时间", r:0, a:{ "+格式":"按指定格式输出" } },
+    cal:      { d:"显示日历", r:0 },
+    history:  { d:"显示当前 shell 的历史命令记录", r:0 },
+    clear:    { d:"清屏", r:0 },
+    env:      { d:"显示或临时设置环境变量", r:0 },
+    export:   { d:"导出环境变量供子进程继承", r:0 },
+    source:   { d:"在当前 shell 中执行脚本（常用于加载配置）", r:0 },
+    alias:    { d:"查看或定义命令别名", r:0 },
+    crontab:  { d:"管理当前用户的定时任务", r:1, a:{ "-l":"列出定时任务", "-e":"编辑定时任务", "-r":"删除全部定时任务" } },
+    journalctl:{ d:"查询 systemd 日志", r:0, a:{ "-u":"按服务名筛选", "-f":"实时跟踪", "--since":"按起始时间筛选", "-n":"显示最近 N 条" } },
+    dmesg:    { d:"查看内核环形缓冲区日志（硬件 / 驱动信息）", r:0 },
+    systemctl:{ d:"管理 systemd 服务与开机自启", r:1, a:{ "start":"启动服务", "stop":"停止服务", "restart":"重启服务", "status":"查看服务状态", "enable":"设置开机自启", "disable":"取消开机自启", "list-units":"列出所有服务单元" }, n:"stop / restart 服务会短暂中断相关业务" },
+    service:  { d:"管理 SysV init 服务", r:1 },
+    shutdown: { d:"关闭或重启系统", r:2, a:{ "-h":"关机", "-r":"重启", "now":"立即执行" }, n:"会中断所有服务及当前 SSH 连接" },
+    reboot:   { d:"重启系统", r:2, n:"会中断所有服务及当前 SSH 连接" },
+    poweroff: { d:"关闭系统电源", r:2, n:"会中断所有服务及当前 SSH 连接" },
+    halt:     { d:"停止系统运行", r:2, n:"会中断所有服务及当前 SSH 连接" },
+
+    /* 网络 */
+    ping:     { d:"测试与目标主机的网络连通性与延迟", r:0, a:{ "-c":"指定发送 ICMP 包次数", "-i":"指定发送间隔秒数" } },
+    traceroute:{ d:"追踪数据包到目标主机经过的路由节点", r:0 },
+    curl:     { d:"通过 URL 传输数据（下载文件 / 调用接口）", r:0, a:{ "-s":"静默模式，不显示进度条", "-S":"静默但仍输出错误信息", "-f":"HTTP 错误时不输出正文并返回失败码", "-L":"跟随 3xx 重定向", "-X":"指定 HTTP 请求方法", "-H":"添加请求头", "-d":"发送 POST 请求体数据", "-o":"输出保存到指定文件", "-O":"以远端文件名保存", "-I":"只请求响应头", "-k":"跳过 SSL 证书校验", "-u":"提供 Basic 认证用户名:密码" }, n:"curl 输出通过管道交给 bash/sh 会直接执行远程脚本，务必先审阅内容" },
+    wget:     { d:"从网络下载文件", r:0, a:{ "-q":"静默模式", "-O":"保存为指定文件名", "-c":"断点续传", "--no-check-certificate":"跳过 SSL 证书校验" } },
+    ssh:      { d:"通过 SSH 登录远程主机或执行远程命令", r:0, a:{ "-p":"指定远程端口", "-i":"指定私钥文件", "-N":"不执行远程命令（常用于隧道转发）", "-L":"本地端口转发", "-R":"远程端口转发", "-v":"输出调试信息" } },
+    nc:       { d:"netcat：读写网络连接，常用于端口探测 / 传输数据", r:1, a:{ "-l":"监听模式", "-z":"只扫描端口不发送数据", "-v":"详细输出", "-p":"指定本地端口" } },
+    ip:       { d:"查看或配置网卡、IP 地址与路由", r:1, a:{ "addr":"查看 / 管理 IP 地址", "route":"查看 / 管理路由表", "link":"查看网卡链路状态" } },
+    ifconfig: { d:"查看或配置网络接口（较旧工具）", r:1 },
+    dig:      { d:"查询 DNS 解析记录", r:0, a:{ "+short":"仅输出简短结果" } },
+    nslookup: { d:"查询 DNS 解析记录", r:0 },
+
+    /* 权限 / 账户 / 防火墙 */
+    sudo:     { d:"以超级用户（root）权限执行命令", r:2, a:{ "-i":"切换到 root 的登录 shell", "-u":"以指定用户身份执行", "-E":"保留当前环境变量" }, n:"提权后命令拥有最高系统权限，执行前请确认命令内容" },
+    su:       { d:"切换用户身份", r:2, n:"切换到 root 后将拥有最高系统权限" },
+    passwd:   { d:"修改用户密码", r:1 },
+    useradd:  { d:"新建系统用户", r:1, a:{ "-m":"自动创建用户主目录", "-s":"指定登录 shell", "-g":"指定主组" } },
+    usermod:  { d:"修改已有用户属性", r:1, a:{ "-aG":"追加到附加组", "-s":"修改登录 shell", "-L":"锁定账户" } },
+    userdel:  { d:"删除系统用户", r:2, a:{ "-r":"同时删除用户主目录与邮件" } },
+    ufw:      { d:"Ubuntu 防火墙（Uncomplicated Firewall）管理工具", r:2, a:{ "enable":"启用防火墙", "disable":"关闭防火墙", "allow":"放行指定端口/服务", "deny":"拒绝指定端口/服务", "status":"查看防火墙状态", "delete":"删除已有规则" }, n:"disable 会使主机防火墙失效；放行/拒绝规则需仔细核对端口" },
+    "firewall-cmd": { d:"firewalld 防火墙管理工具", r:2, a:{ "--add-port":"放行端口", "--remove-port":"移除放行端口", "--list-all":"列出全部规则", "--reload":"重新加载规则" } },
+    iptables: { d:"配置 Linux 内核 netfilter 防火墙规则", r:2, a:{ "-F":"清空所有规则链", "-L":"列出规则", "-A":"追加规则", "-I":"插入规则", "-D":"删除规则", "-P":"设置默认策略" }, n:"-F 清空规则可能导致主机失去防护甚至 SSH 断连" },
+
+    /* 包管理 / 开发 / 容器 */
+    apt:      { d:"Debian / Ubuntu 软件包管理工具", r:1, a:{ "update":"更新软件包索引", "upgrade":"升级已安装的软件包", "install":"安装软件包", "remove":"卸载软件包", "purge":"彻底卸载并删除配置", "search":"搜索软件包" } },
+    "apt-get":{ d:"Debian / Ubuntu 软件包管理工具（脚本中常用）", r:1, a:{ "update":"更新软件包索引", "upgrade":"升级软件包", "install":"安装软件包", "remove":"卸载软件包", "autoremove":"清理不再需要的依赖" } },
+    yum:      { d:"RHEL / CentOS 软件包管理工具", r:1, a:{ "install":"安装软件包", "update":"更新软件包", "remove":"卸载软件包" } },
+    dnf:      { d:"RHEL / Fedora 新一代软件包管理工具", r:1, a:{ "install":"安装软件包", "upgrade":"升级软件包", "remove":"卸载软件包" } },
+    pip:      { d:"Python 包管理工具", r:1, a:{ "install":"安装包", "uninstall":"卸载包", "list":"列出已安装包", "-r":"按 requirements.txt 批量安装", "-i":"指定镜像源" } },
+    pip3:     { d:"Python 3 包管理工具", r:1, a:{ "install":"安装包", "uninstall":"卸载包", "list":"列出已安装包", "-r":"按 requirements.txt 批量安装" } },
+    npm:      { d:"Node.js 包管理工具", r:1, a:{ "install":"安装依赖", "i":"安装依赖", "run":"执行 package.json 中的脚本", "start":"启动项目" } },
+    docker:   { d:"Docker 容器管理工具", r:1, a:{ "ps":"列出容器", "images":"列出镜像", "logs":"查看容器日志", "exec":"在运行中的容器内执行命令", "run":"创建并启动容器", "stop":"停止容器", "rm":"删除容器", "compose":"多容器编排" } },
+    git:      { d:"Git 版本控制工具", r:1, a:{ "status":"查看工作区状态", "pull":"拉取远程更新", "push":"推送到远程仓库", "commit":"提交更改", "log":"查看提交历史", "clone":"克隆远程仓库", "checkout":"切换分支或恢复文件", "reset":"重置当前分支指针", "clean":"清理未跟踪文件", "--force":"强制覆盖（push 时慎用）" } },
+    make:     { d:"按 Makefile 执行构建任务", r:0 },
+    python:   { d:"运行 Python 解释器或脚本", r:0, a:{ "-m":"以模块方式运行", "-c":"执行单行代码" } },
+    python3:  { d:"运行 Python 3 解释器或脚本", r:0, a:{ "-m":"以模块方式运行", "-c":"执行单行代码" } },
+    node:     { d:"运行 Node.js 脚本", r:0, a:{ "-e":"执行单行代码" } },
+    bash:     { d:"用 Bash 解释执行脚本或命令串", r:1, a:{ "-c":"执行字符串形式的命令", "-x":"打印每条执行的命令（调试）" }, n:"从管道或远程读取脚本交给 bash 会直接执行其中任意命令" },
+    sh:       { d:"用 POSIX shell 解释执行脚本", r:1, a:{ "-c":"执行字符串形式的命令" } },
+    mysql:    { d:"MySQL 数据库命令行客户端", r:1, a:{ "-u":"指定用户名", "-p":"提示输入密码", "-h":"指定主机", "-P":"指定端口" } },
+    psql:     { d:"PostgreSQL 数据库命令行客户端", r:1 },
+    "redis-cli": { d:"Redis 命令行客户端", r:1, a:{ "-h":"指定主机", "-p":"指定端口", "-a":"指定密码（明文，慎用）" } },
+  };
+  window.SSH_CMD_KB = SSH_CMD_KB;                     // 暴露给控制台，便于自定义扩展命令条目
+
+  /* 常见短参数的通用含义（当具体命令未定义该参数时兜底） */
+  const SSH_CMD_COMMON_ARGS = {
+    "-h":"显示帮助信息", "--help":"显示帮助信息",
+    "-v":"显示详细过程 / 版本信息", "-V":"显示版本信息", "--version":"显示版本信息",
+    "-q":"静默模式，减少输出", "--quiet":"静默模式，减少输出",
+    "-f":"强制 / 后台执行（依命令而定）", "--force":"强制执行，跳过确认",
+    "-r":"递归处理", "-R":"递归处理", "--recursive":"递归处理",
+    "-i":"交互确认 / 指定身份文件", "-n":"非交互 / 指定数量",
+    "-y":"自动回答 yes，跳过确认", "--yes":"自动回答 yes",
+    "-o":"指定输出文件", "--output":"指定输出文件",
+    "-d":"指定目录 / 调试模式", "-c":"指定命令 / 计数",
+    "-p":"指定端口", "-P":"指定端口", "-u":"指定用户",
+    "-s":"静默 / 指定 shell", "-t":"指定类型 / 分配终端",
+    "-a":"全部 / 追加", "-l":"长格式 / 列出", "-w":"宽输出 / 监控",
+    "-e":"指定表达式 / 编辑", "-x":"调试 / 详细追踪",
+  };
+
+  /* 危险模式规则库：命中即提升风险等级并给出原因 */
+  const SSH_CMD_RISKS = [
+    { re: /\brm\s+-[a-zA-Z]*[rf][a-zA-Z]*\s+(\/|\/\*|\*|~|\$HOME)(\s|$)/i, level: 2, why:"递归强制删除根目录、家目录或通配路径，可能彻底毁掉系统/数据" },
+    { re: /\brm\s+-[a-zA-Z]*r[a-zA-Z]*f\b|\brm\s+-[a-zA-Z]*f[a-zA-Z]*r\b|\brm\s+-rf\b/i, level: 2, why:"包含 rm -rf 递归强制删除，文件删除后不可恢复" },
+    { re: /\b(?:curl|wget)\b[^\n|;]*\|\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)*(?:sudo\s+)?(?:ba)?sh\b/i, level: 2, why:"把网络下载内容直接交给 shell 执行，相当于运行未审阅的远程脚本" },
+    { re: /\b(?:mkfs(?:\.\w+)?|fdisk|parted|wipefs)\b/i, level: 2, why:"涉及磁盘分区或格式化，会清除目标设备上的全部数据" },
+    { re: /\bdd\s+if=/i, level: 2, why:"dd 按字节直接覆写，目标写错将造成不可逆的数据损坏" },
+    { re: />\s*\/dev\/(?:sd|hd|nvme|vd|loop)/i, level: 2, why:"直接向裸块设备写入，会破坏分区表或文件系统" },
+    { re: /:\s*\(\s*\)\s*\{[^}]*\}\s*;\s*:/, level: 2, why:"这是 fork 炸弹，会瞬间耗尽系统进程资源导致宕机" },
+    { re: /\bchmod\s+(?:-R\s+)?(?:777|a\+rwx|o\+rwx|a=rwx)/i, level: 2, why:"设置全局可写/可执行权限，存在严重安全隐患" },
+    { re: /\bchmod\s+-R\b/i, level: 1, why:"递归修改权限，可能波及大量文件" },
+    { re: /\bchown\s+-R\b|\bchgrp\s+-R\b/i, level: 1, why:"递归修改属主/属组，影响面较大" },
+    { re: /\b(?:iptables\s+-F|ufw\s+disable|firewall-cmd[^\n|;]*--remove-port)/i, level: 2, why:"清空防火墙规则或关闭防火墙，主机将失去网络防护" },
+    { re: /\b(?:kill\s+-9|pkill\s+-9|killall\s+-9)\b/i, level: 1, why:"SIGKILL 强制终止进程，不给程序保存或清理的机会" },
+    { re: /\b(?:shutdown|reboot|poweroff|halt)\b/i, level: 2, why:"会关机或重启系统，中断所有服务与当前 SSH 连接" },
+    { re: /\b(?:userdel|usermod|passwd|useradd)\b/i, level: 1, why:"改动系统账户或密码，会影响登录与权限" },
+    { re: /(?:password|passwd|secret|token|api[_-]?key)\s*[:=]/i, level: 1, why:"命令中出现明文凭据，会留在终端屏幕与历史记录中" },
+    { re: /\bgit\s+(?:reset\s+--hard|clean\s+-[a-z]*f|push[^\n|;]*--force)/i, level: 1, why:"可能丢弃本地改动或强制覆盖远程提交历史" },
+    { re: /\b(?:drop\s+(?:table|database)|truncate\s+table|delete\s+from)\b/i, level: 2, why:"包含不可逆的数据库删除 / 清空操作" },
+    { re: />\s*\/(?:etc|usr|bin|sbin|boot)\//i, level: 1, why:"向系统目录写入文件，可能破坏系统配置" },
+    { re: /\b(?:sudo|su\b)/i, level: 1, why:"使用了 root 提权，命令具备最高系统权限" },
+  ];
+
+  const SSH_RISK_LABEL = ["低", "中", "高"];
+  const SSH_RISK_CLS   = ["low", "mid", "high"];
+
+  /* 按 | && || ; & 切分命令段（忽略引号内的分隔符），并记录段间连接符 */
+  function sshCmdSegments(cmd) {
+    const segs = []; let cur = "", q = "", pending = "";
+    const flush = () => {
+      if (cur.trim()) { segs.push({ joiner: pending, text: cur.trim() }); pending = ""; }
+      cur = "";
+    };
+    for (let i = 0; i < cmd.length; i++) {
+      const ch = cmd[i], two = cmd.slice(i, i + 2);
+      if (q) { cur += ch; if (ch === q) q = ""; continue; }
+      if (ch === "'" || ch === '"') { q = ch; cur += ch; continue; }
+      if (two === "&&" || two === "||") { flush(); pending = two; i++; continue; }
+      if (ch === "|" || ch === ";" || (ch === "&" && cmd[i + 1] !== "&")) { flush(); pending = ch; continue; }
+      cur += ch;
+    }
+    flush();
+    return segs;
+  }
+  /* 按空白切词，保留引号内的整体 */
+  function sshCmdTokens(s) {
+    const out = []; let cur = "", q = "";
+    for (let i = 0; i < s.length; i++) {
+      const ch = s[i];
+      if (q) { cur += ch; if (ch === q) q = ""; continue; }
+      if (ch === "'" || ch === '"') { q = ch; cur += ch; continue; }
+      if (/\s/.test(ch)) { if (cur) { out.push(cur); cur = ""; } continue; }
+      cur += ch;
+    }
+    if (cur) out.push(cur);
+    return out;
+  }
+  /* 剥离前置环境变量赋值与 sudo/env 等包装，取出主命令与其参数 */
+  function sshCmdParseSeg(text) {
+    const toks = sshCmdTokens(text), envs = [], wrap = [];
+    let i = 0;
+    while (i < toks.length) {
+      if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(toks[i])) { envs.push(toks[i]); i++; continue; }
+      if (/^(sudo|env|command|nohup|time)$/.test(toks[i])) { wrap.push(toks[i]); i++; continue; }
+      if (wrap.length && /^-[A-Za-z]/.test(toks[i])) {
+        wrap.push(toks[i]);
+        if (toks[i] === "-u" && i + 1 < toks.length) wrap.push(toks[++i]);
+        i++; continue;
+      }
+      break;
+    }
+    const cmd = i < toks.length ? toks[i].replace(/^.*\//, "") : "";
+    return { cmd, args: toks.slice(i + 1), envs, wrap };
+  }
+  /* 提取短/长参数并按原始写法分组（如 -fsSL -> {-f,-s,-S,-L}，展示时合并为一行） */
+  function sshCmdFlagGroups(args) {
+    const groups = [], byRaw = new Map();
+    args.forEach(t => {
+      const keys = [];
+      if (/^--[A-Za-z][\w-]*(?:=.*)?$/.test(t)) keys.push(t.replace(/=.*$/, ""));
+      else if (/^-[A-Za-z0-9]{2,}$/.test(t)) { for (const ch of t.slice(1)) keys.push("-" + ch); }
+      else if (/^-[A-Za-z0-9]$/.test(t)) keys.push(t);
+      if (!keys.length) return;
+      if (!byRaw.has(t)) { const g = { raw: t, keys: [] }; byRaw.set(t, g); groups.push(g); }
+      const g = byRaw.get(t);
+      keys.forEach(k => { if (g.keys.indexOf(k) < 0) g.keys.push(k); });
+    });
+    return groups;
+  }
+  /* 本地规则库分析：返回结构化 HTML（功能 / 参数与结构 / 风险 / 注意） */
+  function sshCmdAnalyzeRender(cmd) {
+    const text = String(cmd || "").trim();
+    if (!text) return '<span class="ssh-cmd-ai-err">命令为空，无法分析</span>';
+    const parsed = sshCmdSegments(text).map(s => ({ joiner:s.joiner, ...sshCmdParseSeg(s.text) }));
+
+    const funcs = [], argBits = [], structBits = [], reasons = [], notes = [];
+    const uniqPush = (arr, v) => { if (v && arr.indexOf(v) < 0) arr.push(v); };
+    let level = 0;
+
+    parsed.forEach((p, idx) => {
+      if (idx > 0) {
+        const j = p.joiner;
+        if (j === "|")      structBits.push('<b>管道 <code>|</code></b>：上一段的输出作为下一段的输入');
+        else if (j === "&&") structBits.push('<b>成功继续 <code>&amp;&amp;</code></b>：上一段执行成功才运行下一段');
+        else if (j === "||") structBits.push('<b>失败回退 <code>||</code></b>：上一段失败才运行下一段');
+        else if (j === ";")  structBits.push('<b>顺序执行 <code>;</code></b>：依次执行，不管前一段是否成功');
+        else if (j === "&")  structBits.push('<b>后台运行 <code>&amp;</code></b>：把命令放到后台执行');
+      }
+      const kb = p.cmd ? SSH_CMD_KB[p.cmd] : null;
+      if (p.cmd) {
+        let line = '<code>' + esc(p.cmd) + '</code> — ' +
+          (kb ? esc(kb.d) : '本地库暂未收录该命令的功能说明');
+        if (p.envs.length) line += '；前置环境变量 ' + p.envs.map(e => '<code>' + esc(e) + '</code>').join('、');
+        if (p.wrap.indexOf("sudo") >= 0) line += '；以 <code>sudo</code> 提权执行';
+        funcs.push(line);
+        if (kb) {
+          level = Math.max(level, kb.r || 0);
+          if (kb.n) uniqPush(notes, esc(kb.n));
+        }
+      }
+      const seen = new Set();
+      sshCmdFlagGroups(p.args).forEach(g => {
+        const ds = [];
+        g.keys.forEach(k => {
+          const d = (kb && kb.a && (kb.a[k] || kb.a[g.raw])) || SSH_CMD_COMMON_ARGS[k];
+          if (d && ds.indexOf(d) < 0) ds.push(d);
+        });
+        const line = ds.join('；');
+        if (line && !seen.has(line)) {
+          seen.add(line);
+          argBits.push('<code>' + esc(g.raw) + '</code> ' + esc(line));
+        }
+      });
+      /* 位置参数（非 flag / 非重定向符号）作为操作对象展示 */
+      const pos = p.args.filter((a, k) => !/^[-<>&|]/.test(a) && !(k > 0 && /^-/.test(p.args[k - 1])));
+      if (pos.length) structBits.push('操作对象：' + pos.slice(0, 4).map(v => '<code>' + esc(v) + '</code>').join('、') + (pos.length > 4 ? ' 等' : ''));
+    });
+
+    /* 重定向说明 */
+    const REDIRS = [
+      [/2>&1|&>/g, '<code>2&gt;&amp;1</code> / <code>&amp;&gt;</code> 把错误输出合并到标准输出'],
+      [/>>/g, '<code>&gt;&gt;</code> 追加写入文件末尾'],
+      [/(?<!2)>(?!&)/g, '<code>&gt;</code> 覆盖写入文件（会清空原内容）'],
+      [/<(?!<)/g, '<code>&lt;</code> 从文件重定向标准输入'],
+    ];
+    REDIRS.forEach(([re, desc]) => { if (re.test(text)) uniqPush(structBits, desc); });
+    /* 命令替换 */
+    if (/\$\([^)]+\)|`[^`]+`/.test(text)) uniqPush(structBits, '<b>命令替换 <code>$(…)</code></b>：先执行子命令，再把输出嵌入当前命令');
+
+    /* 危险模式匹配 */
+    SSH_CMD_RISKS.forEach(r => {
+      if (r.re.test(text)) { level = Math.max(level, r.level); uniqPush(reasons, r.why); }
+    });
+    /* 覆盖写文件且写入了系统/重要路径时，补一条通用提醒 */
+    if (/>\s*\//.test(text) && !reasons.some(x => x.indexOf("向系统目录写入") >= 0)) {
+      uniqPush(notes, "命令使用 <code>&gt;</code> 覆盖写入文件，会清空目标文件原内容");
+    }
+
+    const html = [];
+    html.push('<div class="ssh-cmd-ai-sec"><span class="ssh-cmd-ai-lb">功能</span>' + funcs.join('<br>') + '</div>');
+    if (argBits.length) html.push('<div class="ssh-cmd-ai-sec"><span class="ssh-cmd-ai-lb">参数</span>' + argBits.join('<br>') + '</div>');
+    if (structBits.length) html.push('<div class="ssh-cmd-ai-sec"><span class="ssh-cmd-ai-lb">结构</span>' + structBits.join('<br>') + '</div>');
+    html.push('<div class="ssh-cmd-ai-sec"><span class="ssh-cmd-ai-lb">风险</span>' +
+      '<span class="ssh-risk ' + SSH_RISK_CLS[level] + '">' + SSH_RISK_LABEL[level] + '风险</span>' +
+      (reasons.length ? ' ' + reasons.map(esc).join('；') : ' 未匹配到明显的高危操作模式') + '</div>');
+    if (notes.length) html.push('<div class="ssh-cmd-ai-sec"><span class="ssh-cmd-ai-lb">注意</span>' + notes.join('<br>') + '</div>');
+    return html.join('');
+  }
+  function sshCmdPopClamp(pop, anchor) {
+    if (!pop || !anchor) return;
+    const rect = anchor.getBoundingClientRect();
+    const pr = pop.getBoundingClientRect();
+    const w = pr.width || 360, h = pr.height || 180, gap = 8;
+    let left = rect.right + gap, top = rect.top - 4;
+    if (left + w > window.innerWidth - 8) left = rect.left - w - gap;
+    if (left < 8) left = Math.max(8, Math.min(window.innerWidth - w - 8, rect.left));
+    if (top + h > window.innerHeight - 8) top = window.innerHeight - h - 8;
+    if (top < 8) top = 8;
+    pop.style.left = left + "px";
+    pop.style.top = top + "px";
+  }
+  function sshCmdAnalyzeShow(cmd, pop, anchor) {
+    const body = pop.querySelector(".ssh-cmd-ai-body");
+    const btn = pop.querySelector('[data-a="analyze"]');
+    if (!body || !btn) return;
+    body.style.display = "";
+    body.innerHTML = sshCmdAnalyzeRender(cmd);
+    btn.classList.add("done");
+    btn.innerHTML = '<i class="bi bi-journal-code"></i> 重新分析';
+    sshCmdPopClamp(pop, anchor);
+  }
+  let sshCmdPop = null, sshCmdPopTimer = null;
+  function sshCmdPopHide(delay) {
+    clearTimeout(sshCmdPopTimer);
+    sshCmdPopTimer = setTimeout(() => {
+      if (sshCmdPop) { sshCmdPop.remove(); sshCmdPop = null; }
+    }, delay || 0);
+  }
+  function sshCmdPopShow(m, anchor) {
+    clearTimeout(sshCmdPopTimer);
+    if (sshCmdPop) sshCmdPop.remove();
+    const cmdText = String(m.cmd || "");
+    const pop = document.createElement("div");
+    pop.className = "ssh-cmd-pop";
+    pop.innerHTML =
+      '<div class="ssh-cmd-pop-hd"><i class="bi bi-terminal"></i><span>命令详情</span>' +
+        '<button class="ssh-cmd-pop-x" title="关闭"><i class="bi bi-x-lg"></i></button></div>' +
+      '<div class="ssh-cmd-pop-body">' +
+        (m.name ? '<div class="ssh-cmd-pop-name">' + esc(m.name) + '</div>' : '') +
+        '<pre class="ssh-cmd-pop-code">' + esc(cmdText) + '</pre>' +
+      '</div>' +
+      '<div class="ssh-cmd-ai">' +
+        '<button class="ssh-cmd-ai-btn" data-a="analyze"><i class="bi bi-journal-code"></i> 本地库分析命令功能</button>' +
+        '<div class="ssh-cmd-ai-body" style="display:none"></div>' +
+      '</div>' +
+      '<div class="ssh-cmd-pop-acts">' +
+        '<button data-a="paste"><i class="bi bi-clipboard"></i> 仅粘贴</button>' +
+        '<button data-a="run"><i class="bi bi-play-fill"></i> 执行</button>' +
+        '<button data-a="edit"><i class="bi bi-pencil-square"></i> 编辑</button>' +
+      '</div>';
+    document.body.appendChild(pop);
+    sshCmdPop = pop;
+    pop.onmouseenter = () => clearTimeout(sshCmdPopTimer);      // 移入悬浮框不消失，方便选中复制
+    pop.onmouseleave = () => sshCmdPopHide(150);
+    pop.querySelector(".ssh-cmd-pop-x").onclick = () => sshCmdPopHide(0);
+    pop.querySelector('[data-a="analyze"]').onclick = () => sshCmdAnalyzeShow(cmdText, pop, anchor);
+    pop.querySelector('[data-a="paste"]').onclick = () => { sshCmdSend(m, false); sshCmdPopHide(0); };
+    pop.querySelector('[data-a="run"]').onclick = () => { sshCmdSend(m, true); sshCmdPopHide(0); };
+    pop.querySelector('[data-a="edit"]').onclick = () => { sshCmdPopHide(0); openSshCmdEditor(m); };
+    sshCmdPopClamp(pop, anchor);
+  }
+  document.addEventListener("mousedown", e => {
+    if (!sshCmdPop) return;
+    if (e.target.closest && (e.target.closest(".ssh-cmd-pop") || e.target.closest(".ssh-cmd"))) return;
+    sshCmdPopHide(0);
+  }, true);
+
   function renderSshCmds() {
+    sshCmdPopHide(0);
     const box = $("sshCmds");
     if (!box) return;
     const list = sshCmdsLoad();
@@ -1435,6 +2293,8 @@
           '<button data-act="edit" title="编辑"><i class="bi bi-pencil-square"></i></button>' +
           '<button data-act="del" title="删除"><i class="bi bi-trash"></i></button>' +
         '</div>';
+      item.onmouseenter = () => sshCmdPopShow(m, item);
+      item.onmouseleave = () => sshCmdPopHide(150);
       item.querySelector(".ssh-main").onclick = () => sshCmdSend(m, true);   // 点击 = 发送并执行
       item.querySelector('[data-act="paste"]').onclick = e => { e.stopPropagation(); sshCmdSend(m, false); };
       item.querySelector('[data-act="edit"]').onclick = e => { e.stopPropagation(); openSshCmdEditor(m); };
@@ -1503,9 +2363,54 @@
     return { added: added };
   };
 
+  /* ---------- 多连接并排分屏：把已打开的多个 SSH 终端放进不同编辑组 ----------
+     复用 00_preamble 的动态分组机制（groupLayout / renderTabsAll / activate）：
+     每个 SSH 终端占一个独立组，按 right（左右并排）或 down（上下堆叠）排列；
+     终端自带 ResizeObserver 会在组尺寸变化后自动 fit 并同步后端 PTY 大小。 */
+  function sshTileTerminals(dir) {
+    const list = tabs.filter(t => t && t.isSshTerm && t.sshSid && SESS[t.sshSid] && SESS[t.sshSid].alive);
+    if (list.length < 2) { toast("请先打开至少 2 个 SSH 终端（可点连接项的「新开会话」在同一服务器上多开，或「复制连接」连另一台），再一键并排分屏", "info"); return; }
+    const maxG = tabs.reduce((m, t) => Math.max(m, t.group), -1);
+    let gid = maxG + 1;
+    const sshGroups = list.map(t => (t.group = gid++));
+    // 保留其它（非 SSH 终端）标签原有的分组，SSH 组放在最前
+    const otherGroups = [...new Set(tabs.filter(t => !list.includes(t)).map(t => t.group))].sort((a, b) => a - b);
+    const rows = dir === "down" ? sshGroups.map(g => [g]) : [sshGroups];
+    if (otherGroups.length) rows.push(otherGroups);
+    groupLayout = rows;
+    builtGroupKey = "\u0000tile";                 // 强制 rebuildGroups 按新布局重排
+    renderTabsAll();
+    list.forEach(t => activate(t));               // 逐个激活：每组各自显示对应终端
+    sshSyncOpenMarks();
+    toast("已并排显示 " + list.length + " 个 SSH 终端", "ok");
+  }
+  /* 合并回单个终端组（把所有已连接的 SSH 终端放回同一组） */
+  function sshUntileTerminals() {
+    const list = tabs.filter(t => t && t.isSshTerm && t.sshSid && SESS[t.sshSid] && SESS[t.sshSid].alive);
+    if (list.length < 2) { toast("当前没有多个并排的 SSH 终端", "info"); return; }
+    const g0 = list[0].group;
+    list.forEach(t => { t.group = g0; });
+    builtGroupKey = "\u0000until";                // layoutRows 会自动丢弃空组
+    renderTabsAll();
+    activate(list[0]);
+    sshSyncOpenMarks();
+    toast("已合并回单个终端组", "ok");
+  }
+
   /* ---------------- 初始化 ---------------- */
   (function init() {
     const mk = $("sshNew"); if (mk) mk.onclick = () => openSshEditor(null);
+    const tile = $("sshTile");
+    if (tile) tile.onclick = () => {
+      if (openMenuKey === "sshTile") { closeDrop(); return; }
+      closeDrop();
+      renderDrop([
+        { label: "左右并排所有 SSH 终端", icon: "bi-layout-split", act: () => sshTileTerminals("right") },
+        { label: "上下堆叠所有 SSH 终端", icon: "bi-distribute-vertical", act: () => sshTileTerminals("down") },
+        { divider: true },
+        { label: "合并回单个终端组", icon: "bi-list", act: () => sshUntileTerminals() },
+      ], tile, "sshTile");
+    };
     const rf = $("sshRefresh"); if (rf) rf.onclick = () => loadSshConns();
     const cn = $("sshCmdNew"); if (cn) cn.onclick = () => openSshCmdEditor(null);
     renderSshCmds();

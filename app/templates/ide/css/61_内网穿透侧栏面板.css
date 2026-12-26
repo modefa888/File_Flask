@@ -521,6 +521,11 @@ html.theme-light .tnl-web {
 }
 #tunnelPanel #tnlCredForm .tnl-hint { margin-top: 4px; }
 
-/* 轮询 / 服务动作时的旋转图标 */
-.tnl-spin { display: inline-block; animation: tnl-rotate .8s linear infinite; }
-@keyframes tnl-rotate { to { transform: rotate(360deg); } }
+/* 轮询 / 服务动作时的 ⭕ 圆环旋转图标（替代 bi 字形旋转） */
+.tnl-spin {
+  display: inline-block; box-sizing: border-box;
+  width: 13px; height: 13px; vertical-align: -2px;
+  border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%;
+  animation: wbRingSpin .85s linear infinite;
+}
+.tnl-spin::before { content: none !important; display: none !important; }

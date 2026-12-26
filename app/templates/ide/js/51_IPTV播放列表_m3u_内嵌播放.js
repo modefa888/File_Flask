@@ -219,7 +219,8 @@
     /* ---------- 提示气泡 ---------- */
     var tipTimer = null;
     function showTip(text, icon) {
-      tipEl.innerHTML = icon ? '<i class="bi ' + icon + '"></i> ' + iptvEsc(text) : iptvEsc(text);
+      tipEl.innerHTML = icon === "wb-ring" ? '<i class="wb-ring"></i> ' + iptvEsc(text)
+        : icon ? '<i class="bi ' + icon + '"></i> ' + iptvEsc(text) : iptvEsc(text);
       tipEl.classList.add("show");
       clearTimeout(tipTimer);
       tipTimer = setTimeout(function () { tipEl.classList.remove("show"); }, 2200);
@@ -476,7 +477,7 @@
         if (retry < 3) {
           retry++;
           stateEl.textContent = "重连中…";
-          showTip("网络抖动，正在重连（" + retry + "/3）", "bi-arrow-repeat");
+          showTip("网络抖动，正在重连（" + retry + "/3）", "wb-ring");
           setTimeout(function () { if (hls && !destroyed) try { hls.startLoad(); } catch (_) { } }, 800);
           return;
         }

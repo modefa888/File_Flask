@@ -861,7 +861,7 @@
       const doTest = async () => {
         const url = inp.value.trim();
         if (!url) { setStatus("warn", '<i class="bi bi-exclamation-circle"></i> 请先输入远程仓库地址'); return; }
-        setStatus("info", '<i class="bi bi-arrow-repeat spin"></i> 正在测试连接…');
+        setStatus("info", '<i class="wb-ring"></i> 正在测试连接…');
         testBtn.disabled = true;
         okBtn.disabled = true;
         try {
@@ -1033,7 +1033,7 @@
       gcState.loading = true;
       saveBtn.disabled = true;
       testBtn.disabled = true;
-      setTip("info", '<i class="bi bi-arrow-repeat spin"></i> 正在测试' +
+      setTip("info", '<i class="wb-ring"></i> 正在测试' +
         (proxyOn ? '（先直连，失败自动改用代理）' : '') + '…');
       try {
         const rd = await fetch("/api/git/remote?path=" + encodeURIComponent(gitState.repo)).then(r => r.json());

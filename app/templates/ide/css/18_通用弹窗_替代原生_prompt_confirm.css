@@ -172,9 +172,13 @@
   .gr-status-warn { background: #4a3b1a; color: #ffd166; }
   .gr-status-err { background: #4a1e1e; color: #ff7b72; }
   @keyframes grSpin { to { transform: rotate(360deg); } }
-  /* 转的是字形（::before）而不是 <i> 盒子：Bootstrap Icons 给 ::before 加了
-     vertical-align:-.125em，转盒子会绕一个偏下的点转，看起来在「摇」 */
-  .gr-status .spin::before { display: inline-block; line-height: 1; animation: grSpin 1s linear infinite; }
+  /* 统一 ⭕ 圆环旋转：替代字形旋转，避免 Bootstrap Icons 字形偏摆抖动 */
+  .gr-status .spin::before {
+    content: "" !important; display: inline-block; box-sizing: border-box;
+    width: 12px; height: 12px; vertical-align: -2px;
+    border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%;
+    animation: wbRingSpin .85s linear infinite;
+  }
 
   /* 设置远程仓库弹窗：跳转到 Git 认证设置 */
   .gr-creds-btn {
@@ -620,7 +624,12 @@
   }
   .np-think-i.ok > .bi { color: #7fc98a; }
   .np-think-i.run > .bi { color: #4fc1ff; }
-  .np-think-i.run > .bi::before { display: inline-block; line-height: 1; animation: npSpin .9s linear infinite; }
+  .np-think-i.run > .bi::before {
+    content: "" !important; display: inline-block; box-sizing: border-box;
+    width: 12px; height: 12px; vertical-align: -2px;
+    border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%;
+    animation: wbRingSpin .85s linear infinite;
+  }
   .np-think-i.err > .bi { color: #e08a8a; }
   .np-think-i.err .np-think-lb { color: #e08a8a; }
 
@@ -920,7 +929,12 @@
   .np-step.err .np-step-t { color: #e08a8a; }
   .np-step.pending { color: #6b6b6b; }
   .np-step.run { color: #8fd3ff; background: #16323f; border-color: #2b5f80; }
-  .np-step.run .np-step-d i::before { display: inline-block; line-height: 1; animation: npSpin .9s linear infinite; }
+  .np-step.run .np-step-d i::before {
+    content: "" !important; display: inline-block; box-sizing: border-box;
+    width: 12px; height: 12px; vertical-align: -2px;
+    border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%;
+    animation: wbRingSpin .85s linear infinite;
+  }
   .np-step.ok { color: #9fe0b0; background: #1c2f24; border-color: #2f5b3d; }
   .np-step.err { color: #f0b8b8; background: #332020; border-color: #6a3232; }
   .np-step-line { flex: 0 0 10px; height: 1px; background: #3a3a3a; }
@@ -935,7 +949,12 @@
   }
   .np-prog-ic { display: inline-flex; color: #4fc3f7; }
   .np-prog-ic .bi { display: inline-block; }
-  .np-prog-ic.loading .bi::before { display: inline-block; line-height: 1; animation: npSpin .9s linear infinite; }
+  .np-prog-ic.loading .bi::before {
+    content: "" !important; display: inline-block; box-sizing: border-box;
+    width: 12px; height: 12px; vertical-align: -2px;
+    border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%;
+    animation: wbRingSpin .85s linear infinite;
+  }
   .np-prog-ic.ok { color: #7fc98a; }
   .np-prog-ic.err { color: #e08a8a; }
   .np-prog-msg { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -960,7 +979,12 @@
   .np-tr.pending { color: #6f6f6f; }
   .np-tr.run { color: #d6ecff; background: rgba(79, 193, 255, .10); }
   .np-tr.run .np-tr-st { color: #4fc1ff; }
-  .np-tr.run .np-tr-st::before { display: inline-block; line-height: 1; animation: npSpin .9s linear infinite; }
+  .np-tr.run .np-tr-st::before {
+    content: "" !important; display: inline-block; box-sizing: border-box;
+    width: 12px; height: 12px; vertical-align: -2px;
+    border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%;
+    animation: wbRingSpin .85s linear infinite;
+  }
   .np-tr.ok { color: #d8d8d8; }
   .np-tr.ok .np-tr-st { color: #7fc98a; }
   .np-tr.bad { color: #f0b8b8; }

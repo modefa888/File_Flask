@@ -1,0 +1,108 @@
+/* ============================================================================
+   67_ 终端本地翻译：选中英文 → 右键「本地翻译」/ 悬浮「译」按钮 → 对照悬浮框
+   ========================================================================== */
+.lt-pop {
+  position: fixed; z-index: 10030; width: 520px; max-width: calc(100vw - 16px);
+  background: #252526; border: 1px solid rgba(255,255,255,.14); border-radius: 8px;
+  box-shadow: 0 12px 36px rgba(0,0,0,.5); color: #d4d4d4; font-size: 12px;
+  overflow: hidden;
+  /* 悬浮框内容禁止拖动选中：拖选大量译文行会触发 selectionchange 风暴卡死网页，
+     需要复制请用右下角「复制译文」按钮 */
+  user-select: none; -webkit-user-select: none; -moz-user-select: none; -ms-user-select: none;
+  cursor: move;                 /* 浮框任意非控件处可拖动 */
+}
+.lt-pop.dragging {
+  box-shadow: 0 18px 48px rgba(0,0,0,.65); cursor: grabbing;
+}
+.lt-pop.dragging * { cursor: grabbing !important; }
+.lt-pop button, .lt-pop a, .lt-pop .lt-tabs { cursor: pointer; }
+.lt-hd {
+  display: flex; align-items: center; gap: 7px; padding: 7px 8px 7px 11px;
+  background: #2d2d30; border-bottom: 1px solid rgba(255,255,255,.08);
+  color: #e8e8e8; font-weight: 600; cursor: move; touch-action: none;
+}
+.lt-hd .lt-tabs, .lt-hd button { cursor: pointer; touch-action: auto; }
+.lt-hd > .bi-translate { color: #7fb6e8; font-size: 14px; flex: none; }
+.lt-hd > span { flex: 1; }
+.lt-tabs { display: flex; gap: 2px; background: rgba(0,0,0,.25); padding: 2px; border-radius: 5px; }
+.lt-tabs button {
+  padding: 2px 8px; border: none; border-radius: 4px; background: transparent;
+  color: #9aa4ad; font-size: 11px; cursor: pointer;
+}
+.lt-tabs button.on { background: rgba(77,163,255,.22); color: #cfe6ff; }
+.lt-x {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 22px; height: 22px; padding: 0; border: none; border-radius: 4px;
+  background: transparent; color: #9aa4ad; font-size: 11px; cursor: pointer;
+}
+.lt-x:hover { background: rgba(255,255,255,.09); color: #fff; }
+.lt-body { max-height: 52vh; overflow: auto; padding: 4px 0; touch-action: pan-y; }
+.lt-row { border-bottom: 1px solid rgba(255,255,255,.05); }
+.lt-row:last-child { border-bottom: none; }
+.lt-src, .lt-dst {
+  padding: 3px 11px; white-space: pre-wrap; overflow-wrap: anywhere;
+  font-family: Menlo, Consolas, "Courier New", monospace; font-size: 11.5px; line-height: 1.55;
+}
+.lt-src { color: #8e949b; }
+.lt-dst { color: #e2e2e2; }
+body:not(.lt-only-dst) .lt-body > .lt-dst { padding: 9px 11px; }
+.lt-ft {
+  display: flex; align-items: center; gap: 8px; padding: 7px 11px;
+  background: #2d2d30; border-top: 1px solid rgba(255,255,255,.08);
+  cursor: move; touch-action: none;
+}
+.lt-ft button { touch-action: auto; }
+.lt-tip { flex: 1; color: #8e949b; font-size: 11px; }
+.lt-tip code { color: #9fd0ff; }
+.lt-copy {
+  flex: none; display: inline-flex; align-items: center; gap: 5px;
+  padding: 4px 9px; border: 1px solid rgba(255,255,255,.14); border-radius: 5px;
+  background: rgba(255,255,255,.06); color: #cfd6dd; font-size: 11px; cursor: pointer;
+}
+.lt-copy:hover { background: rgba(77,163,255,.2); border-color: rgba(77,163,255,.45); color: #fff; }
+
+/* 选中文本后浮出的「译」小按钮 */
+.lt-sel-btn {
+  position: fixed; z-index: 10029; display: inline-flex; align-items: center; gap: 4px;
+  padding: 3px 8px; border: 1px solid rgba(77,163,255,.5); border-radius: 5px;
+  background: #2d3b4e; color: #d6ebff; font-size: 11px; cursor: pointer;
+  box-shadow: 0 4px 14px rgba(0,0,0,.35);
+  user-select: none; -webkit-user-select: none;
+}
+.lt-sel-btn:hover { background: #375878; color: #fff; }
+
+html.theme-light .lt-pop { background: #fff; border-color: #d6dbe2; color: #1f2328; box-shadow: 0 12px 36px rgba(31,35,40,.18); }
+html.theme-light .lt-hd { background: #f3f5f7; border-bottom-color: #e2e6eb; color: #1f2328; }
+html.theme-light .lt-hd > .bi-translate { color: #0550ae; }
+html.theme-light .lt-tabs { background: #e8ecf0; }
+html.theme-light .lt-tabs button { color: #57606a; }
+html.theme-light .lt-tabs button.on { background: #d6e8fb; color: #0550ae; }
+html.theme-light .lt-x { color: #6b7280; }
+html.theme-light .lt-x:hover { background: #e5e8ec; color: #1f2328; }
+html.theme-light .lt-row { border-bottom-color: #eef1f4; }
+html.theme-light .lt-src { color: #6e7781; }
+html.theme-light .lt-dst { color: #1f2328; }
+html.theme-light .lt-ft { background: #f3f5f7; border-top-color: #e2e6eb; }
+html.theme-light .lt-tip { color: #6b7280; }
+html.theme-light .lt-tip code { color: #0550ae; }
+html.theme-light .lt-copy { background: #f3f5f7; border-color: #d8dee4; color: #3d4450; }
+html.theme-light .lt-copy:hover { background: #e8f1fb; border-color: #b6d4f5; color: #0550ae; }
+html.theme-light .lt-sel-btn { background: #e8f1fb; border-color: #b6d4f5; color: #0550ae; }
+html.theme-light .lt-sel-btn:hover { background: #d6e8fb; color: #034ea0; }
+
+/* ---------- 在线 / 离线引擎切换、加载与错误状态 ---------- */
+.lt-hd > span { flex: 0 0 auto; }
+.lt-eng { margin-right: 2px; }
+.lt-eng button[data-e="online"].on { background: rgba(78,201,138,.22); color: #b4f5d3; }
+.lt-wait, .lt-err {
+  display: flex; align-items: center; gap: 7px; padding: 16px 12px;
+  color: #9fd0ff; font-size: 12px;
+}
+.lt-err { color: #ff8f8f; }
+.lt-err .lt-back { color: #9fd0ff; text-decoration: underline; }
+/* 加载旋转图标统一使用全局 .wb-ring（00_preamble.css）的 ⭕ 圆环 */
+
+html.theme-light .lt-eng button[data-e="online"].on { background: #d5efe1; color: #0b5e39; }
+html.theme-light .lt-wait { color: #0550ae; }
+html.theme-light .lt-err { color: #c62828; }
+html.theme-light .lt-err .lt-back { color: #0550ae; }

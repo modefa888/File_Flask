@@ -134,9 +134,12 @@
 
 /* 流式状态 */
 :is(.term-body, .tai-pop) .tai-live { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: #8ba3b8; }
-/* 转 ::before 字形：字形带 vertical-align:-.125em，转 <i> 盒子会绕偏下的点转 */
+/* 统一 ⭕ 圆环旋转（替代字形/SVG 弧线旋转，避免偏摆抖动） */
 :is(.term-body, .tai-pop) .tai-live .bi::before {
-  display: inline-block; line-height: 1; animation: taiSpin 1.1s linear infinite;
+  content: "" !important; display: inline-block; box-sizing: border-box;
+  width: 12px; height: 12px; vertical-align: -2px;
+  border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%;
+  animation: wbRingSpin .85s linear infinite;
 }
 @keyframes taiSpin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 
@@ -312,7 +315,12 @@ body.tai-dragging { cursor: grabbing; }
   display: inline-block; width: 14px; height: 14px; flex: none;
   vertical-align: -2px; overflow: visible;
 }
-.tai-svg.tai-spin { animation: taiSpin 1.1s linear infinite; }
+.tai-svg.tai-spin {
+  box-sizing: border-box;
+  border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%;
+  animation: wbRingSpin .85s linear infinite;
+}
+.tai-svg.tai-spin path, .tai-svg.tai-spin circle, .tai-svg.tai-spin rect { display: none; }
 :is(.term-body, .tai-pop) .tai-hd .tai-ic .tai-svg { width: 15px; height: 15px; }
 :is(.term-body, .tai-pop) .tai-btn .tai-svg { width: 13px; height: 13px; }
 :is(.term-body, .tai-pop) .tai-mini .tai-svg { width: 12px; height: 12px; }

@@ -210,7 +210,7 @@ function taiLoadingEl(text) {
   d.innerHTML =
     '<div class="tai-hd"><span class="tai-ic">' + taiIco("bi-stars") + '</span>' +
       '<span class="tai-tt">AI 终端助手</span><span class="tai-sp"></span>' +
-      '<span class="tai-live">' + taiIco("bi-arrow-repeat", "tai-spin") + ' 思考中…</span></div>' +
+      '<span class="tai-live">' + '<i class="wb-ring"></i>' + ' 思考中…</span></div>' +
     '<div class="tai-note tai-wait-tx"></div>';
   taiSetText(d.querySelector(".tai-wait-tx"), text || "正在理解你的需求…");
   return d;
@@ -434,7 +434,7 @@ function taiAnalyzeCard(mount, payload, scroll, opt) {
   card.innerHTML =
     '<div class="tai-hd"><span class="tai-ic">' + taiIco(opt.icon || "bi-lightbulb") + '</span>' +
       '<span class="tai-tt"></span><span class="tai-sp"></span>' +
-      '<span class="tai-live">' + taiIco("bi-arrow-repeat", "tai-spin") + ' ' + (opt.live || "分析中…") + '</span>' +
+      '<span class="tai-live">' + '<i class="wb-ring"></i>' + ' ' + (opt.live || "分析中…") + '</span>' +
       '<button type="button" class="tai-mini tai-stop" title="停止生成">' + taiIco("bi-stop-fill") + '停止</button>' +
     '</div>' +
     '<div class="tai-md"></div>';

@@ -512,25 +512,14 @@
   border-color: rgba(240, 97, 109, .62);
   color: #ffb1b8;
 }
-/* 更新中：图标统一换成上面的纯 CSS 圆环（.v2-spin），避免旋转字体图标被裁剪 / 偏移；
-   如仍有地方沿用旧的 .bi.spin，改为旋转固定 1em 方盒的 .bi 元素本身而非 ::before 字形 */
+/* 更新中：图标统一用 ⭕ 圆环（.v2-spin / .wb-ring），避免旋转字体图标被裁剪 / 偏移 */
 .v2v-btn .bi.spin, .v2v-tab .bi.spin {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1em;
-  height: 1em;
-  line-height: 1;
-  vertical-align: 0;
-  animation: v2Spin 1s linear infinite;
+  display: inline-block; box-sizing: border-box;
+  width: 12px; height: 12px; vertical-align: -2px;
+  border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%;
+  animation: wbRingSpin .85s linear infinite;
 }
-.v2v-btn .bi.spin::before, .v2v-tab .bi.spin::before {
-  display: inline-block;
-  line-height: 1;
-  vertical-align: 0;
-  transform: none;
-  animation: none;
-}
+.v2v-btn .bi.spin::before, .v2v-tab .bi.spin::before { content: none !important; display: none !important; }
 @keyframes v2Spin { to { transform: rotate(360deg); } }
 .v2v-head-ops .v2v-btn.danger {
   background: linear-gradient(180deg, #e45763, #c33a4a);
@@ -1429,6 +1418,7 @@ html.theme-light .v2v-sel-opt > .bi { color: #12a37e; }
   line-height: 1.7;
 }
 .v2v-empty .bi { font-size: 30px; margin-bottom: 4px; color: #4e505a; }
+.v2v-empty .v2v-empty-spin { width: 30px; height: 30px; border-width: 3px; margin-bottom: 4px; color: #4e505a; }
 .v2v-empty b { font-size: 12.5px; font-weight: 600; color: #b9bac3; }
 .v2v-empty span { max-width: 420px; }
 .v2v-hint {
@@ -1694,7 +1684,7 @@ html.theme-light .v2-view select option { background: #fff; color: #1f2328; }
   box-shadow: inset 0 1px 4px rgba(15, 23, 42, .06);
 }
 :where(html.theme-light) .v2v-empty { background: #fbfcfd; border-color: #dfe2e8; color: #7b8089; }
-:where(html.theme-light) .v2v-empty .bi { color: #b3b8c0; }
+:where(html.theme-light) .v2v-empty .bi, :where(html.theme-light) .v2v-empty .v2v-empty-spin { color: #b3b8c0; }
 :where(html.theme-light) .v2v-empty b { color: #4b5058; }
 :where(html.theme-light) .v2v-hint { background: #eef6fd; border-color: #cfe4f7; color: #2a5f8a; }
 :where(html.theme-light) .v2v-hint strong { color: #134a6e; }

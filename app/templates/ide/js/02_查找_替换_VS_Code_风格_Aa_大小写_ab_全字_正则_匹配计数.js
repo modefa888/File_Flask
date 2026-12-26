@@ -801,7 +801,7 @@
   // 导致右键菜单点了别处也不消失；改在捕获阶段关闭即可覆盖所有点击。
   // 菜单自身 / 菜单栏的点击除外——它们各自的处理逻辑负责开合，避免误关破坏切换。
   document.addEventListener("click", (e) => {
-    if (e.target.closest && (e.target.closest("#menuDrop") || e.target.closest("#menubar"))) return;
+    if (e.target.closest && (e.target.closest("#menuDrop") || e.target.closest("#menubar") || e.target.closest("#sshTile"))) return;
     $("ctxMenu").style.display = "none"; closeDrop();
   }, true);
 
@@ -1353,7 +1353,9 @@
     // 自定义视图（后台任务 / 数据库浏览 / SSH 终端…）没有 CodeMirror：
     // 这时改用页面上鼠标选中的文字，"复制"在详情、日志、表格里同样可用
     const pageSel = cm ? "" : pageSelText();
-    const selText = hasSel ? cm.getSelection() : pageSel;
+    // SSH 终端用 xterm 画布渲染，选区不在 window.getSelection 里，走 tab.sshGetSel
+    const sshSel = (tab.isSshTerm && typeof tab.sshGetSel === "function") ? (tab.sshGetSel() || "") : "";
+    const selText = hasSel ? cm.getSelection() : (sshSel || pageSel);
     const isMd = ["md", "markdown"].includes(getExt(tab.name));
     const items = [];
     if (!ro) {
@@ -1367,6 +1369,11 @@
       items.push({ label: "粘贴", sc: "Ctrl+V",
         disabled: !cm && !(tab.isSshTerm && typeof tab.sshPasteFromClipboard === "function"),
         act: () => (tab.isSshTerm && typeof tab.sshPasteFromClipboard === "function") ? tab.sshPasteFromClipboard() : pasteIntoEditor(tab) });
+      // 选中英文 → 本地词库翻译（离线、不调 AI）
+      if (typeof ltHasEnglish === "function" && ltHasEnglish(selText)) {
+        items.push({ label: "本地翻译", icon: "bi-translate",
+          act: () => ltPopShow(selText, x, y) });
+      }
       items.push({ divider: true });
     } else if (selText) {
       items.push({ label: "复制", sc: "Ctrl+C", act: () => copyText(selText) });

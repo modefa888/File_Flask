@@ -675,7 +675,13 @@
   .ai-steps-head .tw { font-size: 10px; color: #7d7d7d; flex: none; }
   .ai-steps-head .ttl { color: #b9c6d4; flex: none; }
   .ai-steps-head .sum { color: #767676; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .ai-steps-head .spin { color: #7fb3e0; }
+  .ai-steps-head .spin {
+    color: #7fb3e0; box-sizing: border-box;
+    display: inline-block; width: 12px; height: 12px; vertical-align: -2px;
+    border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%;
+    animation: wbRingSpin .85s linear infinite;
+  }
+  .ai-steps-head .spin::before { content: none !important; display: none !important; }
   /* 步骤列表：最多显示约 10 条（≈40px/条 = 36 内容 + 4 gap），超出部分用自定义滚动条纵向查看，头部始终可见 */
   .ai-steps-body { display: flex; flex-direction: column; gap: 4px; padding: 2px 6px 6px;
     max-height: 380px; overflow-y: auto; overflow-x: hidden;
@@ -727,13 +733,18 @@
   .ai-todo-row .tx { min-width: 0; word-break: break-word; overflow-wrap: anywhere; }
   .ai-todo-row.in_progress { color: #cfe3f7; }
   .ai-todo-row.in_progress .ic { color: #7fb3e0; }
-  .ai-todo-row.in_progress .ic::before { display: inline-block; line-height: 1; animation: aiTodoSpin 1s linear infinite; }
+  .ai-todo-row.in_progress .ic::before {
+    content: "" !important; display: inline-block; box-sizing: border-box;
+    width: 12px; height: 12px; vertical-align: -2px;
+    border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%;
+    animation: wbRingSpin .85s linear infinite;
+  }
   .ai-todo-row.completed { color: #7d8a80; }
   .ai-todo-row.completed .ic { color: #7fd88f; }
   .ai-todo-row.completed .tx { text-decoration: line-through; text-decoration-color: #46564b; }
-  @keyframes aiTodoSpin { to { transform: rotate(360deg); } }
   /* 会话停止 / 结束（或回放历史）：进行中项切到暂停态，不再转圈，状态行用琥珀色提示 */
-  .ai-todo.paused .ai-todo-row.in_progress .ic { animation: none; color: #e2c08a; }
+  .ai-todo.paused .ai-todo-row.in_progress .ic { color: #e2c08a; }
+  .ai-todo.paused .ai-todo-row.in_progress .ic::before { animation: none; }
   .ai-todo-state.paused { color: #e2c08a; }
   /* 任务清单：悬浮固定在消息区底部（不随消息滚动，浮在内容之上） */
   .ai-msgs-wrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }

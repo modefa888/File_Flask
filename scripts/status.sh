@@ -3,11 +3,11 @@
 # File_Flask 项目运行状态检查脚本（Linux / macOS）
 #
 # 本机运行：
-#   bash status.sh
-#   INSTALL_DIR=/opt/file_flask bash status.sh
+#   bash scripts/status.sh
+#   INSTALL_DIR=/opt/file_flask bash scripts/status.sh
 #
 # 远程服务器一键检查：
-#   curl -fsSL --connect-timeout 10 --max-time 60 https://raw.githubusercontent.com/modefa888/File_Flask/main/status.sh | bash
+#   curl -fsSL --connect-timeout 10 --max-time 60 https://raw.githubusercontent.com/modefa888/File_Flask/main/scripts/status.sh | bash
 #   curl -fsSL .../status.sh | INSTALL_DIR=/opt/file_flask bash
 #
 # 检查内容：Python 环境 / 虚拟环境 / 核心依赖 / .env 配置 / 服务进程 /
@@ -24,11 +24,13 @@ c_fail() { printf '\033[1;31m[FAIL]\033[0m %s\n' "$*"; FAIL_N=$((FAIL_N+1)); }
 title()  { printf '\n\033[1;36m=== %s ===\033[0m\n' "$*"; }
 
 # ---------- 定位项目目录 ----------
-# 优先级：INSTALL_DIR > 脚本所在目录 > 当前工作目录
+# 优先级：INSTALL_DIR > 脚本所在目录（或其上一级 scripts/） > 当前工作目录
 if [ -n "${INSTALL_DIR:-}" ]; then
     PROJECT_DIR="$INSTALL_DIR"
 elif [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
     PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    # 脚本位于 scripts/ 子目录时，项目根目录是上一级
+    [ -f "$PROJECT_DIR/run.py" ] || PROJECT_DIR="$(cd "$PROJECT_DIR/.." && pwd)"
 else
     PROJECT_DIR="$PWD"
 fi

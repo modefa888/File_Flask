@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """由「可视化采集」生成 · 页面: https://www.sunnafh.com/vod/show/id/1"
 用法: pip install requests beautifulsoup4 && python scrape.py"""
-import csv, re, time
+import csv, os, re, time
 from urllib.parse import urljoin
 import requests
 from bs4 import BeautifulSoup
@@ -72,11 +72,12 @@ def main():
             break
         url = urljoin(url, nxt.get("href"))
         time.sleep(1)   # 礼貌间隔，按需调整
-    with open("scrape.csv", "w", newline="", encoding="utf-8-sig") as fh:
+    os.makedirs("data", exist_ok=True)
+    with open("data/scrape.csv", "w", newline="", encoding="utf-8-sig") as fh:
         w = csv.DictWriter(fh, fieldnames=list(all_rows[0].keys()) if all_rows else [])
         w.writeheader()
         w.writerows(all_rows)
-    print("完成：%d 行 → scrape.csv" % len(all_rows))
+    print("完成：%d 行 → data/scrape.csv" % len(all_rows))
 
 if __name__ == "__main__":
     main()

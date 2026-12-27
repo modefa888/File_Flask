@@ -3,14 +3,14 @@
 # File_Flask 一键启动脚本（Linux / macOS，不重装依赖、不更新代码）
 #
 # 用法：
-#   bash start.sh                    # 启动（已在运行则提示，不重复启动）
-#   bash start.sh restart            # 先停止再启动
-#   bash start.sh stop               # 停止服务
-#   bash start.sh --help             # 查看帮助
-#   INSTALL_DIR=/opt/file_flask bash start.sh
+#   bash scripts/start.sh                    # 启动（已在运行则提示，不重复启动）
+#   bash scripts/start.sh restart            # 先停止再启动
+#   bash scripts/start.sh stop               # 停止服务
+#   bash scripts/start.sh --help             # 查看帮助
+#   INSTALL_DIR=/opt/file_flask bash scripts/start.sh
 #
 # 远程服务器一键启动：
-#   curl -fsSL --connect-timeout 10 --max-time 60 https://raw.githubusercontent.com/modefa888/File_Flask/main/start.sh \
+#   curl -fsSL --connect-timeout 10 --max-time 60 https://raw.githubusercontent.com/modefa888/File_Flask/main/scripts/start.sh \
 #     | INSTALL_DIR=/opt/file_flask bash
 #
 # 环境变量：
@@ -32,7 +32,7 @@ show_help() {
 File_Flask 一键启动（仅启动服务，不安装依赖、不更新代码）
 
 用法:
-  bash start.sh [start|restart|stop|--help]
+  bash scripts/start.sh [start|restart|stop|--help]
 
 环境变量:
   INSTALL_DIR   项目目录，默认脚本所在目录
@@ -55,6 +55,8 @@ if [ -n "${INSTALL_DIR:-}" ]; then
     PROJECT_DIR="$INSTALL_DIR"
 elif [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
     PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    # 脚本位于 scripts/ 子目录时，项目根目录是上一级
+    [ -f "$PROJECT_DIR/run.py" ] || PROJECT_DIR="$(cd "$PROJECT_DIR/.." && pwd)"
 else
     PROJECT_DIR="$PWD"
 fi
@@ -269,13 +271,13 @@ if systemd_active || pid_running; then
         echo "   进程 PID: $(cat "$PID_FILE")"
     fi
     echo "   访问地址: http://${HOST}:${PORT}"
-    echo "   如需重启: bash start.sh restart"
+    echo "   如需重启: bash scripts/start.sh restart"
     exit 0
 fi
 if port_open; then
     warn "端口 $PORT 已被占用（服务可能由其他方式启动），本次不再重复启动"
     echo "   访问地址: http://${HOST}:${PORT}"
-    echo "   如需强制重启: bash start.sh restart"
+    echo "   如需强制重启: bash scripts/start.sh restart"
     exit 0
 fi
 
@@ -316,6 +318,6 @@ echo "   业务日志: $PROJECT_DIR/logs/app.log（全量）/ $PROJECT_DIR/logs/
 if systemd_active; then
     echo "   常用命令: systemctl status $SERVICE_NAME | restart $SERVICE_NAME | stop $SERVICE_NAME"
 else
-    echo "   停止服务: bash start.sh stop"
+    echo "   停止服务: bash scripts/start.sh stop"
 fi
 echo ""

@@ -2,18 +2,20 @@
 # ==============================================================================
 # File_Flask 一键安装并运行脚本 —— SQLite 版（Linux / macOS）
 #
+# 本文件为 install_sqlite.sh 的兼容入口（内容一致），保留旧的一键命令可用。
 # 使用 SQLite 内置数据库（data/storage/store.db），无需额外安装数据库服务。
+# 需要 MySQL 版本请使用 install_mysql.sh。
 #
 # 远程服务器一键安装并启动：
-#   curl -fsSL --connect-timeout 10 --max-time 60 https://raw.githubusercontent.com/modefa888/File_Flask/main/install_sqlite.sh | bash
+#   curl -fsSL --connect-timeout 10 --max-time 60 https://raw.githubusercontent.com/modefa888/File_Flask/main/scripts/install_sqlite.sh | bash
 #
 # 带参数示例：
-#   curl -fsSL --connect-timeout 10 --max-time 60 https://raw.githubusercontent.com/modefa888/File_Flask/main/install_sqlite.sh \
+#   curl -fsSL --connect-timeout 10 --max-time 60 https://raw.githubusercontent.com/modefa888/File_Flask/main/scripts/install_sqlite.sh \
 #     | PORT=8080 AUTH_PASSWORD='你的密码' INSTALL_DIR=/opt/file_flask bash
 #
 # 本机运行 / 查看帮助：
-#   bash install_sqlite.sh
-#   bash install_sqlite.sh --help
+#   bash scripts/install_sqlite.sh
+#   bash scripts/install_sqlite.sh --help
 #
 # 所有配置均可通过环境变量覆盖，重复执行会更新代码、保留 .env 与 data/ 数据。
 # 需要 MySQL 版本请使用 install_mysql.sh。
@@ -25,9 +27,9 @@ if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
 File_Flask 一键安装并运行 —— SQLite 版（无需数据库服务）
 
 用法:
-  curl -fsSL --connect-timeout 10 --max-time 60 https://raw.githubusercontent.com/modefa888/File_Flask/main/install_sqlite.sh | bash
+  curl -fsSL --connect-timeout 10 --max-time 60 https://raw.githubusercontent.com/modefa888/File_Flask/main/scripts/install_sqlite.sh | bash
   curl -fsSL .../install_sqlite.sh | PORT=8080 AUTH_PASSWORD='你的密码' bash
-  bash install_sqlite.sh
+  bash scripts/install_sqlite.sh
 
 环境变量:
   INSTALL_DIR          安装目录，默认 $HOME/file_flask

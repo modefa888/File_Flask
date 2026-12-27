@@ -238,10 +238,29 @@
   }
 
   /* ---------------- 遮挡层识别 ---------------- */
+  /* 已知的「正常弹层 / 主动全屏」：命中这些（或其内部）的遮挡不算异常，不做自动处理。
+     视频播放器的「充满页面（网页全屏）」与浏览器全屏 API 都是用户主动铺满视口，
+     若当成卡死的遮罩把 pointer-events 置 none，鼠标动不了会导致控制条（进度条/按钮）
+     因 idle 自动隐藏而再也唤不回来。 */
+  const DIALOG_SEL = [
+    ".modal-overlay.show", ".ide-modal", ".collab-overlay", ".collab-diff-overlay",
+    ".preview-overlay.show", ".cron-modal-overlay", ".scr-viewer", ".pkgmgr-mask",
+    ".dlc-mask.show", ".v2v-modal-ov", ".dbc-img-ov", ".ai-lb.open", ".shm-overlay",
+    ".cmdk-mask", "#qopen-mask.open", "#qopen", "#kbPanelMask", "#deskie", "#deskie-chat",
+    "#tbIpPop", ".ai-float", ".ck-panel", "#ctxMenu", ".ctx-menu", ".cselect-menu",
+    "[class*='-sel-menu']", ".cron-spec-pop", ".git-hover-card",
+    ".vpv-wrap.vpv-fillpage", ":fullscreen"
+  ].join(",");
+
+  function isDialogLayer(el) {
+    try { return !!(el && el.closest && el.closest(DIALOG_SEL)); } catch (_) { return false; }
+  }
+
   /* 从某点向上找：覆盖视口 60% 以上、仍接收指针事件的 position:fixed 层 */
   function fullscreenLayerAt(x, y) {
     try {
       let el = document.elementFromPoint(x, y);
+      if (isDialogLayer(el)) return null;
       const vw = innerWidth * innerHeight;
       if (!vw) return null;
       while (el && el !== document.body && el !== document.documentElement) {
@@ -299,6 +318,7 @@
     try {
       if (!el || !el.style) return false;
       if (isProtectedLayout(el)) return false;   // 正常布局容器不算遮挡层，禁止改它的 pointer-events
+      if (isDialogLayer(el)) return false;       // 正常弹层 / 主动全屏（如视频充满页面）绝不解除指针事件
       if (el.dataset && el.dataset.ideWdgNeutralized === "1") return false;
       if (el.dataset) el.dataset.ideWdgNeutralized = "1";
       el.style.setProperty("pointer-events", "none", "important");
@@ -310,20 +330,6 @@
       pushHistory("autofix", "自动解除遮挡", String(why || "") + "：" + desc(el), 0);
       return true;
     } catch (_) { return false; }
-  }
-
-  /* 已知的「正常弹层」：命中这些（或其内部）的遮挡不算异常，不做自动处理 */
-  const DIALOG_SEL = [
-    ".modal-overlay.show", ".ide-modal", ".collab-overlay", ".collab-diff-overlay",
-    ".preview-overlay.show", ".cron-modal-overlay", ".scr-viewer", ".pkgmgr-mask",
-    ".dlc-mask.show", ".v2v-modal-ov", ".dbc-img-ov", ".ai-lb.open", ".shm-overlay",
-    ".cmdk-mask", "#qopen-mask.open", "#qopen", "#kbPanelMask", "#deskie", "#deskie-chat",
-    "#tbIpPop", ".ai-float", ".ck-panel", "#ctxMenu", ".ctx-menu", ".cselect-menu",
-    "[class*='-sel-menu']", ".cron-spec-pop", ".git-hover-card"
-  ].join(",");
-
-  function isDialogLayer(el) {
-    try { return !!(el && el.closest && el.closest(DIALOG_SEL)); } catch (_) { return false; }
   }
 
   /* 元素在视口内、且未被祖先滚动容器裁剪掉的可见区域；完全不可见（被滚出 / 折叠）返回 null。

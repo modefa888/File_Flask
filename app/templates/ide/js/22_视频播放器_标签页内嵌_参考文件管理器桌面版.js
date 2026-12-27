@@ -98,7 +98,7 @@
           '<div class="vpv-info" style="display:none;"></div>' +
           '<div class="vpv-title"></div>' +
           '<button class="vpv-title-toggle" title="隐藏标题"><i class="bi bi-eye"></i></button>' +
-          '<video playsinline preload="metadata" src="' + streamUrl + '"></video>' +
+          '<video playsinline preload="metadata" draggable="false" src="' + streamUrl + '"></video>' +
           '<button class="vpv-center-btn" title="播放 (空格)"><i class="bi bi-play-fill"></i></button>' +
           '<div class="vpv-poster"' + (posterUrl ? ' style="background-image:url(\'' + posterUrl + '\')"' : '') + '>' +
             '<div class="vpv-name">' + _vpvEsc(name) + '</div>' +
@@ -194,6 +194,26 @@
     if (_vpvStore.titleHidden) applyTitleVis(true);
     const $ = sel => host.querySelector(sel);
 
+    /* ---------- 控制条自动唤醒 / 隐藏：播放中鼠标静止 2.5s 淡出 ----------
+       放在各交互绑定之前，保证点击、拖拽、进度条操作都能随时唤醒控制条；
+       指针按下期间 / 进度条拖拽中 / 倍速或缓存面板打开时绝不隐藏，
+       否则控制条变成 pointer-events:none 后点击会穿透到 video，看起来像「按钮卡掉」。 */
+    let idleTimer = null;
+    let pointerActive = false;
+    const wake = () => {
+      stage.classList.remove("idle");
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        if (pointerActive || host.querySelector(".vpv-progress.dragging")) return;
+        if (!video.paused && !host.querySelector(".vpv-speed.open") && !host.querySelector(".vpv-netspeed-wrap.open")) {
+          stage.classList.add("idle");
+        }
+      }, 2500);
+    };
+    stage.addEventListener("mousemove", wake);
+    stage.addEventListener("pointerdown", () => { pointerActive = true; wake(); }, true);
+    video.addEventListener("pause", () => stage.classList.remove("idle"));
+
     /* ---------- 提示气泡（倍速/模式/旋转等操作反馈，1.6s 后淡出） ---------- */
     let tipTimer = null;
     const showTip = (text, icon) => {
@@ -259,10 +279,28 @@
       stage.classList.toggle("paused", paused);
       centerBtn.title = paused ? "播放 (空格)" : "暂停 (空格)";
     };
-    const togglePlay = () => { if (video.paused) video.play().catch(() => {}); else video.pause(); };
+    // 连点冷却：避免连续快速点击造成 play()/pause() Promise 竞态、状态错乱
+    let lastToggleAt = 0;
+    const togglePlay = () => {
+      const now = Date.now();
+      if (now - lastToggleAt < 160) return;
+      lastToggleAt = now;
+      if (video.paused) video.play().catch(() => {}); else video.pause();
+    };
+    let videoDown = null;
+    video.addEventListener("pointerdown", e => { videoDown = { x: e.clientX, y: e.clientY }; });
     playBtn.addEventListener("click", togglePlay);
     centerBtn.addEventListener("click", togglePlay);   // 与点画面同效；冒泡到 document 顺便关掉倍速菜单
-    video.addEventListener("click", togglePlay);
+    video.addEventListener("click", e => {
+      // 拖拽（如试图选中文字）松手也会派发 click，位移较大时不当成「点画面播放/暂停」
+      if (videoDown) {
+        const moved = Math.hypot(e.clientX - videoDown.x, e.clientY - videoDown.y);
+        videoDown = null;
+        if (moved > 6) return;
+      }
+      wake();
+      togglePlay();
+    });
     video.addEventListener("dblclick", () => $(".vpv-full").click());
     video.addEventListener("play", setPlayIcon);
     video.addEventListener("pause", setPlayIcon);
@@ -301,7 +339,7 @@
     video.addEventListener("progress", updateProgress);
     video.addEventListener("loadedmetadata", updateProgress);
 
-    let dragging = false;
+    let dragging = false, dragPointerId = null;
     const seekTo = clientX => {
       const dur = transMode ? transDur : video.duration;
       if (!isFinite(dur) || !dur) return;
@@ -316,15 +354,43 @@
       video.currentTime = target;
       updateProgress();
     };
+    const endSeek = () => {
+      if (!dragging) return;
+      dragging = false;
+      progress.classList.remove("dragging");
+      if (dragPointerId != null) {
+        try { progress.releasePointerCapture(dragPointerId); } catch (err) { /* ignore */ }
+        dragPointerId = null;
+      }
+      wake();
+    };
     progress.addEventListener("pointerdown", e => {
       dragging = true;
+      dragPointerId = e.pointerId;
       progress.classList.add("dragging");
+      wake();
       try { progress.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
       seekTo(e.clientX);
+      e.preventDefault();   // 阻止原生选区 / 拖拽抢占指针
     });
     progress.addEventListener("pointermove", e => { if (dragging) seekTo(e.clientX); });
-    progress.addEventListener("pointerup", () => { dragging = false; progress.classList.remove("dragging"); });
-    progress.addEventListener("pointercancel", () => { dragging = false; progress.classList.remove("dragging"); });
+    progress.addEventListener("pointerup", endSeek);
+    progress.addEventListener("pointercancel", endSeek);
+    progress.addEventListener("lostpointercapture", endSeek);
+    // 指针在窗口外松开 / 窗口失焦时兜底复位，防止 dragging 卡住导致进度条乱跳
+    const onGlobalPointerEnd = () => {
+      pointerActive = false;
+      endSeek();
+      wake();
+    };
+    window.addEventListener("pointerup", onGlobalPointerEnd);
+    window.addEventListener("pointercancel", onGlobalPointerEnd);
+    window.addEventListener("blur", onGlobalPointerEnd);
+    _vpvCleanups.push(() => {
+      window.removeEventListener("pointerup", onGlobalPointerEnd);
+      window.removeEventListener("pointercancel", onGlobalPointerEnd);
+      window.removeEventListener("blur", onGlobalPointerEnd);
+    });
 
     /* ---------- 音量（音量 / 静音状态持久化，下次打开沿用） ---------- */
     const muteBtn = $(".vpv-mute"), volRange = $(".vpv-vol-range");
@@ -538,26 +604,14 @@
       document.documentElement.classList.remove("vpv-fillpage-lock");   // 换视频/关标签时不能把页面锁死
     });
 
-    /* ---------- 控制条自动隐藏：播放中鼠标静止 2.5s 淡出 ---------- */
-    let idleTimer = null;
-    const wake = () => {
-      stage.classList.remove("idle");
-      clearTimeout(idleTimer);
-      idleTimer = setTimeout(() => {
-        // 倍速菜单 / 缓存面板打开时不能隐藏控制条，否则面板会跟着消失
-        if (!video.paused && !speedWrap.classList.contains("open") && !netWrap.classList.contains("open")) {
-          stage.classList.add("idle");
-        }
-      }, 2500);
-    };
-    stage.addEventListener("mousemove", wake);
+    /* ---------- 控制条移出隐藏：指针按下 / 拖拽中 / 菜单开着时保持显示 ---------- */
     stage.addEventListener("mouseleave", () => {
+      if (pointerActive || dragging || host.querySelector(".vpv-progress.dragging")) return;
       // 缓存面板 / 倍速菜单开着时移出鼠标也不隐藏，否则用户点「保存」前面板就没了
       if (!video.paused && !speedWrap.classList.contains("open") && !netWrap.classList.contains("open")) {
         stage.classList.add("idle");
       }
     });
-    video.addEventListener("pause", () => stage.classList.remove("idle"));
     wake();
 
     /* ---------- 键盘：空格 / M / F / ←→（仅当前标签可见时接管） ---------- */

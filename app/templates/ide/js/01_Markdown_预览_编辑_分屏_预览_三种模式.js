@@ -1234,19 +1234,29 @@
     bcPopOpen(bc);
   });
   function updateStatus() {
+    const posEl = $("sbPos"), langEl = $("sbLang");
     if (!active || !active.cm) {
-      $("sbPos").textContent = "行 1, 列 1"; $("sbLang").textContent = "纯文本"; return;
+      if (posEl && posEl.textContent !== "行 1, 列 1") posEl.textContent = "行 1, 列 1";
+      if (langEl && langEl.textContent !== "纯文本") langEl.textContent = "纯文本";
+      return;
     }
     const c = active.cm.getCursor();
-    $("sbPos").textContent = "行 " + (c.line + 1) + ", 列 " + (c.ch + 1);
+    const posTxt = "行 " + (c.line + 1) + ", 列 " + (c.ch + 1);
     const ext = getExt(active.name);
     const names = { js: "JavaScript", py: "Python", html: "HTML", htm: "HTML", css: "CSS", scss: "SCSS", json: "JSON", md: "Markdown", xml: "XML", c: "C", cpp: "C/C++", h: "C/C++", java: "Java", go: "Go", rs: "Rust", php: "PHP", rb: "Ruby", sh: "Shell", yml: "YAML", sql: "SQL", lua: "Lua" };
     // 插件内容文档（IDE.editors.open 的 content 模式）自带语言标签，优先显示
-    $("sbLang").textContent = active.langLabel || names[ext] || (ext ? ext.toUpperCase() : "纯文本");
+    const langTxt = active.langLabel || names[ext] || (ext ? ext.toUpperCase() : "纯文本");
+    // 只在文本真的变化时才写 DOM（切标签时两个标签的「行 1, 列 1」等经常相同）
+    if (posEl && posEl.textContent !== posTxt) posEl.textContent = posTxt;
+    if (langEl && langEl.textContent !== langTxt) langEl.textContent = langTxt;
   }
   function refreshTreeDirty() {
+    // 没有任何脏标签时只需一次查询确认树上也没有残留 dirty 标记，干净工作区不再遍历整棵树
+    const dirtyPaths = new Set();
+    tabs.forEach(t => { if (t && t.dirty && t.path) dirtyPaths.add(t.path); });
+    if (!dirtyPaths.size && !document.querySelector(".tree-row.dirty")) return;
     document.querySelectorAll(".tree-row").forEach(r => {
-      const t = findTab(r.dataset.path);
-      r.classList.toggle("dirty", !!(t && t.dirty));
+      const want = dirtyPaths.has(r.dataset.path);
+      if (r.classList.contains("dirty") !== want) r.classList.toggle("dirty", want);
     });
   }

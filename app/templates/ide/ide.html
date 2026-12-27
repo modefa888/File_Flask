@@ -301,6 +301,8 @@ try { if (localStorage.getItem('ide.sidebar.collapsed') === '1') document.docume
 <script>window.__collabUser = {{ (collab_user or '')|tojson }};</script>
 {# 应用版本号：来自 app/config.py 的 APP_VERSION，「帮助 → 关于」里展示 #}
 <script>window.__appVersion = {{ (app_version or '')|tojson }};</script>
+{# 前端资源指纹：看门狗用它跟 /api/ide/rev 比对，标签页脚本过期时提示刷新（修复要刷新才生效） #}
+<script>window.__ideRev = {{ (ide_rev or '')|tojson }};</script>
 <script>
 {% include 'ide/js/24_敏感字段传输加密.js' %}
 </script>

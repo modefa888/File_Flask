@@ -187,12 +187,17 @@
 
     function _positionTopRight() {
       if (!_topRight) return;
+      // 没有任何可见协作元素（图例 / 按钮都没 .on）时容器本身不可见，不必读取布局定位：
+      // 否则每次切标签（activeTabChanged → _syncFab）都会强制同步布局
+      if (!_topRight.querySelector(".on")) return;
       const area = document.querySelector(".editorarea");
       if (!area) return;
       const r = area.getBoundingClientRect();
       if (!r.width) return;
-      _topRight.style.top = Math.round(r.top + 46) + "px";
-      _topRight.style.right = Math.round(Math.max(10, window.innerWidth - r.right + 14)) + "px";
+      const top = Math.round(r.top + 46) + "px";
+      const right = Math.round(Math.max(10, window.innerWidth - r.right + 14)) + "px";
+      if (_topRight.style.top !== top) _topRight.style.top = top;
+      if (_topRight.style.right !== right) _topRight.style.right = right;
     }
 
     /* 当前活动文件在协作中、且已在编辑区打开时显示右上角的图例与按钮 */

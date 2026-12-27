@@ -100,6 +100,51 @@ def collab_entry():
                         collab_user=current_username())
 
 
+# IDE 前端资源指纹（ide.html / partials / js / css 的 mtime+size 哈希，5 秒缓存）：
+# 注入到页面 window.__ideRev，供看门狗判断「这个标签页跑的是不是最新脚本」——
+# 用户常把旧标签页一直开着，修复后的脚本只有刷新才会生效；发现不一致时右下角提示刷新。
+_IDE_REV_CACHE = {"at": 0.0, "rev": ""}
+
+
+def _ide_asset_rev():
+    import hashlib
+    import os
+    now = time.time()
+    if _IDE_REV_CACHE["rev"] and now - _IDE_REV_CACHE["at"] < 5:
+        return _IDE_REV_CACHE["rev"]
+    root = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+                        "templates", "ide")
+    h = hashlib.md5()
+    try:
+        for sub in ("", "partials", "js", "css"):
+            d = os.path.join(root, sub) if sub else root
+            if not os.path.isdir(d):
+                continue
+            for name in sorted(os.listdir(d)):
+                if sub == "" and not name.endswith(".html"):
+                    continue
+                if sub and not name.endswith((".js", ".css", ".html")):
+                    continue
+                try:
+                    st = os.stat(os.path.join(d, name))
+                    h.update(("%s/%s:%d:%d;" % (sub, name, int(st.st_mtime), st.st_size)).encode("utf-8"))
+                except OSError:
+                    pass
+    except Exception:
+        pass
+    rev = h.hexdigest()[:10]
+    _IDE_REV_CACHE.update(at=now, rev=rev)
+    return rev
+
+
+@bp.route("/api/ide/rev")
+def ide_rev():
+    """当前 IDE 前端资源指纹（看门狗每 30 秒比对一次，发现新版本提示刷新）。"""
+    resp = jsonify({"rev": _ide_asset_rev()})
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
 # 在线项目开发（类 VSCode）页面：访问 /ide?path=<文件夹绝对路径> —— 仅管理员
 @bp.route("/ide")
 def ide_entry():
@@ -112,10 +157,12 @@ def ide_entry():
     _log.info("GET /ide path=%s", request.args.get("path", ""))
     # 注入传输加密公钥：前端提交 Token / API Key 前用它加密（见 services/common/transport.py）；
     # 同时注入登录用户名，协作编辑用做固定昵称（不能再随机生成）；
-    # app_version 供「帮助 → 关于」显示版本号（app/config.py 的 APP_VERSION）
+    # app_version 供「帮助 → 关于」显示版本号（app/config.py 的 APP_VERSION）；
+    # ide_rev 是前端资源指纹，看门狗据此判断脚本是否过期
     return _render_page("ide/ide.html", tp_pub=transport.public_key_payload(),
                         collab_user=current_username(),
-                        app_version=config.APP_VERSION)
+                        app_version=config.APP_VERSION,
+                        ide_rev=_ide_asset_rev())
 
 
 # 前端诊断上报（见 ide/js/00_preamble.js 的 initDiagReporter）：

@@ -144,11 +144,23 @@
     let down = null;
     document.addEventListener("pointerdown", function (e) {
       try {
+        if (down && down.timer) { try { clearTimeout(down.timer); } catch (_) {} }
         const t = e.target;
         const hit = t && t.closest ? t.closest(".tab, #tbNavBack, #tbNavFwd") : null;
         if (hit) {
           down = { x: e.clientX, y: e.clientY, kind: hit.id || "tab", cls: desc(hit),
                    seq: window.__ideNavSeq || 0 };
+          // pointerdown 后浏览器应派发 click；500ms 内连 click 都没收到 → 事件被吞了
+          // （按下瞬间节点被替换 / 拖拽态卡住 / 指针捕获被别的元素占着），单独上报
+          const rec = down;
+          rec.timer = setTimeout(function () {
+            if (down !== rec) return;
+            send("noclick", {
+              on: rec.cls, x: Math.round(rec.x), y: Math.round(rec.y),
+              top: desc(document.elementFromPoint(rec.x, rec.y)),
+              active: window.__ideLastActive || "",
+            });
+          }, 500);
           return;
         }
         down = null;
@@ -173,9 +185,15 @@
     document.addEventListener("click", function (e) {
       const d = down; down = null;
       if (!d) return;
+      if (d.timer) { try { clearTimeout(d.timer); } catch (_) {} }
       try { if (e.target && e.target.closest && e.target.closest(".t-close")) return; } catch (_) {}
-      setTimeout(function () {
+      const checkDead = function (attempt) {
         if ((window.__ideNavSeq || 0) !== d.seq) return;   // 激活标签变了 → 正常
+        // 点击目标还在切换冷却队列里（慢设备上冷却可达数百毫秒）：再等一轮，别误报
+        if (window.__ideSwitchPending && (attempt || 0) < 3) {
+          setTimeout(function () { checkDead((attempt || 0) + 1); }, 700);
+          return;
+        }
         const top = document.elementFromPoint(d.x, d.y);
         send("deadclick", {
           touched: d.cls, x: Math.round(d.x), y: Math.round(d.y),
@@ -187,7 +205,8 @@
           navFwdDisabled: !!($("tbNavFwd") && $("tbNavFwd").disabled),
           restoring: !!window.__ideRestoringSession,
         });
-      }, 600);
+      };
+      setTimeout(function () { checkDead(0); }, 600);
     }, true);
   })();
 
@@ -1905,13 +1924,30 @@
     return { error: msg, code: code, hint: hint, detail: detail };
   }
 
-  // 多次延迟重绘：字体/CSS 延迟就绪或容器刚显示时，避免编辑器空白或行号错位
+  // 多次延迟重绘：字体/CSS 延迟就绪或容器刚显示时，避免编辑器空白或行号错位。
+  // 快速来回切换时每个标签会反复排队刷新：这里按标签合并（新一轮取消上一轮未执行的定时器），
+  // 并在切换离开 / 关闭时取消，避免对已隐藏或已销毁的编辑器做无谓的 refresh。
+  function cancelRefresh(tab) {
+    const p = tab && tab._refreshPending;
+    if (!p) return;
+    tab._refreshPending = null;
+    if (p.raf) { try { cancelAnimationFrame(p.raf); } catch (_) {} p.raf = 0; }
+    if (p.t300) { clearTimeout(p.t300); p.t300 = 0; }
+  }
   function scheduleRefresh(tab) {
     if (!tab || !tab.cm) return;
-    const doIt = () => { if (tab.cm) tab.cm.refresh(); };
-    requestAnimationFrame(doIt);
-    setTimeout(doIt, 60);
-    setTimeout(doIt, 300);
+    cancelRefresh(tab);
+    const p = { raf: 0, t300: 0 };
+    tab._refreshPending = p;
+    const fire = () => {
+      if (tab._refreshPending !== p || !tab.cm) return;
+      try { tab.cm.refresh(); } catch (_) {}
+    };
+    const done = () => {
+      if (!p.raf && !p.t300 && tab._refreshPending === p) tab._refreshPending = null;
+    };
+    p.raf = requestAnimationFrame(() => { p.raf = 0; fire(); done(); });
+    p.t300 = setTimeout(() => { p.t300 = 0; fire(); done(); }, 300);
   }
 
   function fmtSize(n) {
@@ -2643,19 +2679,68 @@
      问题：反复快速点标签栏里的两个标签（或右上角 ← →）时，每次点击都会完整执行一遍
      activate：mountHost / 切类 / CodeMirror refresh / 文件树 revealInTree / 各插件 onActivate…
      极短时间叠加大量重活容易让主线程忙不过来，表现为网页卡死。
-     做法：相邻两次「用户主动切换」至少间隔 TAB_SWITCH_MIN_MS；
-     冷却期内的多次点击合并成一个待切目标（只保留最后一次），冷却结束只切一次，
-     既限制频率又不丢最后一次点击。对正常操作（间隔 >150ms）完全无感。
+     做法：相邻两次「用户主动切换」至少间隔一个冷却时间；冷却期内的多次点击合并成一个
+     待切目标（只保留最后一次），冷却结束只切一次，既限制频率又不丢最后一次点击。
+     冷却时间按上一次切换的实测耗时（量到下一帧绘制完成）自适应：
+     慢机器上切换本身要花上百毫秒时，自动拉长间隔，给浏览器留出处理输入 / 绘制的时间，
+     避免连续点击把主线程占满。对正常操作（间隔 >150ms 且切换很快）完全无感。
      程序内部调用 activate（打开文件、恢复会话、关闭兜底等）不受此限制。 */
   const TAB_SWITCH_MIN_MS = 150;
+  const TAB_SWITCH_MAX_MS = 600;
   let lastUserSwitchAt = 0;
+  let lastSwitchCostMs = 0;
   let pendingSwitchTab = null;
   let pendingSwitchTimer = 0;
 
+  function switchNowMs() {
+    try { return (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now(); }
+    catch (_) { return Date.now(); }
+  }
+  function userSwitchCooldown() {
+    // 约 2.5 倍于上次切换的实测耗时：连续点击时主线程占用不超过一半左右，
+    // 剩余时间给点击响应与画面绘制（正常机器上切换很快，150ms 下限主导，基本无感）
+    return Math.min(TAB_SWITCH_MAX_MS,
+      Math.max(TAB_SWITCH_MIN_MS, Math.round(lastSwitchCostMs * 2.5)));
+  }
+  /* 切换耗时的实测：不只看 activate 同步返回的时间，而是量到「下一帧绘制完成」——
+     资源管理器高亮、CodeMirror 延迟 refresh、布局重算等都在切完后才发生，只量同步部分会低估 */
+  let switchCostSeq = 0;
+  function scheduleSwitchCostProbe(startAt) {
+    const seq = ++switchCostSeq;
+    const finish = () => {
+      if (seq !== switchCostSeq) return;       // 期间已发生更新的切换，本次测量作废
+      if (document.hidden) return;
+      const wall = Math.max(0, switchNowMs() - startAt);
+      lastSwitchCostMs = Math.max(0, wall - 16);   // 扣掉正常的一帧间隔
+    };
+    try {
+      requestAnimationFrame(function () {
+        setTimeout(finish, 0);
+      });
+    } catch (_) { finish(); }
+  }
+
   function doUserSwitch(tab) {
     if (!tab) return;
-    activate(tab);
-    lastUserSwitchAt = Date.now();
+    // 目标已经是当前激活标签：没有可见变化，跳过节流冷却后的整套 activate
+    //（否则快速来回点时会出现「冷却结束又重激活一次当前标签」的白干）
+    if (active === tab) {
+      pendingSwitchTab = null;
+      window.__ideSwitchPending = false;
+      window.__ideNavSeq = (window.__ideNavSeq || 0) + 1;   // 点击已受理（停留在当前标签），避免被点击探针误判为 deadclick
+      if (typeof tab.onUserClick === "function") {
+        try { tab.onUserClick(); } catch (_) {}
+      }
+      return;
+    }
+    const t0 = switchNowMs();
+    try { activate(tab); }
+    finally {
+      lastSwitchCostMs = Math.max(0, switchNowMs() - t0);
+      lastUserSwitchAt = Date.now();
+      window.__ideSwitchPending = false;
+    }
+    scheduleSwitchCostProbe(t0);
     // 「仅用户点击标签才执行」的钩子（SSH 占位标签靠它建连）；
     // 注意：不能在 activate 通用钩子 onActivate 里做，会话恢复 / 兜底激活不该建连
     if (typeof tab.onUserClick === "function") {
@@ -2666,47 +2751,101 @@
   function requestUserSwitch(tab) {
     if (!tab) return;
     if (tabs.indexOf(tab) < 0) return;
-    const now = Date.now();
-    const gap = now - lastUserSwitchAt;
-    if (gap >= TAB_SWITCH_MIN_MS) {
+    // 点击当前已激活标签：没有可见变化，直接受理（取消尚未执行的其它切换目标），
+    // 不进入冷却排队，也不重复执行整套 activate
+    if (tab === active) {
       if (pendingSwitchTimer) { clearTimeout(pendingSwitchTimer); pendingSwitchTimer = 0; }
       pendingSwitchTab = null;
+      window.__ideSwitchPending = false;
+      window.__ideNavSeq = (window.__ideNavSeq || 0) + 1;
+      if (typeof tab.onUserClick === "function") {
+        try { tab.onUserClick(); } catch (_) {}
+      }
+      return;
+    }
+    const now = Date.now();
+    const cooldown = userSwitchCooldown();
+    const gap = now - lastUserSwitchAt;
+    if (gap >= cooldown) {
+      if (pendingSwitchTimer) { clearTimeout(pendingSwitchTimer); pendingSwitchTimer = 0; }
+      pendingSwitchTab = null;
+      window.__ideSwitchPending = false;
       doUserSwitch(tab);
       return;
     }
     // 冷却期内：只记住最后一个目标，冷却结束后统一切一次
     pendingSwitchTab = tab;
     if (pendingSwitchTimer) return;
+    window.__ideSwitchPending = true;   // 供点击探测判断「切换还在冷却队列里」，避免慢设备上误报 deadclick
     pendingSwitchTimer = setTimeout(function () {
       pendingSwitchTimer = 0;
       const t = pendingSwitchTab;
       pendingSwitchTab = null;
-      if (!t || tabs.indexOf(t) < 0) return;   // 期间目标标签已被关闭
+      if (!t || tabs.indexOf(t) < 0) { window.__ideSwitchPending = false; return; }   // 期间目标标签已被关闭
       doUserSwitch(t);
-    }, Math.max(0, TAB_SWITCH_MIN_MS - gap));
+    }, Math.max(0, cooldown - gap));
   }
   // 供 14_ 的导航箭头（← →）复用同一节流入口
   window.__ideRequestUserSwitch = requestUserSwitch;
 
+  // 每一步单独兜底：某个子系统（树高亮 / 查找面板 / 插件钩子…）抛错不能中断切换，
+  // 否则「点了标签/箭头没反应」会一直持续下去，整页看起来像卡死。
+  function activateStep(tag, fn) {
+    try { return fn(); } catch (e) {
+      try { if (window.__ideDiag) window.__ideDiag("activate", {
+        step: tag, err: String((e && e.message) || e).slice(0, 200),
+        stack: e && e.stack ? String(e.stack).split("\n").slice(0, 4).join(" | ").slice(0, 700) : "",
+        active: window.__ideLastActive || "",
+      }); } catch (_) {}
+    }
+  }
+
+  /* 切换后的「非立刻可见」刷新合并：树高亮 / 树脏标 / 查找结果 / 侧栏标记等
+     放到下一轮事件循环统一执行，期间又切换了就直接跳过（交给最后一次切换的任务）。
+     这样快速来回点时，点击处理本身只做「显示哪个编辑器」这件必须同步完成的事。 */
+  let postActivateTimer = 0;
+  let postActivateTab = null;
+  function schedulePostActivate(tab) {
+    postActivateTab = tab;
+    if (postActivateTimer) return;
+    postActivateTimer = setTimeout(function () {
+      postActivateTimer = 0;
+      const t = postActivateTab;
+      postActivateTab = null;
+      if (!t || active !== t) return;
+      const step = activateStep;
+      step("dirty", () => refreshTreeDirty());
+      step("ff", () => ffOnTabChange());
+      step("reveal", () => revealInTree(t.path));   // 树列表跟随当前打开的文件高亮
+      step("dbc", () => { if (typeof dbcSyncOpenMarks === "function") dbcSyncOpenMarks(); });   // 数据库侧栏高亮跟随当前标签
+      step("api", () => { if (typeof apiSyncOpenMarks === "function") apiSyncOpenMarks(); });   // API 调试侧栏高亮跟随当前标签
+      step("fm", () => { if (typeof fmSyncOpenMarks === "function") fmSyncOpenMarks(); });      // 文件夹管理器侧栏高亮跟随当前标签
+      step("ssh", () => { if (typeof sshSyncOpenMarks === "function") sshSyncOpenMarks(); });   // SSH 终端侧栏高亮跟随当前标签
+    }, 0);
+  }
+
+  /* 浏览器标签页标题同步合并：document.title 赋值会触发一次样式/文本更新，
+     在节点多 + 慢设备上开销明显；快速来回切时没必要每个中间标签都改一次标题，
+     停止切换 100ms 后再按最终激活标签更新一次。 */
+  let docTitleTimer = 0;
+  function scheduleDocTitleSync() {
+    if (docTitleTimer) clearTimeout(docTitleTimer);
+    docTitleTimer = setTimeout(function () {
+      docTitleTimer = 0;
+      activateStep("title", () => syncDocTitle());
+    }, 100);
+  }
+
   function activate(tab) {
     if (!tab) return;
     try { window.__ideLastActive = (tab.name || "") + " | " + (tab.path || ""); } catch (_) {}
-    // 每一步单独兜底：某个子系统（树高亮 / 查找面板 / 插件钩子…）抛错不能中断切换，
-    // 否则「点了标签/箭头没反应」会一直持续下去，整页看起来像卡死。
-    const step = (tag, fn) => {
-      try { return fn(); } catch (e) {
-        try { if (window.__ideDiag) window.__ideDiag("activate", {
-          step: tag, err: String((e && e.message) || e).slice(0, 200),
-          stack: e && e.stack ? String(e.stack).split("\n").slice(0, 4).join(" | ").slice(0, 700) : "",
-          active: window.__ideLastActive || "",
-        }); } catch (_) {}
-      }
-    };
+    const step = activateStep;
     step("mountHost", () => mountHost(tab));   // 编辑器容器必须先在所属组里，切换才会真正显示内容
     step("tabClass", () => tabs.forEach(t => {
       if (t === tab || t.group !== tab.group) return;
       if (t.host) t.host.classList.remove("active");
       if (t.el) t.el.classList.remove("active");
+      cancelRefresh(t);   // 已隐藏的标签不再排队 CodeMirror refresh
     }));
     step("showHost", () => { if (tab.host) tab.host.classList.add("active"); if (tab.el) tab.el.classList.add("active"); });
     active = tab; curGroup = tab.group; groupActive.set(tab.group, tab);
@@ -2722,24 +2861,18 @@
       else renderBreadcrumbs(tab.displayPath || tab.path);
     });
     step("status", () => updateStatus());
-    step("dirty", () => refreshTreeDirty());
-    step("ff", () => ffOnTabChange());
-    step("reveal", () => revealInTree(tab.path));   // 树列表跟随当前打开的文件高亮
     step("scrollTab", () => scrollTabIntoView(tab));
     step("saveSession", () => scheduleSessionSaveTabs());
     // 广播「当前标签已切换」给插件（状态栏自定义项、面板等据此刷新）
     step("emit", () => ideEmit("activeTabChanged", {
       path: tab.path, name: tab.name, group: tab.group, pluginView: !!tab.pluginView
     }));
-    step("dbc", () => { if (typeof dbcSyncOpenMarks === "function") dbcSyncOpenMarks(); });   // 数据库侧栏高亮跟随当前标签
-    step("api", () => { if (typeof apiSyncOpenMarks === "function") apiSyncOpenMarks(); });   // API 调试侧栏高亮跟随当前标签
-    step("fm", () => { if (typeof fmSyncOpenMarks === "function") fmSyncOpenMarks(); });      // 文件夹管理器侧栏高亮跟随当前标签
     step("onActivate", () => { if (active && typeof active.onActivate === "function") active.onActivate(); });
-    step("ssh", () => { if (typeof sshSyncOpenMarks === "function") sshSyncOpenMarks(); });   // SSH 终端侧栏高亮跟随当前标签
     step("runner", () => { if (typeof runnerViewOnActivate === "function") runnerViewOnActivate(); });
     step("fmActivate", () => { if (active && typeof active.onFmActivate === "function") active.onFmActivate(); });
     step("navSync", () => { if (typeof window.__ideNavSync === "function") window.__ideNavSync(); });  // 校准 ← → 可用状态
-    step("title", () => syncDocTitle());   // 浏览器标签页标题跟随当前标签名
+    schedulePostActivate(tab);   // 树高亮 / 树脏标 / 查找面板 / 侧栏高亮：合并到下一轮事件循环
+    scheduleDocTitleSync();      // 浏览器标签页标题：合并防抖
   }
   async function closeTab(tab) {
     const i = tabs.indexOf(tab);
@@ -2752,6 +2885,7 @@
       if (ok === false) return;
     }
     const g = tab.group;
+    cancelRefresh(tab);
     tab.host.remove(); tabs.splice(i, 1);
     renderTabsAll();
     if (active === tab || groupActive.get(g) === tab) {

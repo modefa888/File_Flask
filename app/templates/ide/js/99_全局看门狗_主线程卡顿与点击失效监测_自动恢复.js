@@ -10,6 +10,14 @@
      3) 不可见全屏 fixed 层挡住点击 / 鼠标松开后残留拖拽态：
         每 2 秒自检，持续命中则自动让出点击（pointer-events:none，不删 DOM）
         或清理残留的 resizing-x / resizing-y / .dragging 状态。
+     4) 主线程活着但界面点不动（“页面卡住、请求还在继续”）：
+        - 关键位置（标签 / 箭头 / 编辑区 / 标题栏 / 文件树）被非弹窗浮层盖住 → 2 个周期后
+          自动让该层不再拦截点击，并上报挡住它的是什么（blocker）；
+        - 主容器被设成 pointer-events:none → 立即改回 auto 并上报；
+        - 总有用户点击但 requestAnimationFrame 停摆（渲染/合成卡住，定时器仍正常）→
+          判定 jank，上报并尝试恢复；
+        - 页面加载后上报一次 boot（脚本指纹 / 规模），每 30 秒比对 /api/ide/rev：
+          发现标签页脚本落后于服务端 → 右下角提示「刷新页面」（旧标签页不刷新，修复不生效）。
    兜底入口：
      - 连续按两次 Esc：立即执行一次强制恢复（不打断正在编辑的内容）。
      - 右下角悬浮提示条「恢复响应 / 刷新页面」：自动恢复后仍无响应时出现。
@@ -37,8 +45,26 @@
     pointerDown: false,
     blockedStreak: 0,
     blockedKey: "",
+    lastRafAt: Date.now(),      // 最近一次 requestAnimationFrame 回调时间（判断“画面是否还在出帧”）
+    jankStreak: 0,
+    jankCount: 0,
+    lastPointerAt: 0,           // 最近一次用户指针按下时间（避免窗口被遮挡时 rAF 停摆误报）
+    spotKey: "",
+    spotStreak: 0,
+    revShown: false,
   };
   window.__ideWatchdog = W;
+
+  // 出帧探针：主线程被阻塞时 rAF 和 setInterval 都会停；但「主线程活着、渲染/合成卡住」
+  // 时 setInterval 照常触发、rAF 却停摆 —— 这正是「页面卡住但请求继续」的特征
+  (function rafProbe() {
+    try {
+      requestAnimationFrame(function () {
+        W.lastRafAt = Date.now();
+        rafProbe();
+      });
+    } catch (_) {}
+  })();
 
   function report(kind, obj) {
     try { if (typeof window.__ideDiag === "function") window.__ideDiag(kind, obj); } catch (_) {}
@@ -195,9 +221,21 @@
     } catch (_) { return false; }
   }
 
+  /* 绝不能被当成「遮挡层」让出点击的主布局容器：误伤它们会让整个界面真的点不动 */
+  const PROTECTED_LAYOUT_SEL = [
+    ".titlebar", ".tabbar", ".sidebar", ".editorarea", ".statusbar",
+    "#activitybar", "#edGroups", "#explorerPanel", ".editor-host-wrap"
+  ].join(",");
+  function isProtectedLayout(el) {
+    try {
+      return !!(el && el.matches && el.matches(PROTECTED_LAYOUT_SEL));
+    } catch (_) { return false; }
+  }
+
   function neutralize(el, why) {
     try {
       if (!el || !el.style) return false;
+      if (isProtectedLayout(el)) return false;   // 正常布局容器不算遮挡层，禁止改它的 pointer-events
       if (el.dataset && el.dataset.ideWdgNeutralized === "1") return false;
       if (el.dataset) el.dataset.ideWdgNeutralized = "1";
       el.style.setProperty("pointer-events", "none", "important");
@@ -208,6 +246,126 @@
       });
       return true;
     } catch (_) { return false; }
+  }
+
+  /* 已知的「正常弹层」：命中这些（或其内部）的遮挡不算异常，不做自动处理 */
+  const DIALOG_SEL = [
+    ".modal-overlay.show", ".ide-modal", ".collab-overlay", ".collab-diff-overlay",
+    ".preview-overlay.show", ".cron-modal-overlay", ".scr-viewer", ".pkgmgr-mask",
+    ".dlc-mask.show", ".v2v-modal-ov", ".dbc-img-ov", ".ai-lb.open", ".shm-overlay",
+    ".cmdk-mask", "#qopen-mask.open", "#qopen", "#kbPanelMask", "#deskie", "#deskie-chat",
+    "#tbIpPop", ".ai-float", ".ck-panel", "#ctxMenu", ".ctx-menu", ".cselect-menu",
+    "[class*='-sel-menu']", ".cron-spec-pop", ".git-hover-card"
+  ].join(",");
+
+  function isDialogLayer(el) {
+    try { return !!(el && el.closest && el.closest(DIALOG_SEL)); } catch (_) { return false; }
+  }
+
+  /* 元素在视口内、且未被祖先滚动容器裁剪掉的可见区域；完全不可见（被滚出 / 折叠）返回 null。
+     之前直接取 getBoundingClientRect() 的中心点：树节点滚出滚动区后其中心点会落到标题栏上，
+     被误判成「titlebar 挡住了文件树」并反复触发自动恢复。 */
+  function visibleRect(el) {
+    if (!el || typeof el.getBoundingClientRect !== "function") return null;
+    let r;
+    try { r = el.getBoundingClientRect(); } catch (_) { return null; }
+    let left = r.left, top = r.top, right = r.right, bottom = r.bottom;
+    let n = el.parentElement;
+    while (n && n !== document.body && n !== document.documentElement) {
+      let cs;
+      try { cs = getComputedStyle(n); } catch (_) { break; }
+      const clipped = /(hidden|clip|auto|scroll)/.test(
+        (cs.overflow || "") + " " + (cs.overflowX || "") + " " + (cs.overflowY || ""));
+      if (clipped) {
+        const nr = n.getBoundingClientRect();
+        if (nr.left > left) left = nr.left;
+        if (nr.top > top) top = nr.top;
+        if (nr.right < right) right = nr.right;
+        if (nr.bottom < bottom) bottom = nr.bottom;
+      }
+      n = n.parentElement;
+    }
+    if (left < 0) left = 0;
+    if (top < 0) top = 0;
+    if (right > innerWidth) right = innerWidth;
+    if (bottom > innerHeight) bottom = innerHeight;
+    if (right - left < 2 || bottom - top < 2) return null;
+    return { left: left, top: top, right: right, bottom: bottom, width: right - left, height: bottom - top };
+  }
+
+  /* 采样几个关键位置：若顶上是个「盖住大半视口的浮层」且不是正常弹窗，说明页面被挡住了。
+     覆盖整页的浮层不管透明还是有内容都会让整个界面点不动，而 JS 定时器/请求照常跑 ——
+     正是「页面卡住但请求继续」的典型现场。 */
+  function sampleSpots() {
+    const out = [];
+    if (!document.querySelector || !document.elementFromPoint) return out;
+    const vw = innerWidth * innerHeight;
+    if (!vw) return out;
+    const defs = [
+      { where: "tab", el: () => document.querySelector(".tab.active") || document.querySelector(".tab"),
+        ok: t => !!(t.closest && t.closest(".tabbar")) },
+      { where: "back", el: () => document.getElementById("tbNavBack"),
+        ok: t => !!(t.closest && t.closest("#tbNavBack")) },
+      { where: "fwd", el: () => document.getElementById("tbNavFwd"),
+        ok: t => !!(t.closest && t.closest("#tbNavFwd")) },
+      { where: "editor", el: () => document.querySelector("#edGroups .editor-host-wrap.active") || document.getElementById("edGroups"),
+        ok: t => !!(t.closest && (t.closest(".editor-host-wrap") || t.closest("#welcome") || t.closest("#edGroups"))) },
+      { where: "title", el: () => document.querySelector(".titlebar .menubar"),
+        ok: t => !!(t.closest && t.closest(".titlebar")) },
+      { where: "tree", el: () => {
+          const p = document.getElementById("explorerPanel");
+          if (!p || p.offsetParent === null) return null;
+          const rows = p.querySelectorAll(".tree-row");
+          for (let k = 0; k < rows.length; k++) {
+            if (visibleRect(rows[k])) return rows[k];   // 取第一个真正可见的行（避免滚出容器的行）
+          }
+          return p;
+        },
+        ok: t => !!(t.closest && t.closest("#explorerPanel")) },
+    ];
+    for (let i = 0; i < defs.length && out.length < 4; i++) {
+      try {
+        const el = defs[i].el();
+        if (!el) continue;
+        const r = visibleRect(el);
+        if (!r) continue;
+        const x = r.left + r.width / 2, y = r.top + r.height / 2;
+        const top = document.elementFromPoint(x, y);
+        if (!top || top === el || defs[i].ok(top)) continue;
+        if (isDialogLayer(top)) continue;
+        // 自身或祖先里覆盖 ≥35% 视口的 fixed/absolute 浮层才算“挡住整页”
+        let layer = null, n = top;
+        while (n && n !== document.body && n !== document.documentElement) {
+          let cs;
+          try { cs = getComputedStyle(n); } catch (_) { break; }
+          if ((cs.position === "fixed" || cs.position === "absolute") &&
+              cs.display !== "none" && cs.visibility !== "hidden") {
+            const lr = n.getBoundingClientRect();
+            if (lr.width * lr.height >= vw * 0.35) { layer = n; break; }
+          }
+          n = n.parentElement;
+        }
+        // 没找到大块 fixed/absolute 浮层：只是取样点落到了别的正常布局元素上（滚动/布局变化所致），
+        // 不是「页面被遮挡」，绝不能把正常容器当遮挡层处理
+        if (!layer) continue;
+        let lcs = null;
+        try { lcs = getComputedStyle(layer); } catch (_) {}
+        const lr = layer.getBoundingClientRect();
+        out.push({
+          where: defs[i].where,
+          top: desc(top),
+          layer: desc(layer),
+          area: Math.round(lr.width * lr.height / vw * 100),
+          pe: lcs ? lcs.pointerEvents : "",
+          z: lcs ? lcs.zIndex : "",
+          pos: lcs ? lcs.position : "",
+          kids: layer.children ? layer.children.length : 0,
+          text: String(layer.textContent || "").trim().slice(0, 40),
+          el: layer,
+        });
+      } catch (_) {}
+    }
+    return out;
   }
 
   /* 在标签栏位置检查是否被全屏层挡住；返回不可见的遮挡层列表 */
@@ -395,6 +553,57 @@
         }
       }
     } catch (_) {}
+
+    // c) 关键位置（标签 / 箭头 / 编辑区 / 标题栏 / 文件树）被「非弹窗」的浮层盖住 →
+    //    连续 2 个周期即判定页面被挡住：让该层不再拦截点击 + 重激活当前标签 + 上报现场
+    try {
+      const spots = sampleSpots();
+      if (spots.length) {
+        const key = spots.map(function (s) { return s.where + ":" + s.layer; }).join("|");
+        if (key === W.spotKey) W.spotStreak++;
+        else { W.spotKey = key; W.spotStreak = 1; }
+        if (W.spotStreak >= 2) {
+          W.spotStreak = 0;
+          W.spotKey = "";
+          let n = 0;
+          spots.forEach(function (s) { if (neutralize(s.el, "blocker:" + s.where)) n++; });
+          report("blocker", {
+            spots: spots.map(function (s) {
+              return { where: s.where, top: s.top, layer: s.layer, area: s.area,
+                       pe: s.pe, z: s.z, pos: s.pos, kids: s.kids, text: s.text };
+            }),
+            active: window.__ideLastActive || "",
+          });
+          recover("blocker:" + spots[0].where, { force: true });
+          if (n > 0) showPill("检测到有浮层挡住页面，已自动恢复响应", { autoHide: 6000, showReload: true });
+        }
+      } else {
+        W.spotKey = "";
+        W.spotStreak = 0;
+      }
+    } catch (_) {}
+
+    // d) 主容器被显式设成 pointer-events:none（某次拖拽/加载态没复原）→ 整页点不动：改回 auto
+    try {
+      const sels = ["#sidebar", "#edGroups", ".editorarea", ".titlebar", "#activitybar", ".tabbar"];
+      for (let i = 0; i < sels.length; i++) {
+        const nodes = document.querySelectorAll(sels[i]);
+        for (let j = 0; j < nodes.length; j++) {
+          const el = nodes[j];
+          let cs;
+          try { cs = getComputedStyle(el); } catch (_) { continue; }
+          if (cs.display === "none" || cs.visibility === "hidden") continue;
+          if (cs.pointerEvents === "none") {
+            el.style.setProperty("pointer-events", "auto", "important");
+            if (el.dataset) el.dataset.ideWdgPeFix = "1";
+            report("autofix", {
+              why: "pointer-events:" + sels[i], layer: desc(el),
+              active: window.__ideLastActive || "",
+            });
+          }
+        }
+      }
+    } catch (_) {}
   }
 
   function tick() {
@@ -416,12 +625,56 @@
       showPill("页面刚才卡顿了 " + (gap / 1000).toFixed(1) + " 秒，已自动恢复", { autoHide: 8000, showReload: true });
     }
     if (W.ticks % 2 === 0) autoHeal();
+
+    // 主线程活着（心跳 / 轮询请求照常）但画面不再出帧 → 渲染/合成卡住。
+    // 只在「最近 4 秒内还有用户点击」时判定（窗口被遮挡 / 最小化时 rAF 本来就会停，避免误报）
+    try {
+      if (!document.hidden && W.lastPointerAt && now - W.lastPointerAt < 4000) {
+        const sinceRaf = now - (W.lastRafAt || W.startedAt);
+        if (sinceRaf > 1600) W.jankStreak++;
+        else W.jankStreak = 0;
+        if (W.jankStreak >= 2) {
+          W.jankStreak = 0;
+          W.jankCount++;
+          report("jank", {
+            sinceRaf: sinceRaf,
+            active: window.__ideLastActive || "",
+            nodes: document.querySelectorAll("*").length,
+          });
+          recover("jank:" + sinceRaf, { force: true });
+          showPill("界面渲染似乎卡住了，已尝试恢复；若仍不动请点「刷新页面」", { autoHide: 0, showReload: true });
+        }
+      } else W.jankStreak = 0;
+    } catch (_) {}
+
+    // 每 30 秒比对一次前端资源指纹：标签页开太久会一直跑旧脚本，修复不生效
+    if (W.ticks % 30 === 5) checkRev();
+
     // 自动隐藏（由 tick 控制，避免后台标签页计时器被节流后不触发）
     if (pillHideAt && now >= pillHideAt) hidePill();
   }
 
+  /* ---------------- 版本比对：页面脚本是否落后于服务端 ---------------- */
+  let revChecking = false;
+  function checkRev() {
+    if (revChecking || W.revShown || !window.__ideRev) return;
+    revChecking = true;
+    try {
+      fetch("/api/ide/rev", { cache: "no-store" })
+        .then(function (r) { return r && r.ok ? r.json() : null; })
+        .then(function (d) {
+          revChecking = false;
+          if (!d || !d.rev || d.rev === window.__ideRev || W.revShown) return;
+          W.revShown = true;
+          report("rev", { have: window.__ideRev, srv: d.rev, active: window.__ideLastActive || "" });
+          showPill("检测到新版本：点「刷新页面」加载最新脚本", { autoHide: 0, showReload: true });
+        })
+        .catch(function () { revChecking = false; });
+    } catch (_) { revChecking = false; }
+  }
+
   /* ---------------- 全局事件：指针状态 / 双击 Esc 应急恢复 ---------------- */
-  document.addEventListener("pointerdown", function () { W.pointerDown = true; }, true);
+  document.addEventListener("pointerdown", function () { W.pointerDown = true; W.lastPointerAt = Date.now(); }, true);
   document.addEventListener("pointerup", function () { W.pointerDown = false; }, true);
   document.addEventListener("pointercancel", function () { W.pointerDown = false; }, true);
   window.addEventListener("blur", function () { W.pointerDown = false; }, true);
@@ -443,17 +696,37 @@
   window.__ideWatchdogStatus = function () {
     return {
       uptimeSec: Math.round((Date.now() - W.startedAt) / 1000),
+      rev: window.__ideRev || "",
       maxGapMs: W.maxGap,
       freezeCount: W.freezeCount,
+      jankCount: W.jankCount,
+      rafIdleMs: Date.now() - (W.lastRafAt || W.startedAt),
       recoverCount: W.recoverCount,
       lastReason: W.lastReason,
       alertCount: W.alertCount,
       lastAlertKind: W.lastAlertKind,
       pointerDown: W.pointerDown,
       blockedStreak: W.blockedStreak,
+      spotStreak: W.spotStreak,
       active: window.__ideLastActive || "",
     };
   };
 
   setInterval(tick, 1000);
+
+  /* 上线信标：页面加载后报一次版本号 / 规模，日志里能确认「用户这个标签页跑的是哪版脚本」 */
+  setTimeout(function () {
+    try {
+      report("boot", {
+        rev: window.__ideRev || "",
+        url: location.pathname + location.search,
+        active: window.__ideLastActive || "",
+        tabs: document.querySelectorAll(".tab").length,
+        nodes: document.querySelectorAll("*").length,
+        vw: innerWidth, vh: innerHeight,
+        hidden: !!document.hidden,
+        dpr: window.devicePixelRatio || 1,
+      });
+    } catch (_) {}
+  }, 2500);
 })();

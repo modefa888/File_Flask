@@ -3,6 +3,10 @@
 GET  /api/video_play_stats          读取全部视频的累计播放时长
 POST /api/video_play_stats/report   批量上报播放增量（带 id 幂等去重）
 POST /api/video_play_stats/reset    清零单个视频 / 全部统计
+GET  /api/video_play_stats/traffic  读取播放器流量统计（按文件累计 + 今日）
+POST /api/video_play_stats/traffic/reset 清零流量统计
+GET  /api/video_play_stats/traffic/settings   读取流量上限配置与当前用量
+POST /api/video_play_stats/traffic/settings   设置流量上限（超限后无法播放视频）
 
 接口沿用项目约定：成功返回 ok=true，失败返回 error；所有接口默认走登录鉴权。
 """
@@ -93,3 +97,47 @@ def api_video_play_stats_reset():
         _log.warning("清零视频播放统计失败：%s", e)
         return jsonify({"error": "清零播放统计失败：%s" % e}), 500
     return jsonify({"ok": True, "removed": removed})
+
+
+@bp.route("/api/video_play_stats/traffic", methods=["GET"])
+def api_video_play_stats_traffic():
+    """读取播放器流量统计：{ files: {path: {bytes, todayBytes, lastAt}}, total, today }。"""
+    try:
+        files, total, today = play_stats.traffic()
+    except Exception as e:  # noqa: BLE001
+        _log.warning("读取播放器流量统计失败：%s", e)
+        return jsonify({"error": "读取流量统计失败：%s" % e}), 500
+    return jsonify({"ok": True, "files": files, "total": total, "today": today})
+
+
+@bp.route("/api/video_play_stats/traffic/reset", methods=["POST"])
+def api_video_play_stats_traffic_reset():
+    """清零流量统计：传 path 只清这一个视频，path 留空清全部。"""
+    body = request.get_json(silent=True) or {}
+    path = str(body.get("path") or "").strip()
+    if len(path) > _MAX_PATH:
+        return jsonify({"error": "路径过长"}), 400
+    try:
+        removed = play_stats.reset_traffic(path or None)
+    except Exception as e:  # noqa: BLE001
+        _log.warning("清零播放器流量统计失败：%s", e)
+        return jsonify({"error": "清零流量统计失败：%s" % e}), 500
+    return jsonify({"ok": True, "removed": removed})
+
+
+@bp.route("/api/video_play_stats/traffic/settings", methods=["GET", "POST"])
+def api_video_play_stats_traffic_settings():
+    """读取 / 更新播放流量上限配置，返回当前用量与是否已超限。"""
+    if request.method == "POST":
+        body = request.get_json(silent=True) or {}
+        try:
+            play_stats.save_traffic_limit(body)
+        except Exception as e:  # noqa: BLE001
+            _log.warning("设置播放流量上限失败：%s", e)
+            return jsonify({"error": "保存设置失败：%s" % e}), 500
+    try:
+        status = play_stats.traffic_limit_status()
+    except Exception as e:  # noqa: BLE001
+        _log.warning("读取播放流量上限状态失败：%s", e)
+        return jsonify({"error": "读取设置失败：%s" % e}), 500
+    return jsonify({"ok": True, **status})

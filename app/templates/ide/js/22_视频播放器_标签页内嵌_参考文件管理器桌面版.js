@@ -21,6 +21,94 @@
   })();
   var _vpvSave = () => { try { localStorage.setItem("ide.videoPlayer", JSON.stringify(_vpvStore)); } catch (_) {} };
 
+  /* ---------- 播放记录 / 播放时长上报 / 记忆进度 ----------
+     播放时长与起播次数上报到服务端 /api/video_play_stats（与文件预览、后台统计同源）；
+     最近播放记录与续播位置保存在浏览器 localStorage，供「设置 → 播放器」展示与一键打开。 */
+  var _vpvStatsOutbox = (() => {
+    try { const a = JSON.parse(localStorage.getItem("ide.videoPlayStatsOutbox") || "[]"); return Array.isArray(a) ? a : []; }
+    catch (_) { return []; }
+  })();
+  var _vpvStatsSeq = 0, _vpvStatsDraining = false;
+  function _vpvStatsSaveOutbox() {
+    try { localStorage.setItem("ide.videoPlayStatsOutbox", JSON.stringify(_vpvStatsOutbox.slice(-500))); } catch (_) {}
+  }
+  function _vpvStatsQueue(path, seconds, plays) {
+    if (!path || (seconds <= 0 && plays <= 0)) return;
+    _vpvStatsOutbox.push({
+      id: Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10) + "-" + (++_vpvStatsSeq),
+      path: path, seconds: +seconds || 0, plays: +plays || 0
+    });
+    if (_vpvStatsOutbox.length > 500) _vpvStatsOutbox = _vpvStatsOutbox.slice(-500);
+    _vpvStatsSaveOutbox();
+    _vpvStatsDrain();
+  }
+  async function _vpvStatsDrain() {
+    if (_vpvStatsDraining || !_vpvStatsOutbox.length) return;
+    _vpvStatsDraining = true;
+    const batch = _vpvStatsOutbox.slice(0, 200);
+    try {
+      const r = await fetch("/api/video_play_stats/report", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        credentials: "same-origin", body: JSON.stringify({ items: batch })
+      });
+      const d = await r.json();
+      if (r.ok && d.ok) {
+        const sent = new Set(batch.map(x => x.id));
+        _vpvStatsOutbox = _vpvStatsOutbox.filter(x => !sent.has(x.id));
+        _vpvStatsSaveOutbox();
+      }
+    } catch (_) { /* 离线时保留队列，下轮重试 */ }
+    finally { _vpvStatsDraining = false; }
+  }
+  setInterval(_vpvStatsDrain, 15000);
+  window.addEventListener("storage", (e) => {
+    if (e.key === "ide.videoPlayStatsOutbox") {
+      try { const a = JSON.parse(e.newValue || "[]"); if (Array.isArray(a)) _vpvStatsOutbox = a; } catch (_) {}
+    }
+  });
+
+  var _vpvHistoryKey = "ide.player.history";
+  var _vpvPosKey = "ide.player.positions";
+  function _vpvHistoryLoad() {
+    try { const a = JSON.parse(localStorage.getItem(_vpvHistoryKey) || "[]"); return Array.isArray(a) ? a : []; }
+    catch (_) { return []; }
+  }
+  function _vpvHistoryTouch(path, name, duration, pos) {
+    if (!path) return;
+    const list = _vpvHistoryLoad().filter(x => x.path !== path);
+    list.unshift({
+      path: path, name: name || String(path).split(/[\\/]/).pop() || path,
+      at: Date.now(), duration: Math.max(0, +duration || 0), pos: Math.max(0, +pos || 0)
+    });
+    try { localStorage.setItem(_vpvHistoryKey, JSON.stringify(list.slice(0, 100))); } catch (_) {}
+  }
+  function _vpvPosGet(path) {
+    try { return Math.max(0, +((JSON.parse(localStorage.getItem(_vpvPosKey) || "{}"))[path]) || 0); }
+    catch (_) { return 0; }
+  }
+  function _vpvPosSet(path, sec) {
+    if (!path) return;
+    try {
+      const m = JSON.parse(localStorage.getItem(_vpvPosKey) || "{}") || {};
+      m[path] = Math.max(0, +sec || 0);
+      localStorage.setItem(_vpvPosKey, JSON.stringify(m));
+    } catch (_) {}
+  }
+  window.__idePlayerPosition = _vpvPosGet;
+  window.__idePlayerHistory = _vpvHistoryLoad;
+  window.__idePlayerHistoryClear = () => { try { localStorage.removeItem(_vpvHistoryKey); } catch (_) {} };
+  window.__idePlayerPositionsClear = () => { try { localStorage.removeItem(_vpvPosKey); } catch (_) {} };
+  function _vpvSettings() {
+    try { return JSON.parse(localStorage.getItem("ide.settings") || "{}") || {}; }
+    catch (_) { return {}; }
+  }
+  window.__idePlayerOpen = (path, name) => {
+    if (!path) return;
+    try {
+      if (typeof window.__ideOpenFileByPath === "function") window.__ideOpenFileByPath(path, name || "");
+    } catch (e) {}
+  };
+
   /* ---------- 播放器主题：白天 / 黑夜 / 跟随编辑器 ----------
      偏好在 ide.settings.playerTheme（light / dark / auto），由「设置 → 外观 → 播放器主题」写入；
      auto（默认）= 跟随「界面主题」，界面切浅色播放器也变白天，切深色跟着变回黑夜。
@@ -203,12 +291,14 @@
     const wake = () => {
       stage.classList.remove("idle");
       clearTimeout(idleTimer);
+      if (_vpvSettings().pvAutoHide === false) return;
+      const hideSec = Math.max(1, Math.min(15, parseInt(_vpvSettings().pvHideSec, 10) || 3));
       idleTimer = setTimeout(() => {
         if (pointerActive || host.querySelector(".vpv-progress.dragging")) return;
         if (!video.paused && !host.querySelector(".vpv-speed.open") && !host.querySelector(".vpv-netspeed-wrap.open")) {
           stage.classList.add("idle");
         }
-      }, 2500);
+      }, hideSec * 1000);
     };
     stage.addEventListener("mousemove", wake);
     stage.addEventListener("pointerdown", () => { pointerActive = true; wake(); }, true);
@@ -261,6 +351,15 @@
     video.addEventListener("playing", tryTransFallback);
     video.addEventListener("error", () => {
       poster.classList.add("hide");
+      // 流量超限时服务端返回 402，视频无法加载：先查上限状态，给出明确提示
+      if (isLocalFile) {
+        fetch("/api/video_play_stats/traffic/settings", { credentials: "same-origin" })
+          .then(r => r.json()).then(d => {
+            if (d && d.blocked) {
+              showTip("播放流量已超上限，无法播放视频（设置 → 播放器 → 流量限制）", "bi-exclamation-octagon");
+            }
+          }).catch(() => {});
+      }
       // 直连源解码失败（不支持编码 / 容器异常）也先试一次转码；转码源再错才报错
       if (!canTranscode) { showTip("视频加载失败（编码不支持或文件不可读）", "bi-exclamation-circle"); return; }
       if (!transMode) startTranscode(curPath, video.currentTime || 0, !video.paused);
@@ -309,6 +408,53 @@
       document.querySelectorAll(".apv-wrap audio").forEach(a => { try { a.pause(); } catch (_) {} });
     });
     setPlayIcon();
+
+    /* ---------- 播放记录 / 时长上报 / 续播（仅本地文件） ---------- */
+    const isLocalFile = !_o.noMark && !_o.streamUrl;
+    if (isLocalFile) {
+      _vpvHistoryTouch(path, name, 0, 0);
+      let watchActive = false, watchSince = 0, watchCounted = false, watchPending = 0;
+      const watchFlush = () => {
+        if (watchPending <= 0) return;
+        const s = watchPending; watchPending = 0;
+        _vpvStatsQueue(path, s, 0);
+      };
+      const watchStop = () => {
+        if (!watchActive) return;
+        const dt = (performance.now() - watchSince) / 1000;
+        watchActive = false;
+        if (dt > 0 && dt < 10) watchPending += dt;   // 后台冻结/休眠不补计
+        watchFlush();
+        _vpvHistoryTouch(path, name, video.duration, video.currentTime);
+        if (_vpvSettings().pvRememberPos !== false) {
+          _vpvPosSet(path, video.currentTime > 5 && video.currentTime < (video.duration || 0) * 0.97 ? video.currentTime : 0);
+        }
+      };
+      video.addEventListener("play", () => {
+        if (watchActive) return;
+        watchActive = true; watchSince = performance.now();
+        _vpvHistoryTouch(path, name, video.duration, video.currentTime);
+        if (!watchCounted) { watchCounted = true; _vpvStatsQueue(path, 0, 1); }
+      });
+      video.addEventListener("pause", watchStop);
+      video.addEventListener("ended", watchStop);
+      video.addEventListener("timeupdate", () => {
+        if (!watchActive) return;
+        const now = performance.now(), dt = (now - watchSince) / 1000;
+        watchSince = now;
+        if (dt <= 0 || dt >= 10) return;
+        watchPending += dt;
+        if (watchPending >= 2) watchFlush();
+      });
+      video.addEventListener("loadedmetadata", () => {
+        if (_vpvSettings().pvRememberPos === false) return;
+        const pos = _vpvPosGet(path);
+        if (pos > 5 && isFinite(video.duration) && pos < video.duration * 0.97) {
+          try { video.currentTime = pos; } catch (_) {}
+        }
+      });
+      _vpvCleanups.push(watchStop);
+    }
 
     /* ---------- 进度条 + 时间 + 缓冲 ---------- */
     const timeCur = $(".vpv-time-cur"), timeDur = $(".vpv-time-dur"), progress = $(".vpv-progress");
@@ -606,7 +752,7 @@
 
     /* ---------- 控制条移出隐藏：指针按下 / 拖拽中 / 菜单开着时保持显示 ---------- */
     stage.addEventListener("mouseleave", () => {
-      if (pointerActive || dragging || host.querySelector(".vpv-progress.dragging")) return;
+      if (_vpvSettings().pvAutoHide === false || pointerActive || dragging || host.querySelector(".vpv-progress.dragging")) return;
       // 缓存面板 / 倍速菜单开着时移出鼠标也不隐藏，否则用户点「保存」前面板就没了
       if (!video.paused && !speedWrap.classList.contains("open") && !netWrap.classList.contains("open")) {
         stage.classList.add("idle");

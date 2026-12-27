@@ -63,6 +63,16 @@ function dlBuildMaskTrie(extra) {
   DL.maskTrie = dlParseMaskWords((DL.maskBaseText || "") + "\n" + String(extra || ""));
   return DL.maskTrie;
 }
+/* 供其它模块（如设置 → 播放器）读取共用打码设置并加载词库 */
+function dlMaskLoadCfg() {
+  return fetch("/api/dl/settings", { credentials: "same-origin" })
+    .then(function (r) { return r && r.ok ? r.json() : null; })
+    .then(function (d) {
+      if (d && d.settings) DL.cfg = d.settings;
+      return DL.cfg;
+    })
+    .catch(function () { return DL.cfg; });
+}
 function dlEnsureMaskWords() {
   if (!DL.cfg || !DL.cfg.mask_title) return Promise.resolve(false);
   if (DL.maskTrie) {
@@ -116,6 +126,8 @@ function dlMaskRefresh() {
   if (DL.view === "tasks") dlRenderTasks();
   else if (DL.view === "records") dlRenderRecords();
   if (dlSideVisible()) dlSideRender();
+  // 播放器模块的播放记录 / 流量列表共用同一套违规字打码设置
+  if (typeof window.__idePlayerMaskRefresh === "function") window.__idePlayerMaskRefresh();
 }
 
 /* ==================================================================

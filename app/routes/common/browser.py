@@ -40,6 +40,7 @@ from ...services.common.thumbnail import (
 )
 from ...services.common.store_db import store_conn, store_tx, migrate_legacy_list
 from ...services.common import video_playback
+from ...services.common import play_stats
 
 
 _log = get_logger()
@@ -2248,6 +2249,64 @@ def api_image():
     return resp
 
 
+def _traffic_limit_response():
+    """播放流量超限时拒绝推流，返回 402 + 明确原因（播放器据此提示无法播放）。"""
+    try:
+        st = play_stats.traffic_limit_status()
+    except Exception:
+        return None
+    if not st.get("blocked"):
+        return None
+    cfg = st["config"]
+    scope = "今日" if cfg["scope"] == "today" else "累计"
+    return jsonify({
+        "error": "播放流量已超出%s上限（%d MB），无法播放视频；请在「设置 → 播放器 → 流量限制」调整或清零流量" % (scope, cfg["limitMB"]),
+        "code": "traffic_limit",
+        "status": st,
+    }), 402
+
+
+def _count_stream_traffic(resp, path, file_size=None):
+    """统计 /api/stream 实际发出的字节数（按字节区间去重，避免重复 Range 虚增流量）。"""
+    try:
+        if resp.status_code not in (200, 206):
+            return resp
+        it = iter(resp.response)
+    except Exception:
+        return resp
+
+    start = None
+    cr = resp.headers.get("Content-Range") or ""
+    m = re.match(r"bytes\s+(\d+)-(\d+)/(\d+|\*)", cr)
+    if m:
+        start = int(m.group(1))
+        if m.group(3).isdigit():
+            file_size = int(m.group(3))
+    elif resp.status_code == 200 and resp.headers.get("X-Transcoded") != "1":
+        start = 0
+        cl = resp.headers.get("Content-Length") or ""
+        if cl.isdigit():
+            file_size = int(cl)
+
+    def _gen():
+        total = 0
+        try:
+            for chunk in it:
+                if chunk:
+                    total += len(chunk)
+                    yield chunk
+        finally:
+            if total > 0:
+                try:
+                    play_stats.add_traffic(path, total, start=start, file_size=file_size)
+                except Exception:
+                    pass
+
+    resp.response = _gen()
+    resp.direct_passthrough = False
+    return resp
+
+
 @bp.route("/api/stream")
 def api_stream():
     """音视频流式传输，支持 HTTP Range 请求（可暂停/拖进度/缓冲播放）"""
@@ -2255,6 +2314,10 @@ def api_stream():
     target_path = _get_file_path_from_request(request)
     if target_path is None:
         return jsonify({"error": "文件不存在"}), 404
+
+    blocked = _traffic_limit_response()
+    if blocked:
+        return blocked
 
     ext = os.path.splitext(target_path)[1].lower().lstrip(".")
     is_audio = ext in _AUDIO_EXTS
@@ -2281,7 +2344,11 @@ def api_stream():
         resp.headers["Cache-Control"] = "public, max-age=86400"
         if serve_path != target_path:
             resp.headers["X-Playback-Cache"] = "1"
-        return resp
+        try:
+            served_size = os.path.getsize(serve_path)
+        except OSError:
+            served_size = None
+        return _count_stream_traffic(resp, target_path, file_size=served_size)
 
     except (OSError, PermissionError) as e:
         return jsonify({"error": f"无法读取文件: {str(e)}"}), 500
@@ -2327,6 +2394,10 @@ def api_stream_transcode():
     ss = _parse_ss(request.args.get("ss"))
     if ss is None:
         return jsonify({"error": "ss 参数非法"}), 400
+
+    blocked = _traffic_limit_response()
+    if blocked:
+        return blocked
 
     # 本次用实时转码起播；同时在后台生成一份完整 H.264/faststart 缓存，
     # 下次打开同一文件即可直接走 /api/stream（支持 Range、无需再转码）。
@@ -2409,7 +2480,11 @@ def api_stream_transcode():
     resp = FlaskResponse(generate(), mimetype="video/mp4")
     resp.headers["Cache-Control"] = "no-store"   # 转码结果不缓存（带 ss 定位，且不可 Range）
     resp.headers["X-Transcoded"] = "1"
-    return resp
+    try:
+        src_size = os.path.getsize(target_path)
+    except OSError:
+        src_size = None
+    return _count_stream_traffic(resp, target_path, file_size=src_size)
 
 
 @bp.route("/api/download")

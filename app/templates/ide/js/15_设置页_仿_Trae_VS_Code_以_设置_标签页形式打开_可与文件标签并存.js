@@ -15,10 +15,16 @@
       // 界面稳定性 / 看门狗（99_ 实时读取，改完即生效）
       wdEnabled: true, wdFreezeSec: 3, wdAutoRecover: true,
       wdToast: true, wdToastSec: 8, wdAutoHeal: true,
-      wdVersionCheck: true, wdHistory: true },
+      wdVersionCheck: true, wdHistory: true,
+      // 播放器模块（22_ 实时读取）
+      pvAutoHide: true, pvHideSec: 3, pvRememberPos: true },
     (() => { try { return JSON.parse(localStorage.getItem("ide.settings") || "{}"); } catch (_) { return {}; } })()
   );
   let wdSyncControls = null;   // 看门狗分区控件同步回调（由 watchdogMountSettings 注册）
+  // 设置 → 播放器「打开」按钮用的桥接（16_ 关闭大 IIFE 后，22_ 无法直接调用 openFile）
+  window.__ideOpenFileByPath = (path, name) => {
+    if (path) openFile(path, name || String(path).split(/[\\/]/).pop(), null, false);
+  };
   /* 可选 CodeMirror 主题：前 3 个来自 vendor 自带主题，其余见 59_代码主题扩展.css。
      浅色 / 深色各自独立一组：下拉只列本组主题，预览也只按本组配色渲染。 */
   const CM_LIGHT_THEMES = ["default", "eclipse", "idea", "github-light", "vitesse-light",
@@ -317,6 +323,7 @@ const SETTINGS_PATH = "\u0000settings";   // 设置页虚拟路径（不与真�
     '<div class="set-layout">' +
       '<div class="set-nav"><input class="set-search" type="search" name="ide-settings-filter" placeholder="搜索设置项" autocomplete="off" spellcheck="false" data-lpignore="true" data-1p-ignore>' +
         '<div class="set-navitem" data-sec="sec-appearance"><i class="bi bi-palette"></i>外观</div>' +
+        '<div class="set-navitem" data-sec="sec-player"><i class="bi bi-camera-video"></i>播放器</div>' +
         '<div class="set-navitem" data-sec="sec-files"><i class="bi bi-folder2"></i>文件</div>' +
         '<div class="set-navitem" data-sec="sec-keys"><i class="bi bi-keyboard"></i>快捷键</div>' +
         '<div class="set-navitem" data-sec="sec-data"><i class="bi bi-database"></i>数据</div>' +
@@ -594,6 +601,7 @@ const SETTINGS_PATH = "\u0000settings";   // 设置页虚拟路径（不与真�
         cmdGuardBuildSectionHTML() +
         chatBuildSectionHTML() +
         hintsBuildSectionHTML() +
+        playerBuildSectionHTML() +
         watchdogBuildSectionHTML() +
       '</div>' +
     '</div>';
@@ -1234,6 +1242,7 @@ const SETTINGS_PATH = "\u0000settings";   // 设置页虚拟路径（不与真�
     cmdGuardMountSettings(host); // 挂载「命令安全」分区（设置 → 命令安全）
     chatMountSettings(host);   // 挂载「对话」分区（设置 → 对话）
     hintsMountSettings(host);  // 挂载「文件说明」分区（设置 → 文件说明）
+    playerMountSettings(host);   // 挂载「播放器」分区（播放记录、设置、流量统计）
     watchdogMountSettings(host); // 挂载「界面稳定性」分区（看门狗参数与历史）
     if (typeof gitCredsMountSettings === "function") gitCredsMountSettings(host); // 挂载「Git 认证」分区
   }
@@ -1714,5 +1723,412 @@ const SETTINGS_PATH = "\u0000settings";   // 设置页虚拟路径（不与真�
       const sec = q("#sec-watchdog");
       if (sec && sec.style.display !== "none") { renderStatus(); renderHistory(); }
     }, 4000);
+  }
+
+  /* ================================================================
+   * 设置 → 播放器：播放记录 / 播放器设置 / 流量使用统计
+   * 播放时长与流量来自服务端 /api/video_play_stats*（与文件预览、后台统计同源）；
+   * 最近打开记录与续播位置保存在 localStorage（ide.player.history / positions）。
+   * ================================================================ */
+  const PV_KW = "播放器 视频 播放记录 播放统计 时长 流量 使用统计 字节 续播 控制条 自动隐藏 设置 player traffic";
+  function playerBuildSectionHTML() {
+    return '<div class="set-sec" id="sec-player">' +
+      '<h2 data-kw="' + PV_KW + '">播放器</h2>' +
+      '<div class="pv-stats" id="pvStats" data-kw="' + PV_KW + '"></div>' +
+
+      '<div class="set-row" data-kw="' + PV_KW + ' 控制条 自动隐藏 进度条 按钮">' +
+        '<div class="set-info"><div class="set-label">播放中自动隐藏控制条</div>' +
+        '<div class="set-desc">播放时鼠标静止后淡出底部进度条与按钮，移动鼠标立即唤回；关闭后控制条始终显示</div></div>' +
+        '<input type="checkbox" id="pvAutoHide"></div>' +
+      '<div class="set-row" data-kw="' + PV_KW + ' 控制条 隐藏 延迟 秒">' +
+        '<div class="set-info"><div class="set-label">控制条隐藏延迟（秒）</div>' +
+        '<div class="set-desc">鼠标静止多久后隐藏控制条，范围 1–15，默认 3；指针按住或拖拽进度条期间绝不隐藏</div></div>' +
+        '<input type="number" min="1" max="15" id="pvHideSec"></div>' +
+      '<div class="set-row" data-kw="' + PV_KW + ' 记住进度 续播 位置">' +
+        '<div class="set-info"><div class="set-label">记住播放进度</div>' +
+        '<div class="set-desc">再次打开同一视频时从上次暂停处继续播放（距结尾 3% 内视为已看完，从头播放）</div></div>' +
+        '<input type="checkbox" id="pvRememberPos"></div>' +
+
+      '<div class="wd-hd" data-kw="' + PV_KW + ' 流量限制 上限 无法播放 配额">' +
+        '<span>流量限制 <em>超限后无法播放视频</em></span></div>' +
+      '<div class="set-row" data-kw="' + PV_KW + ' 流量限制 启用 上限 无法播放">' +
+        '<div class="set-info"><div class="set-label">启用播放流量上限</div>' +
+        '<div class="set-desc">达到设定上限后，服务端拒绝音视频流请求，视频将无法播放；关闭或清零流量后恢复</div></div>' +
+        '<input type="checkbox" id="pvLimitEnabled"></div>' +
+      '<div class="set-row" data-kw="' + PV_KW + ' 流量上限 MB 配额">' +
+        '<div class="set-info"><div class="set-label">流量上限（MB）</div>' +
+        '<div class="set-desc">允许播放的最大流量，范围 1–1000000 MB，默认 500 MB</div></div>' +
+        '<input type="number" min="1" max="1000000" id="pvLimitMB"></div>' +
+      '<div class="set-row" data-kw="' + PV_KW + ' 统计范围 今日 累计">' +
+        '<div class="set-info"><div class="set-label">统计范围</div>' +
+        '<div class="set-desc">「仅今日」按本地日期统计；「累计」从开始统计起的总流量</div></div>' +
+        '<select id="pvLimitScope"><option value="today">仅今日流量</option><option value="total">累计总流量</option></select></div>' +
+      '<div class="pv-quota" id="pvQuota"></div>' +
+
+      '<div class="wd-hd" data-kw="' + PV_KW + ' 播放记录 清空 刷新">' +
+        '<span>播放记录 <em id="pvPlayCount">0 条</em></span>' +
+        '<span class="wd-hd-acts"><button class="set-btn" id="pvPlayRefresh">刷新</button>' +
+        '<button class="set-btn" id="pvPlayClear">清空记录</button></span></div>' +
+      '<div class="fh-list pv-list" id="pvPlayList"></div>' +
+
+      '<div class="wd-hd" data-kw="' + PV_KW + ' 流量使用统计 清零 刷新">' +
+        '<span>流量使用统计 <em id="pvTrafficTotal">0 B</em></span>' +
+        '<span class="wd-hd-acts"><button class="set-btn" id="pvTrafficRefresh">刷新</button>' +
+        '<button class="set-btn" id="pvTrafficClear">清零流量</button></span></div>' +
+      '<div class="fh-list pv-list" id="pvTrafficList"></div>' +
+    '</div>';
+  }
+
+  function playerMountSettings(host) {
+    const q = (s) => host.querySelector(s);
+    const pvEsc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    const fmtDur = (sec) => {
+      sec = Math.max(0, Math.floor(+sec || 0));
+      const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+      return h ? h + " 小时 " + m + " 分" : m ? m + " 分 " + s + " 秒" : s + " 秒";
+    };
+    const fmtBytes = (n) => {
+      n = Math.max(0, +n || 0);
+      if (!n) return "0 B";
+      const u = ["B", "KB", "MB", "GB", "TB"];
+      let i = 0; while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+      return (i === 0 ? n : n.toFixed(n >= 100 ? 0 : n >= 10 ? 1 : 2)) + " " + u[i];
+    };
+    const fmtTime = (ts) => {
+      if (!ts) return "-";
+      try { return new Date(ts).toLocaleString("zh-CN", { hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }); }
+      catch (_) { return "-"; }
+    };
+    const baseName = (p) => String(p || "").split(/[\\/]/).pop() || String(p || "");
+    // 与下载中心共用 mask_title / mask_strict / mask_extra 设置与词库（仅在显示层替换）
+    const pvMask = (s) => (typeof dlMaskTitle === "function" ? dlMaskTitle(s) : s);
+    const pvEnsureMask = () => {
+      if (typeof dlMaskLoadCfg !== "function" || typeof dlEnsureMaskWords !== "function") return Promise.resolve();
+      return dlMaskLoadCfg().then(() => dlEnsureMaskWords()).then(() => renderAll());
+    };
+    window.__idePlayerMaskRefresh = () => { pvEnsureMask(); renderAll(); };
+
+    const statsEl = q("#pvStats"), playCountEl = q("#pvPlayCount"), playListEl = q("#pvPlayList");
+    const trafTotalEl = q("#pvTrafficTotal"), trafListEl = q("#pvTrafficList"), quotaEl = q("#pvQuota");
+    let playData = {}, trafData = {}, recent = [], quotaStatus = null;
+
+    function syncControls() {
+      const a = q("#pvAutoHide"); if (a) a.checked = IDE_SETTINGS.pvAutoHide !== false;
+      const b = q("#pvRememberPos"); if (b) b.checked = IDE_SETTINGS.pvRememberPos !== false;
+      const n = q("#pvHideSec");
+      if (n) { const v = parseInt(IDE_SETTINGS.pvHideSec, 10); n.value = isNaN(v) ? 3 : Math.max(1, Math.min(15, v)); }
+    }
+    syncControls();
+    [["#pvAutoHide", "pvAutoHide"], ["#pvRememberPos", "pvRememberPos"]].forEach(([sel, key]) => {
+      const el = q(sel);
+      if (el) el.addEventListener("change", (e) => {
+        IDE_SETTINGS[key] = !!e.target.checked; saveIdeSettings();
+      });
+    });
+    const hideEl = q("#pvHideSec");
+    if (hideEl) hideEl.addEventListener("change", (e) => {
+      const v = parseInt(e.target.value, 10);
+      e.target.value = isNaN(v) ? 3 : Math.max(1, Math.min(15, v));
+      IDE_SETTINGS.pvHideSec = e.target.value; saveIdeSettings();
+    });
+
+    function renderStats() {
+      if (!statsEl) return;
+      const paths = Object.keys(playData);
+      const totalSec = paths.reduce((s, p) => s + (+playData[p].seconds || 0), 0);
+      const totalPlays = paths.reduce((s, p) => s + (+playData[p].plays || 0), 0);
+      const totalBytes = Object.keys(trafData).reduce((s, p) => s + (+trafData[p].bytes || 0), 0);
+      const todayBytes = Object.keys(trafData).reduce((s, p) => s + (+trafData[p].todayBytes || 0), 0);
+      const cards = [
+        ["c-dur", "bi-clock-history", "累计播放时长", fmtDur(totalSec), paths.length + " 个视频"],
+        ["c-plays", "bi-play-fill", "累计起播次数", totalPlays + " 次", "服务端统计"],
+        ["c-traf", "bi-arrow-down-circle", "累计播放流量", fmtBytes(totalBytes), "按文件内容去重统计"],
+        ["c-today", "bi-calendar2-day", "今日播放流量", fmtBytes(todayBytes), "按本地日期统计"],
+        ["c-recent", "bi-list-ul", "最近打开", recent.length + " 条", "浏览器本地记录"],
+      ];
+      statsEl.innerHTML = cards.map(([cls, icon, label, val, sub]) =>
+        '<div class="pv-stat ' + cls + '"><i class="bi ' + icon + '"></i>' +
+        '<div class="pv-stat-t">' + pvEsc(label) + '</div>' +
+        '<div class="pv-stat-v">' + pvEsc(val) + '</div>' +
+        '<div class="pv-stat-s">' + pvEsc(sub) + '</div></div>').join("");
+      if (trafTotalEl) trafTotalEl.textContent = "累计 " + fmtBytes(totalBytes) + " · 今日 " + fmtBytes(todayBytes);
+    }
+
+    function renderPlayList() {
+      if (!playListEl) return;
+      const paths = Object.keys(playData).sort((a, b) => (+playData[b].lastAt || 0) - (+playData[a].lastAt || 0));
+      if (playCountEl) playCountEl.textContent = paths.length + " 条";
+      if (!paths.length) {
+        playListEl.innerHTML = '<div class="fh-empty">暂无播放记录。打开并播放视频后，累计时长与起播次数会自动记录在这里。</div>';
+        return;
+      }
+      playListEl.innerHTML = paths.map((p) => {
+        const it = playData[p] || {};
+        const name = pvMask(baseName(p));
+        const pathText = pvMask(p);
+        const meta = "累计 " + fmtDur(it.seconds) + " · 起播 " + (+it.plays || 0) +
+          " 次 · 最近 " + fmtTime(it.lastAt);
+        return '<div class="set-row pv-hrow c-play" data-pv-path="' + pvEsc(p) + '" data-kw="' + pvEsc((name + " " + pathText + " " + PV_KW).toLowerCase()) + '">' +
+          '<div class="set-info"><div class="set-label" title="' + pvEsc(name) + '">' +
+            '<i class="bi bi-film pv-ric"></i><span class="pv-name">' + pvEsc(name) + '</span>' +
+            '<span class="fh-badge on">' + (+it.plays || 0) + ' 次</span></div>' +
+          '<div class="set-desc pv-meta">' +
+            '<span class="pv-path" title="' + pvEsc(pathText) + '">' + pvEsc(pathText) + '</span>' +
+            '<span class="pv-meta-tags">' + pvEsc(meta) + '</span></div></div>' +
+          '<div class="pv-acts"><button class="set-btn" data-pv-open="' + pvEsc(p) + '" data-pv-name="' + pvEsc(name) + '">打开</button>' +
+          '<button class="set-btn" data-pv-reset="' + pvEsc(p) + '">清零</button></div></div>';
+      }).join("");
+    }
+
+    function renderTrafficList() {
+      if (!trafListEl) return;
+      const paths = Object.keys(trafData).sort((a, b) => (+trafData[b].bytes || 0) - (+trafData[a].bytes || 0));
+      const max = paths.reduce((m, p) => Math.max(m, +trafData[p].bytes || 0), 0) || 1;
+      if (!paths.length) {
+        trafListEl.innerHTML = '<div class="fh-empty">暂无流量统计。播放音视频后，服务端会按实际传输字节数累计在这里。</div>';
+        return;
+      }
+      trafListEl.innerHTML = paths.map((p) => {
+        const it = trafData[p] || {};
+        const b = +it.bytes || 0, tb = +it.todayBytes || 0;
+        const name = pvMask(baseName(p));
+        const pathText = pvMask(p);
+        const meta = "今日 " + fmtBytes(tb) + " · 最近 " + fmtTime(it.lastAt);
+        return '<div class="set-row pv-hrow c-traf" data-pv-path="' + pvEsc(p) + '" data-kw="' + pvEsc((name + " " + pathText + " " + PV_KW).toLowerCase()) + '">' +
+          '<div class="set-info"><div class="set-label" title="' + pvEsc(name) + '">' +
+            '<i class="bi bi-arrow-down-circle pv-ric"></i><span class="pv-name">' + pvEsc(name) + '</span>' +
+            '<span class="fh-badge">' + pvEsc(fmtBytes(b)) + '</span></div>' +
+          '<div class="set-desc pv-meta">' +
+            '<span class="pv-path" title="' + pvEsc(pathText) + '">' + pvEsc(pathText) + '</span>' +
+            '<span class="pv-meta-tags">' + pvEsc(meta) + '</span></div>' +
+          '<div class="pv-bar"><span style="width:' + Math.max(2, Math.round(b / max * 100)) + '%"></span></div></div>' +
+          '<div class="pv-acts"><button class="set-btn" data-pv-treset="' + pvEsc(p) + '">清零</button></div></div>';
+      }).join("");
+    }
+
+    function renderQuota() {
+      if (!quotaEl || !quotaStatus) return;
+      const c = quotaStatus.config || {}, used = +quotaStatus.usedBytes || 0, limit = +quotaStatus.limitBytes || 1;
+      const pct = Math.min(100, Math.round(used / limit * 100));
+      const blocked = !!quotaStatus.blocked;
+      quotaEl.innerHTML =
+        '<div class="pv-quota-hd"><span>' +
+          (blocked ? '<span class="pv-quota-badge on">已超限 · 无法播放视频</span>'
+                   : (c.enabled ? '<span class="pv-quota-badge">限额生效中</span>' : '<span class="pv-quota-badge off">未启用</span>')) +
+          '</span><span class="pv-quota-num">' + pvEsc(fmtBytes(used)) + ' / ' + pvEsc(fmtBytes(limit)) +
+          '（' + pct + '%）</span></div>' +
+        '<div class="pv-quota-bar' + (blocked ? " blocked" : "") + '"><span style="width:' + pct + '%"></span></div>';
+    }
+    async function loadQuota() {
+      try {
+        const r = await fetch("/api/video_play_stats/traffic/settings", { credentials: "same-origin" });
+        const d = await r.json();
+        if (!r.ok || !d.ok) return;
+        quotaStatus = d;
+        const c = d.config || {};
+        const en = q("#pvLimitEnabled"), mb = q("#pvLimitMB"), sc = q("#pvLimitScope");
+        if (en) en.checked = !!c.enabled;
+        if (mb && document.activeElement !== mb) mb.value = c.limitMB || 500;
+        if (sc) sc.value = c.scope || "today";
+        renderQuota();
+      } catch (_) {}
+    }
+    async function saveQuota(patch) {
+      try {
+        const r = await fetch("/api/video_play_stats/traffic/settings", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          credentials: "same-origin", body: JSON.stringify(patch)
+        });
+        const d = await r.json();
+        if (!r.ok || !d.ok) throw new Error(d.error || "HTTP " + r.status);
+        quotaStatus = d;
+        renderQuota();
+        if ("enabled" in patch) toast(cfgEnabledText(d), "ok");
+        loadAll();
+      } catch (err) { toast("保存流量限制失败：" + (err.message || err), "err"); }
+    }
+    function cfgEnabledText(d) {
+      return d.config && d.config.enabled ? "已启用播放流量上限" : "已关闭播放流量上限";
+    }
+    const pvLimitEnabled = q("#pvLimitEnabled");
+    if (pvLimitEnabled) pvLimitEnabled.addEventListener("change", (e) => saveQuota({ enabled: !!e.target.checked }));
+    const pvLimitMB = q("#pvLimitMB");
+    if (pvLimitMB) pvLimitMB.addEventListener("change", (e) => {
+      const v = Math.max(1, Math.min(1000000, parseInt(e.target.value, 10) || 500));
+      e.target.value = v;
+      saveQuota({ limitMB: v });
+    });
+    const pvLimitScope = q("#pvLimitScope");
+    if (pvLimitScope) pvLimitScope.addEventListener("change", (e) => saveQuota({ scope: e.target.value }));
+
+    function renderAll() { renderStats(); renderPlayList(); renderTrafficList(); renderQuota(); }
+
+    async function loadAll() {
+      recent = (typeof window.__idePlayerHistory === "function") ? window.__idePlayerHistory() : [];
+      try {
+        const r = await fetch("/api/video_play_stats", { credentials: "same-origin" });
+        const d = await r.json();
+        if (r.ok && d.ok) playData = d.files || {};
+      } catch (_) {}
+      try {
+        const r = await fetch("/api/video_play_stats/traffic", { credentials: "same-origin" });
+        const d = await r.json();
+        if (r.ok && d.ok) trafData = d.files || {};
+      } catch (_) {}
+      renderAll();
+      pvEnsureMask();
+      loadQuota();
+    }
+    loadAll();
+
+    function pvShowDetail(path, mode) {
+      const ov = document.getElementById("modalOverlay");
+      if (!ov) return;
+      const pl = playData[path] || {}, tr = trafData[path] || {};
+      const name = pvMask(baseName(path)), full = pvMask(path);
+      const pos = (typeof window.__idePlayerPosition === "function") ? window.__idePlayerPosition(path) : 0;
+      const lastAt = pl.lastAt || tr.lastAt || 0;
+      const rows = [
+        ["bi-film", "文件名称", name],
+        ["bi-folder2", "完整路径", full],
+        ["bi-clock-history", "累计播放时长", fmtDur(pl.seconds)],
+        ["bi-play-fill", "起播次数", (+pl.plays || 0) + " 次"],
+        ["bi-arrow-down-circle", "累计播放流量", fmtBytes(tr.bytes)],
+        ["bi-calendar2-day", "今日播放流量", fmtBytes(tr.todayBytes)],
+        ["bi-clock", "最近播放时间", fmtTime(lastAt)],
+      ];
+      if (pos > 0) rows.push(["bi-skip-start", "上次播放位置", fmtDur(pos)]);
+      const box = document.createElement("div");
+      box.className = "ide-modal wide pv-detail-modal";
+      box.innerHTML =
+        '<div class="m-title"><i class="bi ' + (mode === "traf" ? "bi-arrow-down-circle" : "bi-film") + '"></i>' +
+        '<span>播放详细信息</span>' +
+        '<button class="m-tbtn pv-detail-x" title="关闭"><i class="bi bi-x-lg"></i></button></div>' +
+        '<div class="m-body"><div class="pv-detail-grid">' +
+        rows.map(([icon, label, val]) =>
+          '<div class="pv-detail-item"><div class="pv-detail-k"><i class="bi ' + icon + '"></i>' + pvEsc(label) +
+          (label === "完整路径"
+            ? '<button class="pv-detail-copy" title="复制未打码的真实地址"><i class="bi bi-clipboard"></i> 复制真实地址</button>'
+            : '') + '</div>' +
+          '<div class="pv-detail-v" title="' + pvEsc(val) + '">' + pvEsc(val) + '</div></div>').join("") +
+        '</div></div>' +
+        '<div class="m-foot"><button class="m-cancel pv-detail-close">关闭</button>' +
+        '<button class="m-extra pv-detail-reset">清零此' + (mode === "traf" ? "流量" : "记录") + '</button>' +
+        '<button class="m-ok pv-detail-open">打开视频</button></div>';
+      const close = () => {
+        document.removeEventListener("keydown", onKey, true);
+        ov.removeEventListener("mousedown", onBackdrop);
+        box.remove();
+        if (!ov.querySelector(".ide-modal")) ov.classList.remove("show");
+      };
+      const onKey = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } };
+      const onBackdrop = (e) => { if (e.target === ov) close(); };
+      ov.appendChild(box);
+      ov.classList.add("show");
+      document.addEventListener("keydown", onKey, true);
+      ov.addEventListener("mousedown", onBackdrop);
+      box.querySelector(".pv-detail-x").onclick = close;
+      box.querySelector(".pv-detail-close").onclick = close;
+      box.querySelector(".pv-detail-copy").onclick = () => {
+        if (typeof copyText === "function") copyText(path);
+        else if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(path).then(() => toast("已复制到剪贴板", "ok"));
+      };
+      box.querySelector(".pv-detail-open").onclick = () => {
+        close();
+        if (typeof window.__idePlayerOpen === "function") window.__idePlayerOpen(path, baseName(path));
+      };
+      box.querySelector(".pv-detail-reset").onclick = async () => {
+        const url = mode === "traf" ? "/api/video_play_stats/traffic/reset" : "/api/video_play_stats/reset";
+        try {
+          const r = await fetch(url, {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            credentials: "same-origin", body: JSON.stringify({ path: path })
+          });
+          const d = await r.json();
+          if (!r.ok || !d.ok) throw new Error(d.error || "HTTP " + r.status);
+          toast("已清零", "ok");
+          close(); loadAll();
+        } catch (err) { toast("清零失败：" + (err.message || err), "err"); }
+      };
+    }
+
+    function bindList(listEl, mode) {
+      if (!listEl) return;
+      listEl.addEventListener("click", async (e) => {
+        const btn = e.target.closest("button");
+        if (!btn) {
+          const row = e.target.closest(".pv-hrow");
+          if (row) {
+            const p = row.getAttribute("data-pv-path");
+            if (p) pvShowDetail(p, mode);
+          }
+          return;
+        }
+        const open = btn.getAttribute("data-pv-open");
+        if (open != null) {
+          if (typeof window.__idePlayerOpen === "function") window.__idePlayerOpen(open, btn.getAttribute("data-pv-name") || "");
+          return;
+        }
+        const reset = btn.getAttribute("data-pv-reset");
+        const treset = btn.getAttribute("data-pv-treset");
+        if (reset == null && treset == null) return;
+        const url = reset == null ? "/api/video_play_stats/traffic/reset" : "/api/video_play_stats/reset";
+        const p = reset == null ? treset : reset;
+        try {
+          const r = await fetch(url, {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            credentials: "same-origin", body: JSON.stringify(p ? { path: p } : {})
+          });
+          const d = await r.json();
+          if (!r.ok || !d.ok) throw new Error(d.error || "HTTP " + r.status);
+          toast("已清零", "ok");
+          loadAll();
+        } catch (err) { toast("清零失败：" + (err.message || err), "err"); }
+      });
+    }
+    bindList(playListEl, "play"); bindList(trafListEl, "traf");
+
+    const playRefresh = q("#pvPlayRefresh"), trafRefresh = q("#pvTrafficRefresh");
+    if (playRefresh) playRefresh.onclick = loadAll;
+    if (trafRefresh) trafRefresh.onclick = loadAll;
+    const playClear = q("#pvPlayClear");
+    if (playClear) playClear.onclick = async () => {
+      try {
+        const r = await fetch("/api/video_play_stats/reset", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          credentials: "same-origin", body: JSON.stringify({})
+        });
+        const d = await r.json();
+        if (!r.ok || !d.ok) throw new Error(d.error || "HTTP " + r.status);
+        if (typeof window.__idePlayerHistoryClear === "function") window.__idePlayerHistoryClear();
+        if (typeof window.__idePlayerPositionsClear === "function") window.__idePlayerPositionsClear();
+        toast("已清空播放记录", "ok");
+        loadAll();
+      } catch (err) { toast("清空失败：" + (err.message || err), "err"); }
+    };
+    const trafClear = q("#pvTrafficClear");
+    if (trafClear) trafClear.onclick = async () => {
+      try {
+        const r = await fetch("/api/video_play_stats/traffic/reset", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          credentials: "same-origin", body: JSON.stringify({})
+        });
+        const d = await r.json();
+        if (!r.ok || !d.ok) throw new Error(d.error || "HTTP " + r.status);
+        toast("已清零流量统计", "ok");
+        loadAll();
+      } catch (err) { toast("清零失败：" + (err.message || err), "err"); }
+    };
+
+    window.addEventListener("storage", (e) => {
+      if (e.key === "ide.settings") syncControls();
+      else if (e.key === "ide.player.history") loadAll();
+    });
+    setInterval(() => {
+      if (!host.isConnected) return;
+      const sec = q("#sec-player");
+      if (sec && sec.style.display !== "none") loadAll();
+    }, 8000);
   }
 

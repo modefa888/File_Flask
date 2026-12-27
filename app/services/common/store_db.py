@@ -946,6 +946,21 @@ CREATE TABLE IF NOT EXISTS video_play_reports (
     created_at REAL NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_video_play_reports_created ON video_play_reports(created_at);
+-- 播放器流量统计（服务端）：按文件累计去重后的播放字节数，含今日分桶
+-- coverage 为本次播放已覆盖字节区间的位图（十六进制，每 bit 256KB），避免浏览器重复 Range 请求虚增流量
+CREATE TABLE IF NOT EXISTS video_traffic_stats (
+    id          TEXT PRIMARY KEY,
+    path        TEXT NOT NULL,
+    name        TEXT DEFAULT '',
+    bytes       INTEGER NOT NULL DEFAULT 0,
+    today_bytes INTEGER NOT NULL DEFAULT 0,
+    today       TEXT DEFAULT '',
+    coverage    TEXT DEFAULT '',
+    first_at    REAL NOT NULL DEFAULT 0,
+    last_at     REAL NOT NULL DEFAULT 0,
+    updated_at  REAL NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_video_traffic_last ON video_traffic_stats(last_at DESC);
 """
 
 
@@ -1201,6 +1216,8 @@ def _migrate_ai_columns(conn):
         ("file_hash", "quick_hash", "TEXT NOT NULL DEFAULT ''"),
         # API 令牌：功能模块白名单（JSON 数组，空 = 全部模块）
         ("api_token", "scopes", "TEXT NOT NULL DEFAULT ''"),
+        # 播放器流量：本次播放已覆盖字节区间位图（老库补列）
+        ("video_traffic_stats", "coverage", "TEXT DEFAULT ''"),
     ):
         try:
             cols = {r["name"] for r in conn.execute("PRAGMA table_info(%s)" % table)}

@@ -195,3 +195,138 @@
 }
 #sec-watchdog .wd-sec { color: #e5a34a; }
 :where(html.theme-light) #sec-watchdog .wd-sec { color: #b26a00; }
+
+/* ---------- 播放器：统计卡片 / 记录与流量列表 ---------- */
+#sec-player .pv-stats {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 10px;
+  margin-bottom: 14px;
+}
+#sec-player .pv-stat {
+  padding: 12px 14px; background: var(--sec-card); border: 1px solid var(--sec-border);
+  border-radius: 10px; min-width: 0;
+}
+#sec-player .pv-stat > i {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; border-radius: 7px; font-size: 14px;
+  color: var(--pv-ic); background: var(--pv-ic-bg);
+}
+#sec-player .pv-stat.c-dur   { --pv-ic: #3b82f6; --pv-ic-bg: rgba(59, 130, 246, .16); }
+#sec-player .pv-stat.c-plays { --pv-ic: #22c55e; --pv-ic-bg: rgba(34, 197, 94, .16); }
+#sec-player .pv-stat.c-traf  { --pv-ic: #f59e0b; --pv-ic-bg: rgba(245, 158, 11, .16); }
+#sec-player .pv-stat.c-today { --pv-ic: #a855f7; --pv-ic-bg: rgba(168, 85, 247, .16); }
+#sec-player .pv-stat.c-recent{ --pv-ic: #06b6d4; --pv-ic-bg: rgba(6, 182, 212, .16); }
+:where(html.theme-light) #sec-player .pv-stat > i { filter: saturate(1.15); }
+#sec-player .pv-stat-t { font-size: 12px; color: var(--sec-desc); margin: 4px 0 2px; }
+#sec-player .pv-stat-v { font-size: 17px; font-weight: 600; color: var(--sec-label); line-height: 1.35; word-break: break-all; }
+#sec-player .pv-stat-s { font-size: 11px; color: var(--sec-desc); margin-top: 3px; }
+#sec-player .wd-hd {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  margin: 22px 0 10px; font-size: 13px; font-weight: 600; color: var(--sec-label);
+}
+#sec-player .wd-hd em { font-style: normal; font-weight: 400; font-size: 12px; color: var(--sec-desc); margin-left: 6px; }
+#sec-player .wd-hd-acts { display: flex; gap: 6px; flex: none; }
+#sec-player .pv-list { gap: 8px; max-height: 420px; }
+#sec-player .pv-hrow {
+  align-items: center; gap: 12px; padding: 11px 14px;
+  border-radius: 8px; transition: background .15s ease;
+}
+#sec-player .pv-hrow:hover { background: var(--sec-card); }
+#sec-player .pv-hrow .set-info { min-width: 0; flex: 1; }
+#sec-player .pv-hrow .set-label {
+  display: flex; align-items: center; min-width: 0; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; font-size: 13px;
+}
+#sec-player .pv-ric { flex: none; margin-right: 8px; font-size: 14px; color: var(--pv-ic); }
+#sec-player .pv-hrow.c-play .pv-ric { color: #3b82f6; }
+#sec-player .pv-hrow.c-traf .pv-ric { color: #f59e0b; }
+#sec-player .pv-name {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+#sec-player .pv-hrow .fh-badge { flex: none; }
+#sec-player .pv-hrow .set-desc {
+  margin-top: 4px; font-size: 11.5px; color: var(--sec-desc);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+#sec-player .pv-hrow .set-desc.pv-meta {
+  display: flex; align-items: center; gap: 12px; overflow: visible;
+}
+#sec-player .pv-path {
+  flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+#sec-player .pv-meta-tags {
+  flex: none; white-space: nowrap; color: var(--sec-desc); font-variant-numeric: tabular-nums;
+}
+#sec-player .pv-acts { flex: none; display: flex; gap: 6px; }
+#sec-player .pv-bar {
+  height: 4px; margin-top: 8px; border-radius: 2px; overflow: hidden;
+  background: var(--sec-line);
+}
+#sec-player .pv-bar span {
+  display: block; height: 100%; border-radius: 2px;
+  background: linear-gradient(90deg, #f59e0b, #fbbf24);
+}
+#sec-player .pv-quota {
+  padding: 11px 14px; margin-top: 12px; border-radius: 8px;
+  background: var(--sec-card); border: 1px solid var(--sec-border);
+}
+#sec-player .pv-quota-hd {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  font-size: 11.5px; color: var(--sec-desc);
+}
+#sec-player .pv-quota-num { font-variant-numeric: tabular-nums; }
+#sec-player .pv-quota-badge {
+  display: inline-block; padding: 1px 7px; border-radius: 8px; font-size: 10.5px;
+  background: rgba(34, 197, 94, .14); color: #22c55e;
+}
+#sec-player .pv-quota-badge.off { background: var(--sec-line); color: var(--sec-desc); }
+#sec-player .pv-quota-badge.on { background: rgba(239, 68, 68, .16); color: #ef4444; font-weight: 600; }
+#sec-player .pv-quota-bar {
+  height: 5px; margin-top: 8px; border-radius: 3px; overflow: hidden; background: var(--sec-line);
+}
+#sec-player .pv-quota-bar span {
+  display: block; height: 100%; border-radius: 3px;
+  background: linear-gradient(90deg, #3b82f6, #22c55e); transition: width .3s ease;
+}
+#sec-player .pv-quota-bar.blocked span { background: linear-gradient(90deg, #f59e0b, #ef4444); }
+#sec-player .pv-hrow { cursor: pointer; }
+#sec-player .pv-hrow .set-btn { cursor: pointer; }
+
+/* 播放详情悬浮框（点列表行弹出）：弹窗挂在 #modalOverlay 下，需自带设置页 token */
+.pv-detail-modal {
+  width: 520px;
+  --sec-card: #2b2b2c;
+  --sec-border: #3c3c3d;
+  --sec-label: #e6e6e6;
+  --sec-desc: #9a9a9a;
+  --sec-switch-on: #4fc1ff;
+}
+:where(html.theme-light) .pv-detail-modal {
+  --sec-card: #f6f7f8;
+  --sec-border: #e0e0e0;
+  --sec-label: #1f2328;
+  --sec-desc: #6b6b6b;
+  --sec-switch-on: #0a6aa8;
+}
+.pv-detail-modal .m-body { padding: 16px 18px; }
+.pv-detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; }
+.pv-detail-item {
+  min-width: 0; padding: 10px 12px; border-radius: 8px;
+  background: var(--sec-card); border: 1px solid var(--sec-border);
+}
+.pv-detail-item:first-child { grid-column: 1 / -1; }
+.pv-detail-k {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 11.5px; color: var(--sec-desc); margin-bottom: 5px;
+}
+.pv-detail-k i { color: var(--sec-switch-on); }
+.pv-detail-copy {
+  margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 4px;
+  padding: 3px 8px; border-radius: 5px; border: 1px solid var(--sec-border);
+  background: var(--sec-ctl-bg, var(--sec-card)); color: var(--sec-label);
+  font-size: 11px; cursor: pointer; transition: filter .15s ease;
+}
+.pv-detail-copy:hover { filter: brightness(1.15); }
+.pv-detail-v {
+  font-size: 13px; color: var(--sec-label); line-height: 1.5;
+  word-break: break-all; overflow-wrap: anywhere;
+}

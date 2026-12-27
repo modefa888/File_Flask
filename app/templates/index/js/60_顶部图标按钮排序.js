@@ -1,7 +1,7 @@
         // ========== 顶部工具栏图标按钮：按住拖动排序（顺序本地保存，可恢复默认） ==========
         (function initNavbarIconSort() {
             const STORE_KEY = 'fm_navbar_icon_order_v1';
-            const DEFAULT_ORDER = ['fav', 'vault', 'media', 'share', 'upload', 'dup', 'dcmp', 'ver', 'delhist', 'refresh', 'workbuddy'];
+            const DEFAULT_ORDER = ['fav', 'vault', 'media', 'playhist', 'share', 'upload', 'dup', 'dcmp', 'ver', 'delhist', 'refresh', 'workbuddy'];
             const THRESHOLD = 5;   // 移动超过 5px 才算拖动，原地点按仍然是按钮点击
 
             function _buttons() {

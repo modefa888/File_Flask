@@ -63,6 +63,8 @@ _log = get_logger()
 
 _CFG_KEY = "update_cfg"
 _LAST_KEY = "update_last"
+_HIST_KEY = "update_history"
+_HIST_MAX = 80
 
 _DEFAULT_CFG = {
     "repo": "",              # owner/repo / https://github.com/owner/repo / git@github.com:owner/repo.git
@@ -775,6 +777,65 @@ def _save_last(run):
         set_meta(_LAST_KEY, json.dumps(all_last, ensure_ascii=False))
     except Exception as e:
         _log.warning("保存更新结果失败: %s", e)
+    _append_history(run)
+
+
+def _append_history(run):
+    """把每次执行结果追加到持久化更新历史（跨重启保留，最多 _HIST_MAX 条）。"""
+    try:
+        events = list(run.get("events") or [])
+        summary = ""
+        for ev in reversed(events):
+            if ev.get("level") in ("ok", "error"):
+                summary = str(ev.get("text") or "")[:300]
+                break
+        entry = {
+            "id": run.get("id"),
+            "kind": run.get("kind") or "update",
+            "status": run.get("status"),
+            "from": run.get("from"),
+            "to": run.get("to"),
+            "started_at": run.get("started_at") or 0,
+            "finished_at": run.get("finished_at") or _now(),
+            "error": run.get("error") or "",
+            "restart_mode": (load_config().get("restart_mode") or "none"),
+            "message": summary,
+            "events": events[-40:],
+        }
+        try:
+            raw = get_meta(_HIST_KEY)
+            items = json.loads(raw) if raw else []
+        except Exception:
+            items = []
+        if not isinstance(items, list):
+            items = []
+        items = [x for x in items if isinstance(x, dict) and x.get("id") != entry["id"]]
+        items.insert(0, entry)
+        if len(items) > _HIST_MAX:
+            items = items[:_HIST_MAX]
+        set_meta(_HIST_KEY, json.dumps(items, ensure_ascii=False))
+    except Exception as e:
+        _log.warning("保存更新历史失败: %s", e)
+
+
+def history(limit=None):
+    """更新历史（最新在前）。"""
+    try:
+        raw = get_meta(_HIST_KEY)
+        items = json.loads(raw) if raw else []
+    except Exception:
+        items = []
+    if not isinstance(items, list):
+        items = []
+    return items[:max(1, int(limit))] if limit else items
+
+
+def clear_history():
+    try:
+        set_meta(_HIST_KEY, "[]")
+    except Exception as e:
+        _log.warning("清空更新历史失败: %s", e)
+    return []
 
 
 def last_result(kind=None):

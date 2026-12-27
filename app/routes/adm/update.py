@@ -7,6 +7,8 @@ GET  /admin/update                 旧地址：重定向到后台管理的「在
 接口
 ----
 GET  /api/adm/update               页面初始化：配置（token 脱敏）+ 本地版本 + 上次结果 + 当前任务
+GET  /api/adm/update/history       更新历史（最新在前，?limit= 可限制条数）
+POST /api/adm/update/history/clear 清空更新历史
 POST /api/adm/update/check         检查远端是否有更新（?method=api|git 可临时覆盖配置）
 POST /api/adm/update/config        保存配置（仓库 / 分支 / 令牌 / 检查方式 / 重启方式…）
 POST /api/adm/update/init          把当前目录初始化为 Git 仓库（ZIP 安装后的补装）→ {run_id}
@@ -71,6 +73,27 @@ def api_state():
     except Exception as e:
         _log.error("读取在线更新状态失败: %s", e)
         return _fail("读取更新状态失败：%s" % e, 500)
+
+
+@bp.route("/api/adm/update/history")
+def api_history():
+    try:
+        limit = request.args.get("limit", type=int)
+        items = updater.history(limit)
+        return jsonify({"ok": True, "items": items, "total": len(updater.history())})
+    except Exception as e:
+        _log.error("读取更新历史失败: %s", e)
+        return _fail("读取更新历史失败：%s" % e, 500)
+
+
+@bp.route("/api/adm/update/history/clear", methods=["POST"])
+def api_history_clear():
+    try:
+        updater.clear_history()
+        return jsonify({"ok": True, "items": []})
+    except Exception as e:
+        _log.error("清空更新历史失败: %s", e)
+        return _fail("清空更新历史失败：%s" % e, 500)
 
 
 @bp.route("/api/adm/update/config", methods=["POST"])

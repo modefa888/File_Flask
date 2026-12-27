@@ -85,6 +85,7 @@ ADM.modules.push({
             dbFile: null, store: null,
             inspect: null, inspectBusy: false, inspectSeq: 0, picked: {},
             sfx: 'git',                /* 当前任务写入哪个 Tab 的进度面板 */
+            hist: [], histFilter: 'all', histSelected: '',
             poll: null, wait: null
         };
 
@@ -443,6 +444,41 @@ ADM.modules.push({
         </div>
     </form>`;
 
+        /* 更新记录：每次执行结果（含版本变化 / 日志）持久化在数据库，跨重启保留 */
+        var HISTORY_PANEL = `
+    <section class="adm-card">
+        <div class="adm-section-head">
+            <h3><i class="bi bi-journal-text"></i> 更新记录</h3>
+            <span class="adm-spacer"></span>
+            <span class="adm-hint" id="uHistCount"></span>
+            <select class="adm-select" id="uHistFilter" style="margin-left:8px;width:auto;height:28px;font-size:12px">
+                <option value="all">全部记录</option>
+                <option value="update">仅更新操作</option>
+                <option value="done">仅成功</option>
+                <option value="error">仅失败</option>
+            </select>
+            <button class="adm-btn ghost sm" id="uBtnHistRefresh" type="button" style="margin-left:8px">
+                <i class="bi bi-arrow-repeat"></i> 刷新
+            </button>
+            <button class="adm-btn ghost sm" id="uBtnHistClear" type="button" style="margin-left:8px">
+                <i class="bi bi-trash"></i> 清空记录
+            </button>
+        </div>
+        <div class="upd-hist-list" id="uHistList">
+            <div class="upd-empty">正在读取更新记录…</div>
+        </div>
+        <div class="upd-tip upd-bk-tip">每次 Git / ZIP 更新、备份 / 恢复、仅重启或 store.db 同步后都会自动记一条，
+            包含版本变化、结果与执行日志；记录持久化在数据库，最多保留 80 条。</div>
+    </section>
+    <section class="adm-card" id="uHistDetailCard" style="display:none">
+        <div class="adm-section-head">
+            <h3><i class="bi bi-list-ul"></i> 执行日志 <span class="adm-hint" id="uHistDetailTitle"></span></h3>
+            <span class="adm-spacer"></span>
+            <button class="adm-btn ghost sm" id="uBtnHistClose" type="button">收起</button>
+        </div>
+        <div class="upd-log upd-hist-log" id="uHistDetailLog"></div>
+    </section>`;
+
         /* 「仅重启 / 备份代码」与更新方式无关，放到 Tab 行右侧，不占更新操作列 */
         var TOP_ACTIONS = `
         <div class="upd-top-actions">
@@ -475,6 +511,11 @@ ADM.modules.push({
                             id: 'dbsync', name: 'store.db 同步', icon: 'bi-database',
                             content: '<div class="upd-pane">' + DB_PANEL + progressPanel('db') + '</div>',
                             onShow: function () { loadStoreStatus(); }
+                        },
+                        {
+                            id: 'history', name: '更新记录', icon: 'bi-journal-text',
+                            content: '<div class="upd-pane">' + HISTORY_PANEL + '</div>',
+                            onShow: function () { loadHistory(); }
                         }
                     ], { key: 'upd-method' }) +
                     TOP_ACTIONS +
@@ -764,6 +805,7 @@ ADM.modules.push({
                         reloadState().catch(function () { });
                     }
                     if (run.kind === 'backup' || run.kind === 'restore') loadBackups();
+                    loadHistory();
                     if (S.sfx === 'db') {
                         loadStoreStatus();
                         /* 同步完成后用同一来源重新比对，差异面板立即反映最新状态 */
@@ -774,6 +816,7 @@ ADM.modules.push({
                 } else if (run.status === 'error') {
                     stopPoll();
                     setBusy(false);
+                    loadHistory();
                     toast(run.error || '执行失败', 'err');
                 } else if (run.status === 'restarting') {
                     stopPoll();
@@ -1171,6 +1214,84 @@ ADM.modules.push({
                 if (!alive()) return;
                 q('uBkList').innerHTML =
                     '<div class="upd-empty">读取备份记录失败：' + ADM.esc(e.message) + '</div>';
+            }
+        }
+
+        /* ------------------------------------------------------------ 更新记录 */
+        var HIST_KIND = {
+            update: 'Git 更新', init: '初始化仓库', restart: '仅重启', zip: 'ZIP 更新',
+            backup: '代码备份', restore: '恢复备份', dbsync: 'store.db 同步',
+            dbschema: '表结构更新', dbbackup: '数据库快照', dbdelete: '删除快照'
+        };
+        function renderHistory() {
+            var list = q('uHistList');
+            if (!list) return;
+            var items = S.hist || [], f = S.histFilter || 'all';
+            var shown = items.filter(function (it) {
+                if (f === 'done' || f === 'error') return it.status === f;
+                if (f === 'update') return ['update', 'zip', 'init', 'restart'].indexOf(it.kind) >= 0;
+                return true;
+            });
+            var cnt = q('uHistCount');
+            if (cnt) cnt.textContent = '共 ' + items.length + ' 条' +
+                (shown.length !== items.length ? '，显示 ' + shown.length + ' 条' : '');
+            if (!shown.length) {
+                list.innerHTML = '<div class="upd-empty">' +
+                    (items.length ? '没有符合条件的更新记录' : '暂无更新记录，执行更新 / 备份 / 同步后会自动记录') +
+                    '</div>';
+                return;
+            }
+            list.innerHTML = shown.map(function (it) {
+                var ok = it.status === 'done';
+                var ver = (it.from || it.to)
+                    ? '<span class="adm-hint mono">' + ADM.esc(String(it.from || '—').slice(0, 7)) +
+                      ' → ' + ADM.esc(String(it.to || '—').slice(0, 7)) + '</span>' : '';
+                var summary = it.error ? ADM.esc(it.error) : ADM.esc(it.message || '');
+                return '<div class="upd-bk upd-hist-item' +
+                    (S.histSelected === it.id ? ' sel' : '') + '" data-id="' + ADM.esc(it.id || '') + '">' +
+                    '<div class="upd-bk-main">' +
+                        '<div class="upd-bk-name">' +
+                            '<span class="adm-badge ' + (ok ? 'ok' : 'bad') + '">' +
+                                (ok ? '成功' : '失败') + '</span> ' +
+                            ADM.esc(HIST_KIND[it.kind] || it.kind || '操作') + ' ' + ver +
+                        '</div>' +
+                        '<div class="upd-bk-meta">' + ADM.esc(fmtDate(it.finished_at)) +
+                            (it.restart_mode ? ' · 重启：' + ADM.esc(it.restart_mode) : '') +
+                            (summary ? '<br>' + summary : '') + '</div>' +
+                    '</div>' +
+                    '<div class="upd-bk-acts">' +
+                        '<button class="adm-btn ghost sm" data-hist-log="1" type="button">' +
+                            '<i class="bi bi-file-text"></i> 日志</button>' +
+                    '</div></div>';
+            }).join('');
+        }
+        function showHistDetail(id) {
+            var it = (S.hist || []).filter(function (x) { return x.id === id; })[0];
+            var card = q('uHistDetailCard');
+            if (!it || !card) return;
+            S.histSelected = id;
+            q('uHistDetailTitle').textContent =
+                (HIST_KIND[it.kind] || it.kind || '操作') + ' · ' + fmtDate(it.finished_at) +
+                ' · ' + (it.status === 'done' ? '成功' : '失败');
+            var lines = (it.events || []).map(function (ev) {
+                return '<span class="ln"><span class="t">' + ADM.esc(fmtTime(ev.t)) + '</span>' +
+                    '<span class="' + ADM.esc(ev.level || 'info') + '">' + ADM.esc(ev.text) + '</span></span>';
+            }).join('');
+            q('uHistDetailLog').innerHTML = lines || '<span class="ln dim">无执行日志</span>';
+            card.style.display = '';
+            renderHistory();
+        }
+        async function loadHistory() {
+            try {
+                var d = await ADM.api('/api/adm/update/history');
+                if (!alive()) return;
+                S.hist = d.items || [];
+                renderHistory();
+            } catch (e) {
+                if (!alive()) return;
+                var list = q('uHistList');
+                if (list) list.innerHTML =
+                    '<div class="upd-empty">读取更新记录失败：' + ADM.esc(e.message) + '</div>';
             }
         }
 
@@ -1582,6 +1703,7 @@ ADM.modules.push({
                 }
                 loadBackups();      /* 备份 Tab 的列表（切到该 Tab 时也会再刷新一次） */
                 loadStoreStatus();  /* 初始就选中 store.db Tab 时 onShow 不会触发，这里主动加载 */
+                loadHistory();      /* 更新记录 Tab 初始加载 */
                 /* store.db 任务进行中刷新了页面：续上进度轮询（不与代码更新任务抢同一个定时器） */
                 if (!(st.run && st.run.status === 'running')) {
                     ADM.api('/api/adm/update/store/task').then(function (run) {
@@ -1742,6 +1864,36 @@ ADM.modules.push({
             if (r) { restoreStoreBackup(r.dataset.dbRestore); return; }
             var d = e.target.closest('[data-db-del]');
             if (d) deleteStoreBackup(d.dataset.dbDel);
+        });
+        /* 更新记录：筛选 / 刷新 / 清空 / 查看执行日志 */
+        q('uHistFilter').addEventListener('change', function () {
+            S.histFilter = this.value || 'all';
+            renderHistory();
+        });
+        q('uBtnHistRefresh').addEventListener('click', loadHistory);
+        q('uBtnHistClear').addEventListener('click', async function () {
+            var go = await ADM.confirm('清空更新记录',
+                '仅清空「更新记录」列表，不影响备份文件与当前代码。', '清空');
+            if (!go) return;
+            try {
+                await ADM.api('/api/adm/update/history/clear', { method: 'POST' });
+                S.hist = [];
+                S.histSelected = '';
+                q('uHistDetailCard').style.display = 'none';
+                renderHistory();
+                toast('更新记录已清空', 'ok');
+            } catch (e) { toast(e.message, 'err'); }
+        });
+        q('uHistList').addEventListener('click', function (e) {
+            var b = e.target.closest('[data-hist-log]');
+            if (!b) return;
+            var row = b.closest('[data-id]');
+            if (row) showHistDetail(row.dataset.id);
+        });
+        q('uBtnHistClose').addEventListener('click', function () {
+            q('uHistDetailCard').style.display = 'none';
+            S.histSelected = '';
+            renderHistory();
         });
 
         /* Esc 关闭配置框；模块被切走时移除监听，避免重复绑定 */

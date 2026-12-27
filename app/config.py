@@ -370,10 +370,14 @@ def _resolve_ffmpeg_bin():
     candidates = []
     if os.name != "nt":
         candidates = ["/usr/bin/ffmpeg", "/usr/local/bin/ffmpeg"]
-    path_bin = shutil.which("ffmpeg") or "ffmpeg"
     for c in candidates:
         if os.path.isfile(c):
             return c
+    # 一键安装（用户级）默认软链到 ~/.local/bin，服务进程 PATH 未包含该目录时也要能识别
+    user_bin = os.path.join(os.path.expanduser("~"), ".local", "bin", "ffmpeg")
+    if os.path.isfile(user_bin):
+        return user_bin
+    path_bin = shutil.which("ffmpeg") or "ffmpeg"
     return path_bin
 
 

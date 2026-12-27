@@ -171,6 +171,29 @@ def _resolve_gradle():
             "strip": 1, "sub": f"gradle-{v}", "kind": "zip", "files": [("bin/gradle", "gradle")]}
 
 
+def _resolve_ffmpeg():
+    """FFmpeg 官方静态编译包（johnvansickle）。
+
+    固定入口 ffmpeg-release-<arch>-static.tar.xz 始终指向最新稳定版，不用联网解析版本号；
+    按本机架构选择对应静态包，解压后一级目录即 ffmpeg / ffprobe（strip=1）。
+    """
+    import platform
+    mach = (platform.machine() or "").lower()
+    if mach in ("aarch64", "arm64"):
+        arch = "arm64"
+    elif mach.startswith("armv7") or mach == "armhf":
+        arch = "armhf"
+    elif mach.startswith("arm"):
+        arch = "armel"
+    else:
+        arch = "amd64"
+    name = f"ffmpeg-release-{arch}-static.tar.xz"
+    return {"version": "",
+            "url": f"https://johnvansickle.com/ffmpeg/releases/{name}",
+            "strip": 1, "sub": name[:-len(".tar.xz")],
+            "files": [("ffmpeg", "ffmpeg"), ("ffprobe", "ffprobe")]}
+
+
 # ======================================================================
 # 安装方案表（key 由前端回传，仅用于在表内查找，不参与命令拼接）
 # ======================================================================
@@ -256,7 +279,13 @@ PLANS = {
     "docker-compose": [dict(key="apt", mode="system", label="系统包（需要管理员权限）",
                             packages=["docker-compose-plugin"])],
     "jq": [dict(key="apt", mode="system", label="系统包（需要管理员权限）", packages=["jq"])],
-    "ffmpeg": [dict(key="apt", mode="system", label="系统包（需要管理员权限）", packages=["ffmpeg"])],
+    "ffmpeg": [
+        dict(key="user", mode="user", label="官方静态编译版（用户级，无需管理员）",
+             size="约 40 MB", dest="ffmpeg", resolver=_resolve_ffmpeg, strip=1,
+             files=[("ffmpeg", "ffmpeg"), ("ffprobe", "ffprobe")],
+             note="下载官方最新稳定版静态包到 ~/.local/ffmpeg，并软链 ffmpeg / ffprobe 到 ~/.local/bin"),
+        dict(key="apt", mode="system", label="系统包（需要管理员权限）", packages=["ffmpeg"]),
+    ],
     "tmux": [dict(key="apt", mode="system", label="系统包（需要管理员权限）", packages=["tmux"])],
     "cmake": [dict(key="apt", mode="system", label="系统包（需要管理员权限）", packages=["cmake"])],
     "uv": [dict(key="user", mode="user", label="官方安装脚本（用户级，无需管理员）",

@@ -88,12 +88,27 @@ def is_running(tid):
         return tid in _RUNNING
 
 
+def _which_exe(name):
+    """解析可执行文件：优先自定义路径与用户级目录（~/.local/bin 等），再退回进程 PATH。
+
+    这样一键安装到 ~/.local/bin 的 ffmpeg / aria2c 无需重启服务就能被下载中心识别。
+    """
+    try:
+        from ..ide import envprobe
+        p = envprobe.resolve_exe(name)
+        if p:
+            return p
+    except Exception:
+        pass
+    return shutil.which(name) or ""
+
+
 def aria2_path():
-    return shutil.which("aria2c") or ""
+    return _which_exe("aria2c")
 
 
 def ffmpeg_path():
-    return shutil.which("ffmpeg") or ""
+    return _which_exe("ffmpeg")
 
 
 def env_info():

@@ -1974,5 +1974,97 @@ html.theme-light .dlc-info { box-shadow: 0 22px 60px rgba(31, 41, 55, .22); }
   font-weight: 600;
 }
 
+/* ---------------- 一键安装 ffmpeg（失败任务 / 详情弹窗入口 + 进度弹窗） ---------------- */
+.dlc-trow3 .dlc-instbtn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  margin-left: 2px;
+  border: 1px solid var(--dlc-acc);
+  border-radius: 6px;
+  background: rgba(79, 193, 255, .10);
+  color: var(--dlc-acc);
+  font-size: 11px;
+  font-family: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.dlc-trow3 .dlc-instbtn:hover { background: rgba(79, 193, 255, .22); }
+.dlc-trow3 .dlc-instbtn .bi { font-size: 11px; }
+.dlc-ifacts { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.dlc-ifacts .dlc-mini { margin-left: 0; }
+.dlc-mini.primary {
+  border-color: var(--dlc-acc);
+  color: var(--dlc-acc);
+  background: rgba(79, 193, 255, .10);
+}
+.dlc-mini.primary:hover { background: rgba(79, 193, 255, .22); }
+
+.dlc-inst {
+  width: min(720px, 94vw);
+  height: auto;
+  max-height: min(660px, 88vh);
+}
+.dlc-inst .dlc-pick-head .dlc-sp { flex: 1; }
+.dlc-inst-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  overflow: hidden;
+}
+.dlc-inst-meta { font-size: 11.5px; line-height: 1.65; color: var(--dlc-fg2); word-break: break-word; }
+.dlc-inst-log {
+  flex: 1;
+  min-height: 170px;
+  max-height: 340px;
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--dlc-line2);
+  background: var(--dlc-card2);
+  color: var(--dlc-fg2);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-all;
+  user-select: text;
+}
+.dlc-inst-log .h { color: var(--dlc-fg); font-weight: 600; }
+.dlc-inst-log .ok { color: var(--dlc-ok); }
+.dlc-inst-log .err { color: var(--dlc-bad); }
+.dlc-inst-log .dim { color: var(--dlc-dim); }
+.dlc-inst-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--dlc-line2);
+  background: var(--dlc-card);
+}
+.dlc-inst-foot .dlc-sp { flex: 1; }
+.dlc-inst-state {
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--dlc-fg2);
+}
+.dlc-inst-state.ok { color: var(--dlc-ok); }
+.dlc-inst-state.err {
+  color: var(--dlc-bad);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 
 

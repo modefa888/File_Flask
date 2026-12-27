@@ -520,6 +520,10 @@ function openDownloadCenter(view, opts) {
   dlView(view || DL.view);     // 统一入口：同时同步左侧导航高亮 + 顶部工具行 + 内容区
   dlPollStart();
   dlReload(true);
+  // 补一次环境检测：ffmpeg 已装好时旧失败任务不再显示「一键安装」入口
+  dlLoadEnv().then(function () {
+    if (DL.view === "tasks" && DL.env && DL.env.ffmpeg) dlRenderTasks();
+  });
   return tab;
 }
 function downloadCenterVisible() {
@@ -1048,6 +1052,9 @@ function dlTaskCard(t) {
             : dlSize(done) + ' / ' + dlSize(size)) + '</span>' +
         '<span class="dlc-sp"></span>' +
         (t.error ? '<span class="dlc-terr" title="' + dlA(t.error) + '">' + esc(String(t.error)) + '</span>' : '') +
+        (dlErrNeedFfmpeg(t)
+          ? '<button class="dlc-instbtn" data-act="install-ffmpeg" title="一键安装 ffmpeg（用户级，约 40 MB，无需管理员权限）">' +
+            '<i class="bi bi-download"></i>一键安装 ffmpeg</button>' : '') +
         '<span class="dlc-speed">' + dlSpeed(speed) + '</span>' +
         '<span class="dlc-eta">' + (speed > 0 ? dlEta((size - done) / speed) : "") + '</span>' +
       '</div>' +
@@ -1140,6 +1147,214 @@ function dlPaintLive(id) {
   if (s) s.textContent = dlSpeed(st.speed);
   const e = card.querySelector(".dlc-eta");
   if (e) e.textContent = st.speed > 0 ? dlEta((size - st.bytes) / st.speed) : "";
+}
+
+/* ---------------- 一键安装 ffmpeg（下载中心失败任务用） ---------------- */
+/* 任务报错里出现「未安装 ffmpeg」且当前环境还没装好 ffmpeg 时，提供一键安装入口 */
+function dlErrNeedFfmpeg(t) {
+  const e = String((t && t.error) || "");
+  if (!e || !/ffmpeg/i.test(e)) return false;
+  if (DL.env && DL.env.ffmpeg) return false;
+  return /未安装|未装|请先安装|not found|no such file|missing/i.test(e);
+}
+const DL_INST = {
+  tid: "", timer: 0, offset: 0, taskId: "", plan: null,
+  lines: [], phase: "", done: false, ok: false, error: "", installed: [],
+};
+function dlInstMask() {
+  let m = document.getElementById("dlcInstMask");
+  if (!m) {
+    m = document.createElement("div");
+    m.id = "dlcInstMask";
+    m.className = "dlc-mask";
+    m.addEventListener("click", function (e) {
+      if (e.target === m) return dlInstClose();
+      const b = e.target.closest("[data-inst]");
+      if (!b) return;
+      const a = b.dataset.inst;
+      if (a === "close") return dlInstClose();
+      if (a === "cancel") return dlInstCancel();
+      if (a === "retry") return dlInstRetry();
+    });
+    document.body.appendChild(m);
+  }
+  return m;
+}
+function dlInstShow() {
+  const m = dlInstMask();
+  if (!m.querySelector(".dlc-inst")) {
+    const p = DL_INST.plan || {};
+    const meta = (p.label ? esc(p.label) : "官方静态编译版") +
+      (p.size ? " · " + esc(p.size) : "") +
+      " · 安装到 " + esc(p.install_dir || "~/.local") +
+      (p.note ? "（" + esc(p.note) + "）" : "");
+    m.innerHTML =
+      '<div class="dlc-pick dlc-inst">' +
+        '<div class="dlc-pick-head">' +
+          '<i class="bi bi-download"></i><b>一键安装 ffmpeg</b>' +
+          '<small>用户级安装 · 无需管理员权限</small>' +
+          '<span class="dlc-sp"></span>' +
+          '<button class="dlc-info-x" data-inst="close" title="关闭"><i class="bi bi-x-lg"></i></button>' +
+        '</div>' +
+        '<div class="dlc-inst-body">' +
+          '<div class="dlc-inst-meta">' + meta + '</div>' +
+          '<div class="dlc-inst-log" id="dlcInstLog"></div>' +
+        '</div>' +
+        '<div class="dlc-inst-foot" id="dlcInstFoot"></div>' +
+      '</div>';
+  }
+  m.classList.add("show");
+  dlInstPaintLog();
+  dlInstPaintFoot();
+}
+function dlInstClose() {
+  const m = document.getElementById("dlcInstMask");
+  if (m) { m.classList.remove("show"); m.innerHTML = ""; }
+}
+function dlInstPaintLog() {
+  const log = document.getElementById("dlcInstLog");
+  if (!log) return;
+  if (!DL_INST.lines.length) {
+    log.innerHTML = '<span class="dim">' + esc(DL_INST.phase || "等待输出…") + "</span>";
+  } else {
+    log.innerHTML = DL_INST.lines.map(function (l) {
+      return '<span class="' + esc(l.c || "") + '">' + esc(l.m) + "</span>";
+    }).join("\n");
+  }
+  log.scrollTop = log.scrollHeight;
+}
+function dlInstPaintFoot() {
+  const foot = document.getElementById("dlcInstFoot");
+  if (!foot) return;
+  if (DL_INST.tid) {
+    foot.innerHTML =
+      '<span class="dlc-inst-state"><i class="bi bi-hourglass-split"></i>正在安装，可关闭窗口后台继续…</span>' +
+      '<span class="dlc-sp"></span>' +
+      '<button class="dlc-btn sm danger" data-inst="cancel"><i class="bi bi-x-circle"></i>取消安装</button>' +
+      '<button class="dlc-btn sm" data-inst="close">后台运行</button>';
+  } else if (DL_INST.done && DL_INST.ok) {
+    foot.innerHTML =
+      '<span class="dlc-inst-state ok"><i class="bi bi-check2-circle"></i>安装完成' +
+      (DL_INST.installed.length ? "：" + esc(DL_INST.installed.join("  ")) : "") + "</span>" +
+      '<span class="dlc-sp"></span>' +
+      (DL_INST.taskId && dlFindTask(DL_INST.taskId)
+        ? '<button class="dlc-btn sm primary" data-inst="retry"><i class="bi bi-arrow-repeat"></i>重试下载任务</button>'
+        : "") +
+      '<button class="dlc-btn sm" data-inst="close">关闭</button>';
+  } else if (DL_INST.done) {
+    foot.innerHTML =
+      '<span class="dlc-inst-state err" title="' + dlA(DL_INST.error) + '">' +
+        '<i class="bi bi-x-circle"></i>安装失败：' + esc(DL_INST.error || "未知错误") + "</span>" +
+      '<span class="dlc-sp"></span>' +
+      '<button class="dlc-btn sm" data-inst="close">关闭</button>';
+  } else {
+    foot.innerHTML =
+      '<span class="dlc-inst-state"><i class="bi bi-hourglass-split"></i>正在启动安装任务…</span>' +
+      '<span class="dlc-sp"></span>' +
+      '<button class="dlc-btn sm" data-inst="close">后台运行</button>';
+  }
+}
+async function dlInstCancel() {
+  if (!DL_INST.tid) return;
+  const d = await dlReq("/api/env/install/cancel", {
+    method: "POST", body: JSON.stringify({ tid: DL_INST.tid }),
+  });
+  if (!d || d.error) toast((d && d.error) || "取消安装失败", "err");
+  else toast("已请求取消安装", "warn");
+}
+function dlInstRetry() {
+  const id = DL_INST.taskId;
+  dlInstClose();
+  const t = id ? dlFindTask(id) : null;
+  if (!t) { toast("任务信息已过期，请刷新后重试", "warn"); return; }
+  dlStartTask(t);
+}
+function dlInstPoll() {
+  clearTimeout(DL_INST.timer);
+  const tid = DL_INST.tid;
+  if (!tid) return;
+  fetch("/api/env/install/log?tid=" + encodeURIComponent(tid) + "&offset=" + DL_INST.offset, {
+    credentials: "same-origin", cache: "no-store",
+  })
+    .then(function (r) { return r.json(); })
+    .then(function (d) {
+      if (DL_INST.tid !== tid) return;
+      if (!d || d.error) {
+        DL_INST.tid = "";
+        DL_INST.done = true; DL_INST.ok = false;
+        DL_INST.error = (d && d.error) || "读取安装日志失败";
+        DL_INST.lines.push({ c: "err", m: "✘ " + DL_INST.error });
+        dlInstPaintLog(); dlInstPaintFoot();
+        return;
+      }
+      DL_INST.offset = d.offset;
+      (d.lines || []).forEach(function (l) { DL_INST.lines.push(l); });
+      dlInstPaintLog();
+      if (!d.done) { DL_INST.timer = setTimeout(dlInstPoll, 700); return; }
+      DL_INST.tid = "";
+      DL_INST.done = true;
+      DL_INST.ok = !!d.ok;
+      DL_INST.error = d.error || "";
+      DL_INST.installed = d.installed || [];
+      if (!d.ok) DL_INST.lines.push({ c: "err", m: "✘ 安装失败：" + (DL_INST.error || "未知错误") });
+      dlInstPaintLog(); dlInstPaintFoot();
+      if (d.ok) {
+        toast("ffmpeg 安装完成，可重试下载任务", "ok");
+        dlLoadEnv().then(function () { dlReload(true); });
+      } else {
+        toast("ffmpeg 安装失败：" + (DL_INST.error || ""), "err");
+      }
+    })
+    .catch(function (e) {
+      if (DL_INST.tid !== tid) return;
+      DL_INST.tid = "";
+      DL_INST.done = true; DL_INST.ok = false;
+      DL_INST.error = (e && e.message) || String(e);
+      DL_INST.lines.push({ c: "err", m: "✘ " + DL_INST.error });
+      dlInstPaintLog(); dlInstPaintFoot();
+    });
+}
+async function dlInstallFfmpeg(taskId) {
+  if (taskId) DL_INST.taskId = taskId;
+  if (DL_INST.tid) { dlInstShow(); return; }          // 已有安装任务在跑：直接看进度
+  const d = await dlReq("/api/env/install?id=ffmpeg&resolve=0");
+  if (!d || d.ok === false) { toast("获取安装方案失败：" + ((d && d.error) || "网络异常"), "err"); return; }
+  if (!d.enabled) { toast("已禁用一键安装（config.ENABLE_AUTO_INSTALL / ENABLE_EXEC = False）", "err"); return; }
+  const plans = d.plans || [];
+  const plan = plans.filter(function (p) { return p.mode === "user"; })[0];
+  if (!plan) {
+    const sys = plans.filter(function (p) { return p.mode === "system" && p.command; })[0];
+    toast(sys ? "没有可自动执行的安装方案，请在终端执行：" + sys.command : "没有可用的 ffmpeg 安装方案", "err");
+    return;
+  }
+  if (!plan.enabled) { toast("已禁用一键安装（config.ENABLE_AUTO_INSTALL = False）", "err"); return; }
+  const ok = await uiConfirm("一键安装 ffmpeg",
+    (plan.label || "官方静态编译版") + (plan.size ? "（" + plan.size + "）" : "") + "\n" +
+    "安装到：" + (plan.install_dir || "~/.local") + "，无需管理员权限。\n" +
+    "下载完成后自动创建 ~/.local/bin/ffmpeg，装好即可重试该下载任务。",
+    "开始安装", false);
+  if (!ok) return;
+  DL_INST.plan = plan;
+  DL_INST.tid = ""; DL_INST.offset = 0; DL_INST.lines = [];
+  DL_INST.done = false; DL_INST.ok = false; DL_INST.error = ""; DL_INST.installed = [];
+  DL_INST.phase = "正在启动安装任务…";
+  dlInstShow();
+  const r = await dlReq("/api/env/install", {
+    method: "POST", body: JSON.stringify({ id: "ffmpeg", key: plan.key, source: "panel" }),
+  });
+  if (!r || !r.tid) {
+    DL_INST.done = true; DL_INST.ok = false;
+    DL_INST.error = (r && r.error) || "启动安装任务失败";
+    DL_INST.lines.push({ c: "err", m: "✘ " + DL_INST.error });
+    dlInstPaintLog(); dlInstPaintFoot();
+    toast("启动安装失败：" + DL_INST.error, "err");
+    return;
+  }
+  DL_INST.tid = r.tid;
+  DL_INST.phase = "";
+  DL_INST.lines.push({ c: "h", m: r.title || "正在安装 ffmpeg…" });
+  dlInstPaintLog(); dlInstPaintFoot();
+  dlInstPoll();
 }
 
 /* ---------------- 视图二：下载记录 ---------------- */
@@ -1461,7 +1676,12 @@ function dlInfoOpen(id) {
     lines.push("错误信息：" + errTxt);
     body += '<div class="dlc-ifrow col"><span class="dlc-ifk">错误信息</span>' +
       '<div class="dlc-iferr" id="dlInfoErr">' + esc(errTxt) + '</div>' +
-      '<button class="dlc-mini" data-a="copy-err"><i class="bi bi-clipboard"></i>复制报错</button></div>';
+      '<div class="dlc-ifacts">' +
+        '<button class="dlc-mini" data-a="copy-err"><i class="bi bi-clipboard"></i>复制报错</button>' +
+        (dlErrNeedFfmpeg(t)
+          ? '<button class="dlc-mini primary" data-a="install-ffmpeg"><i class="bi bi-download"></i>一键安装 ffmpeg</button>'
+          : '') +
+      '</div></div>';
   }
   const m = document.createElement("div");
   m.className = "dlc-mask";
@@ -1493,6 +1713,7 @@ function dlInfoOpen(id) {
     if (a === "close") return close();
     if (a === "copy-all") return dlCopyText(lines.join("\n"), "任务信息已复制");
     if (a === "copy-err") return dlCopyText(errTxt, "报错信息已复制");
+    if (a === "install-ffmpeg") { close(); return dlInstallFfmpeg(id); }
     if (a === "copy-src") return dlCopyText(srcTxt, "来源已复制");
   });
 }
@@ -1550,6 +1771,7 @@ function dlOnClick(e) {
   const id = row ? row.dataset.id : "";
   const t = id ? dlFindTask(id) : null;
   if (act === "rename") return dlBeginRename(el, id);
+  if (act === "install-ffmpeg") return dlInstallFfmpeg(id);
   if (act === "new") return dlPickOpen({});
   // 「详细设置」→ 设置页的下载通知分区
   if (act === "dln-open") {

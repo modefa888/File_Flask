@@ -15,6 +15,17 @@
                 return data;
             }
 
+            // 保险箱解锁 / 锁定 / 加保护后，同步刷新文件列表、媒体集合与已打开的全盘搜索
+            function _refreshAfterVaultChange() {
+                if (typeof loadFiles === 'function' && typeof currentPath === 'string') loadFiles(currentPath);
+                if (typeof _mediaPanelRef !== 'undefined' && _mediaPanelRef &&
+                    typeof _loadMediaCollection === 'function') _loadMediaCollection();
+                const ov = document.getElementById('searchOverlay');
+                const kw = document.getElementById('searchKeyInput');
+                if (ov && ov.style.display === 'flex' && kw && kw.value.trim() &&
+                    typeof startSearch === 'function') startSearch();
+            }
+
             function fmtTime(ts) {
                 if (!ts) return '--';
                 const d = new Date(ts * 1000);
@@ -130,8 +141,8 @@
                             body: JSON.stringify({ password: pw }),
                         });
                         st.unlocked = true; st.items = d.items || [];
-                        // 解锁后受保护的文件重新出现在文件列表里
-                        if (typeof loadFiles === 'function' && typeof currentPath === 'string') loadFiles(currentPath);
+                        // 解锁后受保护的文件重新出现在文件列表 / 媒体集合 / 搜索结果里
+                        _refreshAfterVaultChange();
                         render();
                     } catch (e) { err(e.message); }
                     finally { busy = false; btn.disabled = false; }
@@ -210,7 +221,7 @@
                     try { await req('/api/vault/lock', { method: 'POST' }); } catch (_) { }
                     st.unlocked = false; st.items = [];
                     // 锁定后刷新列表：受保护的文件重新隐藏
-                    if (typeof loadFiles === 'function' && typeof currentPath === 'string') loadFiles(currentPath);
+                    _refreshAfterVaultChange();
                     render();
                 });
 
@@ -356,7 +367,7 @@
                         });
                         st.enabled = true; st.unlocked = true; st.items = d.items || [];
                         // 解锁后受保护的文件重新出现在列表里
-                        if (typeof loadFiles === 'function' && typeof currentPath === 'string') loadFiles(currentPath);
+                        _refreshAfterVaultChange();
                         onOk && onOk();
                         return true;
                     } catch (e) {
@@ -394,7 +405,7 @@
                         st.items = d.items || st.items;
                         toast('成功', '已加入保险箱：' + name + '（源文件保持不动）', 'success');
                         if (d.errors && d.errors.length) toast('提示', d.errors[0], 'danger');
-                        if (typeof loadFiles === 'function' && typeof currentPath === 'string') loadFiles(currentPath);
+                        _refreshAfterVaultChange();
                         const box = host();
                         if (box && box.classList.contains('show')) render();
                     } catch (e) { toast('错误', e.message, 'danger'); }

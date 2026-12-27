@@ -262,6 +262,37 @@ def filter_hidden(items, dir_abs):
     return keep
 
 
+def is_hidden_path(path, hidden=None):
+    """判断某个绝对路径是否处于保险箱保护中（含受保护目录的子项）。"""
+    hidden = hidden_paths() if hidden is None else hidden
+    if not hidden:
+        return False
+    p = os.path.abspath(os.path.normpath(str(path)))
+    for h in hidden:
+        hn = os.path.normpath(h)
+        if p == hn or p.startswith(hn.rstrip(os.sep) + os.sep):
+            return True
+    return False
+
+
+def hidden_sql_filter(hidden, col="abs_path"):
+    """生成 SQL 条件与参数，从索引查询中排除保险箱保护路径及其子项。
+
+    锁定状态按 session 区分，需在请求线程调用 hidden_paths() 后把结果传入；
+    后台线程没有 session，不能直接调用 hidden_paths()。
+    """
+    if not hidden:
+        return "1=1", []
+    clauses, params = [], []
+    for h in hidden:
+        hn = os.path.normpath(h)
+        prefix = hn.rstrip("/\\") + os.sep
+        escaped = prefix.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+        clauses.append(f"NOT ({col} = ? OR {col} LIKE ? ESCAPE '!')")
+        params.extend([hn, escaped + "%"])
+    return " AND ".join(clauses), params
+
+
 # ---------------------------------------------------------------- 接口
 # 直接访问受保护路径时兜底拦截（列表里已经隐藏，这里防止猜路径直接下载 / 预览）
 _GUARDED_PREFIXES = ("/api/download", "/api/stream", "/api/preview", "/api/properties",

@@ -55,16 +55,12 @@
 
             items.push({ divider: true });
             items.push({ icon: 'bi bi-info-circle', label: '文件信息', action: 'properties', cls: '' });
+            // 移动/复制：文件与文件夹通用
+            items.push({ icon: 'bi bi-arrow-right', label: '移动到...', action: 'move', cls: '' });
+            items.push({ icon: 'bi bi-plus-square', label: '复制到...', action: 'copy-to', cls: '' });
 
-            if (!isDir) {
-                items.push({ icon: 'bi bi-arrow-right', label: '移动到...', action: 'move', cls: '' });
-                items.push({ icon: 'bi bi-plus-square', label: '复制到...', action: 'copy-to', cls: '' });
-                items.push({ divider: true });
-                items.push({ icon: 'bi bi-trash3', label: '删除', action: 'delete', cls: 'danger' });
-            } else {
-                items.push({ divider: true });
-                items.push({ icon: 'bi bi-trash3', label: '删除文件夹', action: 'delete', cls: 'danger' });
-            }
+            items.push({ divider: true });
+            items.push({ icon: 'bi bi-trash3', label: isDir ? '删除文件夹' : '删除', action: 'delete', cls: 'danger' });
 
             items.forEach(item => {
                 if (item.divider) {
@@ -146,8 +142,8 @@
                 case 'share':
                     if (typeof openShareDialog === 'function') openShareDialog(absPath);
                     break;
-                case 'move': showMoveCopyDialog(absPath, 'move'); break;
-                case 'copy-to': showMoveCopyDialog(absPath, 'copy'); break;
+                case 'move': showMoveCopyDialog(absPath, 'move', isDir); break;
+                case 'copy-to': showMoveCopyDialog(absPath, 'copy', isDir); break;
                 case 'delete': deleteFiles([absPath]); break;
                 case 'edit': openEditor(absPath, false); break;
                 case 'open-ide': window.open('/ide?path=' + encodeURIComponent(absPath), '_blank'); break;

@@ -50,13 +50,12 @@
     addBtn("重命名", "✏️", "", function () { doRename(item); });
     var inMediaPage = _inMediaCollectionPage();
     if (!isDir(item)) {
-      if (!inMediaPage) {
-        addBtn("移动到…", "➡️", "", function () { setPendingOp("move", [itemAbs(item)]); });
-        addBtn("复制到…", "📑", "", function () { setPendingOp("copy", [itemAbs(item)]); });
-      }
       addBtn("分享", "🔗", "", function () { openShareSheet(item); });
     }
     if (!inMediaPage) {
+      // 移动/复制：文件与文件夹通用
+      addBtn("移动到…", "➡️", "", function () { setPendingOp("move", [itemAbs(item)]); });
+      addBtn("复制到…", "📑", "", function () { setPendingOp("copy", [itemAbs(item)]); });
       addBtn("压缩为 ZIP", "📦", "", function () { doCompress(item); });
     }
     if (isViewableArchiveName(item.name)) {

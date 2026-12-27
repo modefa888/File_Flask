@@ -28,6 +28,7 @@ from ...services.common.indexer import (
     _INDEX_META, _SEARCH_RESULTS, _SEARCH_LOCK,
 )
 from ...services.common.filecore import format_size
+from .vault import hidden_paths as _vault_hidden_paths
 
 
 _log = get_logger()
@@ -93,6 +94,9 @@ def api_search():
     if not keyword:
         return jsonify({"error": "搜索关键字不能为空"}), 400
 
+    # 保险箱解锁状态按 session 区分，必须在请求线程取好隐藏路径再交给后台任务
+    vault_hidden = _vault_hidden_paths()
+
     try:
         timeout = int(timeout)
         if timeout < 5 or timeout > 300:
@@ -145,7 +149,8 @@ def api_search():
                 # 相同条件（同一索引代次）的搜索短时间内复用结果：
                 # 全盘扫一遍要几十秒，用户重复点「搜索」不该再等一次
                 cache_key = (keyword.lower(), ext_filter, type_filter, min_size, max_size,
-                             root, tuple(sorted(skip_l)), meta.get("total_files"))
+                             root, tuple(sorted(skip_l)), meta.get("total_files"),
+                             tuple(sorted(vault_hidden)))
                 try:
                     hit = _INDEX_SEARCH_CACHE.get(cache_key)
                     if hit and time.time() - hit[0] < _INDEX_SEARCH_TTL:
@@ -156,7 +161,7 @@ def api_search():
                             keyword, ext_filter, type_filter, limit=1000,
                             min_size=min_size, max_size=max_size,
                             root=root, timeout=timeout, on_progress=_on_progress,
-                            on_tick=_on_tick)
+                            on_tick=_on_tick, vault_hidden=vault_hidden)
                         if skip_l:
                             items = [it for it in items if not _match_skip(it.get("path", ""), skip_l)]
                         if timed_out:
@@ -209,7 +214,8 @@ def api_search():
             items, status = _search_walk(root, keyword, ext_filter, type_filter, timeout, stop_event,
                                          max_results=5000, skip_dirs=skip_dirs,
                                          case_sensitive=case_sensitive,
-                                         min_size=min_size, max_size=max_size)
+                                         min_size=min_size, max_size=max_size,
+                                         vault_hidden=vault_hidden)
             dur = time.monotonic() - t0
             err = None
             if status == "error:":
@@ -341,9 +347,12 @@ def api_media_collection():
             cat_filters[cat] = (cmn, cmx)
     # 按具体扩展名过滤（如 webm,mp4），仅当扩展名属于目标分类时才生效
     ext_filter = (request.args.get("ext", "") or "").strip().lower()
+    # 保险箱锁定时不展示受保护文件（含受保护文件夹内的媒体文件）
+    vault_hidden = _vault_hidden_paths()
     return jsonify(_query_media_collection(media_type, keyword, page, page_size,
                                            min_size, max_size, cat_filters,
-                                           ext_filter=ext_filter or None))
+                                           ext_filter=ext_filter or None,
+                                           vault_hidden=vault_hidden))
 
 
 @bp.route("/api/index/build", methods=["POST"])

@@ -241,7 +241,7 @@ def _like_escape(value):
 
 
 def _query_index(keyword, ext_filter, type_filter, limit=5000, min_size=0, max_size=0,
-                 root=None, timeout=None, on_progress=None, on_tick=None):
+                 root=None, timeout=None, on_progress=None, on_tick=None, vault_hidden=None):
     """从索引中查询，返回 (items, timed_out)。
 
     min_size / max_size 为字节数，0 表示该侧不限（目录不参与大小过滤）。
@@ -251,7 +251,11 @@ def _query_index(keyword, ext_filter, type_filter, limit=5000, min_size=0, max_s
     on_progress(n)：已扫描条数（仅在取到匹配批次时回调）。
     on_tick()：扫描期间的「心跳」（progress handler 里调用），用于刷新耗时 / 进度，
                没有匹配项时也能让前端看到搜索还在进行。
+    vault_hidden：保险箱锁定时需隐藏的路径集合（由请求线程传入；None 时按当前会话取）。
     """
+    if vault_hidden is None:
+        from ...routes.common.vault import hidden_paths as _vault_hidden_paths
+        vault_hidden = _vault_hidden_paths()
     conn = _get_index_conn()
     try:
         # 索引库很大（600 万条 ≈ 4GB），加大页缓存能明显减少重复页读取
@@ -301,6 +305,13 @@ def _query_index(keyword, ext_filter, type_filter, limit=5000, min_size=0, max_s
                 where_clauses.append("(abs_path = ? OR abs_path LIKE ? ESCAPE '!')")
                 params.extend([root_abs, prefix])
 
+        # 保险箱保护中（锁定时）的路径及其子项不参与搜索
+        if vault_hidden:
+            from ...routes.common.vault import hidden_sql_filter
+            clause, hparams = hidden_sql_filter(vault_hidden)
+            where_clauses.append(clause)
+            params.extend(hparams)
+
         where_sql = " AND ".join(where_clauses) if where_clauses else "1=1"
         params.append(limit)
 
@@ -334,7 +345,8 @@ def _query_index(keyword, ext_filter, type_filter, limit=5000, min_size=0, max_s
         keyword_only = (bool(keyword) and root_all and not ext_l
                         and type_filter not in ("文件", "目录")
                         and not (min_size and int(min_size) > 0)
-                        and not (max_size and int(max_size) > 0))
+                        and not (max_size and int(max_size) > 0)
+                        and not vault_hidden)
         cols = "abs_path, name, ext, size, mtime, is_dir"
         rows = []
         scanned = 0
@@ -784,7 +796,7 @@ def _schedule_index_scan():
 
 
 def _search_walk(root, keyword, ext_filter, type_filter, timeout, stop_event, max_results,
-                 skip_dirs=(), case_sensitive=False, min_size=0, max_size=0):
+                 skip_dirs=(), case_sensitive=False, min_size=0, max_size=0, vault_hidden=None):
     """在 root 下遍历，收集匹配项。stop_event 可中断，超时由调用方控制。
 
     skip_dirs: 需要跳过的目录名（不区分大小写），如 node_modules / dist，
@@ -792,7 +804,12 @@ def _search_walk(root, keyword, ext_filter, type_filter, timeout, stop_event, ma
     case_sensitive: 关键字是否区分大小写，默认 False（如输入 rea 可命中 README.md）；
                     匹配规则为「名称包含关键字」，因此部分关键字与全名都能命中。
     min_size / max_size: 文件大小区间（字节，0 = 该侧不限），只作用于文件、不影响目录。
+    vault_hidden：保险箱锁定时需隐藏的路径集合（由请求线程传入；None 时按当前会话取）。
     """
+    if vault_hidden is None:
+        from ...routes.common.vault import hidden_paths as _vault_hidden_paths
+        vault_hidden = _vault_hidden_paths()
+    from ...routes.common.vault import is_hidden_path as _is_vault_hidden
     items = []
     keyword_l = keyword if case_sensitive else keyword.lower()
     ext_l = ext_filter.lower().lstrip(".") if ext_filter else ""
@@ -805,16 +822,19 @@ def _search_walk(root, keyword, ext_filter, type_filter, timeout, stop_event, ma
         for dirpath, dirnames, filenames in os.walk(root):
             if stop_event.is_set():
                 return items, "search_cancelled"
-            # 跳过隐藏目录与伪文件系统（避免走死循环、权限错误或收录虚拟文件）
+            # 跳过隐藏目录、伪文件系统与保险箱保护目录（避免走死循环、权限错误或收录私密文件）
             dirnames[:] = [
                 d for d in dirnames
                 if not d.startswith(".") and not _in_pseudo_fs(os.path.join(dirpath, d))
+                and not _is_vault_hidden(os.path.join(dirpath, d), vault_hidden)
             ]
             if skip_l:
                 dirnames[:] = [d for d in dirnames if d.lower() not in skip_l]
             # 匹配目录
             for d in list(dirnames):
                 dp = os.path.join(dirpath, d)
+                if _is_vault_hidden(dp, vault_hidden):
+                    continue
                 if type_filter != "文件":
                     if not keyword or _hit(d):
                         try:
@@ -828,6 +848,8 @@ def _search_walk(root, keyword, ext_filter, type_filter, timeout, stop_event, ma
                 if stop_event.is_set():
                     return items, "search_cancelled"
                 fp = os.path.join(dirpath, f)
+                if _is_vault_hidden(fp, vault_hidden):
+                    continue
                 if type_filter != "目录":
                     # 扩展名过滤
                     if ext_l:
@@ -1294,7 +1316,8 @@ _MEDIA_EXT_CAT = {e: cat for cat, exts in _MEDIA_EXTS.items() for e in exts}
 
 
 def _query_media_collection(media_type="all", keyword="", page=1, page_size=48,
-                            min_size=0, max_size=0, cat_filters=None, ext_filter=None):
+                            min_size=0, max_size=0, cat_filters=None, ext_filter=None,
+                            vault_hidden=None):
     """按类型聚合索引中的媒体文件（视频/音频/图片），按大小倒序分页返回。
     标准分页：page 从 1 开始，返回 items / total / page / page_size / total_pages / has_more。
     min_size / max_size 为字节数，0 表示该侧不限，用于手动过滤掉过小/过大的文件。
@@ -1302,8 +1325,12 @@ def _query_media_collection(media_type="all", keyword="", page=1, page_size=48,
     ext_filter: 扩展名列表/逗号分隔字符串，如 ['webm','mp4'] 或 'webm,mp4'，用于在分类内按具体格式过滤。
     用于「全部」视图：视频只看 ≥1MB、图片只看 ≥0.1MB 等，各分类按自己的规则过滤后合并统计；
     没设置区间的类别保持全部保留。
+    vault_hidden：保险箱锁定时需隐藏的路径集合（由请求线程传入；None 时按当前会话取）。
     SQL 始终使用 LIMIT ? OFFSET ?，绝不会一次性返回全部数据。
     """
+    if vault_hidden is None:
+        from ...routes.common.vault import hidden_paths as _vault_hidden_paths
+        vault_hidden = _vault_hidden_paths()
     exts = []
     for cat in ("video", "audio", "image"):
         if media_type in ("all", cat):
@@ -1330,6 +1357,7 @@ def _query_media_collection(media_type="all", keyword="", page=1, page_size=48,
             tuple(sorted((str(k), int((v[0] or 0)), int((v[1] or 0)))
                          for k, v in (cat_filters or {}).items())),
             tuple(sorted(exts)),
+            tuple(sorted(vault_hidden or ())),
         )
     except (TypeError, ValueError):
         cache_key = None
@@ -1377,6 +1405,13 @@ def _query_media_collection(media_type="all", keyword="", page=1, page_size=48,
             where += " AND (" + " OR ".join(g[0] for g in groups) + ")"
             for _, cp in groups:
                 params.extend(cp)
+
+    # 保险箱保护中（锁定时）的文件以及受保护文件夹内的文件都不出现在媒体集合
+    if vault_hidden:
+        from ...routes.common.vault import hidden_sql_filter
+        clause, hparams = hidden_sql_filter(vault_hidden)
+        where += " AND " + clause
+        params.extend(hparams)
 
     conn = _get_index_conn()
     try:

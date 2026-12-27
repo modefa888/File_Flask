@@ -39,6 +39,7 @@ from ...services.common.store_db import (
     kv_get, kv_delete, finalize_kv_migration,
 )
 from ...log import get_logger
+from ...services.ide import ailive
 from ...services.ide.web_search import search_web, format_results
 from ...services.common import undo
 from ...services.common import notifications as notify_svc
@@ -46,6 +47,12 @@ from ...services.common import notify_channels
 
 _log = get_logger()
 bp = Blueprint("ai", __name__)
+
+# AI 使用实时进度（内存活跃调用登记，供 /api/ai/usage/live 展示）
+_live_begin = ailive.begin
+_live_feed = ailive.feed
+_live_update = ailive.update
+_live_end = ailive.end
 
 _LOCK = threading.Lock()
 _CONNECT_TIMEOUT = 15                 # 建立连接的超时（快速报错）
@@ -417,9 +424,11 @@ def _count_calls(module: str):
         @functools.wraps(fn)
         def wrapper(*args, **kwargs):
             t0 = time.time()
+            live_id = _live_begin(module, phase="请求模型")
             try:
                 resp = fn(*args, **kwargs)
             except Exception:
+                _live_end(live_id)
                 _log_ai_call(module, False, int((time.time() - t0) * 1000), "服务内部异常")
                 raise
             # 端点可能返回 (jsonify, status) 元组，用 make_response 归一化后才能拿到真正的状态码
@@ -451,6 +460,7 @@ def _count_calls(module: str):
                 _log_ai_call(module, code < 400, int((time.time() - t0) * 1000), err,
                              model, tin, tout, est,
                              req=_brief_request(req_body), resp=_brief_response(r))
+            _live_end(live_id)
             return resp
         return wrapper
     return deco
@@ -667,6 +677,47 @@ def api_ai_config_get():
 def api_ai_usage():
     """系统 AI 各模块的调用次数统计（返回 {usage: {模块: 统计}}，IDE 设置页依赖此结构）。"""
     return jsonify({"usage": _usage_all()})
+
+
+@bp.route("/api/ai/usage/live", methods=["GET"])
+def api_ai_usage_live():
+    """AI 使用实时进度：当前运行中的调用 + 今日统计 + 最近调用记录。
+
+    运行中的调用来自内存注册表（ailive），结束即消失；今日统计 / 最近调用
+    读 ai_calls 明细表（由 _log_ai_call 落库）。前端每 2 秒轮询一次。
+    """
+    active = ailive.snapshot()
+    day = time.strftime("%Y-%m-%d")
+    today = {"date": day, "total": 0, "ok": 0, "fail": 0, "avg_ms": 0,
+             "tokens_in": 0, "tokens_out": 0, "est": 0}
+    recent = []
+    err = ""
+    try:
+        conn = store_conn()
+        try:
+            r = conn.execute(
+                "SELECT COUNT(*) AS n, COALESCE(SUM(ok),0) AS ok, "
+                "COALESCE(SUM(CASE WHEN ok=0 THEN 1 ELSE 0 END),0) AS fail, "
+                "COALESCE(SUM(tokens_in),0) AS tin, COALESCE(SUM(tokens_out),0) AS tout, "
+                "COALESCE(AVG(ms),0) AS avg_ms, COALESCE(SUM(est),0) AS est "
+                "FROM ai_calls WHERE day=?", (day,)).fetchone()
+            today.update({"total": r["n"] or 0, "ok": r["ok"] or 0, "fail": r["fail"] or 0,
+                          "tokens_in": r["tin"] or 0, "tokens_out": r["tout"] or 0,
+                          "avg_ms": int(r["avg_ms"] or 0), "est": r["est"] or 0})
+            rows = conn.execute(
+                "SELECT id, module, ok, ms, ts, error, model, tokens_in, tokens_out, est, req "
+                "FROM ai_calls ORDER BY id DESC LIMIT 12").fetchall()
+            recent = [{"id": r["id"], "module": r["module"], "ok": bool(r["ok"]),
+                       "ms": r["ms"] or 0, "ts": r["ts"], "error": r["error"] or "",
+                       "model": r["model"] or "", "tokens_in": r["tokens_in"] or 0,
+                       "tokens_out": r["tokens_out"] or 0, "est": bool(r["est"]),
+                       "req": (r["req"] or "")[:120]} for r in rows]
+        finally:
+            conn.close()
+    except Exception as e:                                   # noqa: BLE001
+        err = "读取统计失败：%s" % e
+    return jsonify({"active": active, "today": today, "recent": recent,
+                    "error": err, "server_time": int(time.time() * 1000)})
 
 
 @bp.route("/api/ai/usage/list", methods=["GET"])
@@ -1481,16 +1532,30 @@ def api_ai_chat():
     def _gen_with_notify():
         t0 = time.time()
         stream_err = ""
+        live_id = _live_begin(module, model, phase="连接模型")
         try:
             for chunk in gen():
                 # 流里出现过 error 事件，即认为这次调用失败（真正成功与否只有这里看得到）
                 if not stream_err and b'"error"' in (chunk or b""):
                     stream_err = "接口返回错误"
+                # 实时进度：解析本段 SSE 事件，推进「生成回复 / 调用工具 / 重试」等阶段
+                try:
+                    txt_out = chunk.decode("utf-8") if isinstance(chunk, bytes) else str(chunk)
+                    for line in txt_out.splitlines():
+                        if not line.startswith("data: "):
+                            continue
+                        try:
+                            _live_feed(live_id, json.loads(line[6:]))
+                        except (TypeError, ValueError):
+                            pass
+                except Exception:                          # noqa: BLE001
+                    pass
                 yield chunk
         except Exception as e:
             stream_err = str(e)
             raise
         finally:
+            _live_end(live_id)
             if usage_meta["in"] or usage_meta["out"]:
                 tin, tout, est = usage_meta["in"], usage_meta["out"], False
             else:                                    # 上游没给 usage：按字数兜底估算

@@ -18,7 +18,7 @@ import urllib.request
 from flask import Blueprint, jsonify, request
 
 from ...log import get_logger
-from ...services.ide import procdiag, procinfo
+from ...services.ide import ailive, procdiag, procinfo
 
 _log = get_logger()
 bp = Blueprint("proc", __name__)
@@ -75,6 +75,7 @@ def api_proc_reclaim():
 
 
 @bp.route("/api/proc/diagnose", methods=["POST"])
+@ailive.tracked("proc")
 def api_proc_diagnose():
     """AI 资源诊断（内置接口，只服务这一件事）。
 

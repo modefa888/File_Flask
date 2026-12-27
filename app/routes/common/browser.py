@@ -21,6 +21,7 @@ from flask import Blueprint, request, jsonify, send_file, render_template, Respo
 from werkzeug.wsgi import FileWrapper
 from urllib.parse import quote
 
+
 from ...config import (
     _TEXT_EXTS, _IMAGE_EXTS, _VIDEO_EXTS,
     _AUDIO_EXTS,
@@ -29,6 +30,7 @@ from ...config import (
     _STREAM_CHUNK_SIZE, FFMPEG_BIN, FFPROBE_BIN,
 )
 from ...log import get_logger
+from ...services.ide import ailive
 from ...services.common.filecore import (
     safe_path, format_size, list_directory, _SIZE_PENDING, _SIZE_PENDING_LOCK,
     _DIR_SIZE_CACHE, _ensure_dir_size_async,
@@ -307,6 +309,7 @@ def _ai_file_content(provider, model, brief, name, plan, path, role, done, emit=
         return "", ("AI 响应超时" if _is_timeout(e) else f"调用 AI 接口失败：{str(e)}")
 
 
+@ailive.tracked("scaffold")
 def _ai_agent_build(info, sel=None, emit=None):
     """Agent 式构建：模型边生成，我们边按 <write path> 落盘，目录树实时生长。
 
@@ -520,6 +523,7 @@ def _apply_ai_pick(cfg, provider, model, sel):
         return provider, model
 
 
+@ailive.tracked("scaffold")
 def _ai_generate_files(brief, name, plan=None, sel=None, emit=None):
     """用系统 AI 按一句话描述生成项目文件清单。
 
@@ -629,6 +633,7 @@ def _ai_generate_files(brief, name, plan=None, sel=None, emit=None):
                   else "（返回为空，请检查模型是否可用、额度是否足够）"))
 
 
+@ailive.tracked("scaffold")
 def _ai_project_names(brief):
     """「AI 生成」第一步：按一句话描述产出几个候选项目名，返回 (payload, error)。
 
@@ -714,6 +719,7 @@ def _pick_free_name(parent_abs, names):
     return ""
 
 
+@ailive.tracked("scaffold")
 def _ai_final_name(brief, files, sel=None):
     """项目写完后：根据实际生成出来的代码给项目起名，返回 (names, error)。
 

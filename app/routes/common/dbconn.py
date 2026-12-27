@@ -29,6 +29,7 @@ from datetime import datetime, timedelta
 from flask import Blueprint, jsonify, request
 
 from ...log import get_logger
+from ...services.ide import ailive
 from ...services.common import secret
 from ...services.common.store_db import store_conn, store_tx
 
@@ -3072,6 +3073,7 @@ def api_db_undo():
 
 
 @bp.route("/api/db/nl2sql", methods=["POST"])
+@ailive.tracked("nl2sql")
 def api_db_nl2sql():
     """一句话生成查询：SQL → 只读 SQL；Redis → 只读命令；MongoDB → find 的 JSON。
 
@@ -3303,6 +3305,7 @@ def _td_pk_def(kind, typ):
 
 
 @bp.route("/api/db/table/ai-design", methods=["POST"])
+@ailive.tracked("tabledesign")
 def api_db_table_ai_design():
     """AI 推荐表设计：一句话需求（+ 已有表结构）→ 表名与列定义。
 

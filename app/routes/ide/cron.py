@@ -38,7 +38,7 @@ import urllib.request
 from flask import Blueprint, jsonify, render_template, request
 
 from ...log import get_logger
-from ...services.ide import crondb, cronnotify, cronsvc, cronsystem, cronutil
+from ...services.ide import ailive, crondb, cronnotify, cronsvc, cronsystem, cronutil
 from ...services.common.safety import check_command
 
 _log = get_logger()
@@ -544,6 +544,7 @@ def _ensure_emoji(title, body):
 
 
 @bp.route("/api/cron/notify-ai", methods=["POST"])
+@ailive.tracked("cron")
 def api_cron_notify_ai():
     """让 AI 根据这次试运行的脚本输出，写一版好看的自定义通知文案。
 
@@ -619,6 +620,7 @@ def api_cron_notify_ai():
 
 
 @bp.route("/api/cron/ai-draft", methods=["POST"])
+@ailive.tracked("crongen")
 def api_cron_ai_draft():
     """一句话生成定时任务草稿：AI 直接返回可回填编辑器的字段。
 

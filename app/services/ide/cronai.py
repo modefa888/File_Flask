@@ -12,6 +12,7 @@ import urllib.error
 import urllib.request
 
 from ...log import get_logger
+from . import ailive
 
 _log = get_logger()
 
@@ -29,6 +30,7 @@ _DEFAULT_SYS = (
 )
 
 
+@ailive.tracked("crontask")
 def run_prompt(task, timeout=0, should_stop=None):
     """执行一次「AI 提示词」任务，返回模型输出文本。
 

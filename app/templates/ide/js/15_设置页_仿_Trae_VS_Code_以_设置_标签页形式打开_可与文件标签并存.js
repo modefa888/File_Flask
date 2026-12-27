@@ -535,6 +535,24 @@ const SETTINGS_PATH = "\u0000settings";   // 设置页虚拟路径（不与真�
               '<div class="sysai-mod-ctl"><code>POST /api/cron/ai-draft</code>' +
               '<label class="set-switch sysai-sw" data-mod="crongen" title="启用 / 停用"><input type="checkbox"><span></span></label></div></div>' +
           '</div>' +
+          '<div class="sysai-mods ai-live" id="sysAiLive" data-kw="系统 ai 实时 进度 使用 状态 运行 中 任务 今日 调用 token 监控 日志">' +
+            '<div class="sysai-mods-hd"><i class="bi bi-broadcast"></i>AI 使用实时进度' +
+              '<span class="ai-live-state" id="sysAiLiveState"><span class="ai-live-dot"></span><span id="sysAiLiveStateTxt">连接中…</span></span>' +
+              '<span class="sysai-mods-sp"></span>' +
+              '<button class="ai-set-btn sysai-all" id="sysAiLiveToggle" title="暂停 / 继续实时刷新">暂停</button>' +
+              '<button class="ai-set-btn sysai-all" id="sysAiLiveRefresh" title="立即刷新一次"><i class="bi bi-arrow-clockwise"></i> 刷新</button>' +
+            '</div>' +
+            '<div class="sysai-mods-desc">实时展示正在运行的 AI 调用（模块 / 模型 / 当前阶段 / 已运行时间 / 输出字数）、今日调用统计与最近调用记录，每 2 秒自动刷新。</div>' +
+            '<div class="ai-live-tiles" id="sysAiLiveTiles"></div>' +
+            '<div class="ai-live-block">' +
+              '<div class="ai-live-block-hd"><i class="bi bi-activity"></i>运行中的调用<span class="ai-live-count" id="sysAiLiveRunCount">0</span></div>' +
+              '<div class="ai-live-active" id="sysAiLiveActive"><div class="sysai-detail-none">暂无运行中的 AI 调用</div></div>' +
+            '</div>' +
+            '<div class="ai-live-block">' +
+              '<div class="ai-live-block-hd"><i class="bi bi-clock-history"></i>最近调用记录<span class="ai-live-count" id="sysAiLiveRecentCount">0</span></div>' +
+              '<div class="ai-live-recent" id="sysAiLiveRecent"><div class="sysai-detail-none">加载中…</div></div>' +
+            '</div>' +
+          '</div>' +
         '</div>' +
 
         '<div class="set-sec" id="sec-git-creds" data-kw="git 认证 token 远程仓库 密钥">' +

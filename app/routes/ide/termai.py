@@ -30,6 +30,7 @@ from flask import Blueprint, Response, jsonify, request
 
 from ...log import get_logger
 from ...services.common.safety import check_command
+from ...services.ide import ailive
 from ...services.common.store_db import store_conn, store_tx
 from ...services.ide.web_search import search_web, format_results
 
@@ -461,6 +462,7 @@ def api_term_ai_history_delete():
 
 
 @bp.route("/api/term/ai/plan", methods=["POST"])
+@ailive.tracked("term")
 def api_term_ai_plan():
     """自然语言 → {意图, 风险, 命令, 说明}（不执行）。"""
     data = request.get_json(silent=True) or {}

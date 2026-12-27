@@ -249,6 +249,7 @@
     ".cmdk-mask", "#qopen-mask.open", "#qopen", "#kbPanelMask", "#deskie", "#deskie-chat",
     "#tbIpPop", ".ai-float", ".ck-panel", "#ctxMenu", ".ctx-menu", ".cselect-menu",
     "[class*='-sel-menu']", ".cron-spec-pop", ".git-hover-card",
+    ".sysai-pop-layer",
     ".vpv-wrap.vpv-fillpage", ":fullscreen"
   ].join(",");
 

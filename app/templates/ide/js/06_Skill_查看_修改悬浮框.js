@@ -501,6 +501,7 @@
     sysAiBindUsageReset();
     sysAiBindModRows();
     sysAiBindBoard();                          // 「总统计」按钮：所有模块的调用汇总表
+    sysAiLiveBind();                           // 「AI 使用实时进度」：面板 + 自动轮询
   }
   /* 点击模块行 → 弹窗展示调用明细（最近 7 天柱状 + 最近调用记录）。
      顺序与「设置 → 系统 AI」里的模块清单一致，「总统计」表也按这个顺序排。 */
@@ -578,6 +579,8 @@
       var dlg = keep();
       if (!dlg) { sysAiOvClose = null; sysAiOvLayer = null; return; }   // 已被别的弹窗顶掉
       if (dlg.contains(e.target)) return;          // 点在弹窗里面 → 不关
+      var pop = document.getElementById("sysAiCallPop");
+      if (pop && pop.contains(e.target)) return;   // 点在上层「调用详情」悬浮框里 → 不关
       var fn = sysAiOvClose;
       sysAiOvClose = null;
       sysAiOvLayer = null;
@@ -703,11 +706,13 @@
       row.onclick = function () { sysAiToggleCallDetail(row); };
     });
   }
-  /* 点击某一行 → 该行下方就地弹出「这次调用的详情」（请求 / 响应摘要） */
+  /* 点击某一行 → 居中悬浮框显示「这次调用的详情」（请求 / 响应摘要） */
   var sysAiPopId = "";
+  var sysAiPopEsc = null;
   function sysAiCloseCallDetail() {
     var el = document.getElementById("sysAiCallPop");
     if (el) el.remove();
+    if (sysAiPopEsc) { document.removeEventListener("keydown", sysAiPopEsc, true); sysAiPopEsc = null; }
     sysAiPopId = "";
     document.querySelectorAll(".sysai-call.sel").forEach(function (x) {
       x.classList.remove("sel");
@@ -720,17 +725,34 @@
     sysAiCloseCallDetail();
     sysAiPopId = id;
     row.classList.add("sel");
+    var lay = document.createElement("div");
+    lay.className = "sysai-pop-layer";
+    lay.id = "sysAiCallPop";
     var pop = document.createElement("div");
     pop.className = "sysai-pop";
-    pop.id = "sysAiCallPop";
+    lay.appendChild(pop);
     pop.innerHTML = '<div class="sysai-pop-hd"><i class="bi bi-hourglass-split"></i>' +
-      "调用详情<span class=\"sysai-mods-sp\"></span>加载中…</div>";
-    row.after(pop);                       // 就地展开，跟着当前滚动位置
+      "调用详情<span class=\"sysai-mods-sp\"></span>加载中…" +
+      '<button class="ai-set-btn sysai-pop-close">关闭</button></div>';
+    pop.querySelector(".sysai-pop-close").onclick = sysAiCloseCallDetail;
+    lay.addEventListener("mousedown", function (e) {
+      if (e.target === lay) sysAiCloseCallDetail();             // 点遮罩外面关闭
+    });
+    sysAiPopEsc = function (e) {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();                                     // Esc 先关悬浮框，不连带关掉下层弹窗
+      sysAiCloseCallDetail();
+    };
+    document.addEventListener("keydown", sysAiPopEsc, true);
+    document.body.appendChild(lay);
     try {
       var d = await (await fetch("/api/ai/usage/call?id=" + encodeURIComponent(id))).json();
+      if (sysAiPopId !== id) return;                           // 请求期间已关闭 / 换了另一条
       if (d.error) throw new Error(d.error);
       sysAiRenderCallPop(pop, d.call || {});
     } catch (e) {
+      if (sysAiPopId !== id) return;
       pop.innerHTML = '<div class="sysai-pop-hd"><i class="bi bi-exclamation-triangle"></i>' +
         "读取失败：" + esc(e.message || e) +
         '<span class="sysai-mods-sp"></span><button class="ai-set-btn sysai-pop-close">关闭</button></div>';
@@ -828,6 +850,183 @@
         btn.disabled = false;
       }
     };
+  }
+  /* ---------------- AI 使用实时进度（设置 → 系统 AI 底部） ---------------- */
+  var sysAiLive = { timer: null, tickTimer: null, paused: false, ok: false, err: "",
+                    data: null, fetchTs: 0 };
+  /* 耗时 / 已运行时间：0.8s → 1m 05s → 1h 02m */
+  function sysAiLiveDur(ms) {
+    ms = Math.max(0, Number(ms) || 0);
+    if (ms < 10000) return (ms / 1000).toFixed(1) + "s";
+    var s = Math.round(ms / 1000);
+    if (s < 60) return s + "s";
+    var m = Math.floor(s / 60), r = s % 60;
+    if (m < 60) return m + "m " + (r < 10 ? "0" : "") + r + "s";
+    var h = Math.floor(m / 60);
+    return h + "h " + (m % 60 < 10 ? "0" : "") + (m % 60) + "m";
+  }
+  function sysAiLiveClock() {
+    var d = new Date(), p = function (x) { return (x < 10 ? "0" : "") + x; };
+    return p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
+  }
+  function sysAiLiveRenderState() {
+    var st = document.getElementById("sysAiLiveState");
+    var tx = document.getElementById("sysAiLiveStateTxt");
+    if (!st || !tx) return;
+    st.className = "ai-live-state" +
+      (sysAiLive.paused ? " paused" : (!sysAiLive.ok ? " err" : " on"));
+    if (sysAiLive.paused) tx.textContent = "已暂停自动刷新";
+    else if (!sysAiLive.ok) tx.textContent = sysAiLive.err ? ("读取失败：" + sysAiLive.err) : "连接中…";
+    else tx.textContent = "实时监控中 · 更新于 " + (sysAiLive.lastUpd || sysAiLiveClock());
+  }
+  function sysAiLiveTilesHtml(d) {
+    var act = d.active || [], today = d.today || {};
+    var total = Number(today.total) || 0, okN = Number(today.ok) || 0, failN = Number(today.fail) || 0;
+    var rate = total ? Math.round(okN / total * 100) + "%" : "-";
+    var tk = (Number(today.tokens_in) || 0) + (Number(today.tokens_out) || 0);
+    var tiles = [
+      { k: "运行中", v: act.length, sub: act.length ? "正在执行 AI 调用" : "当前空闲", cls: act.length ? " run" : "" },
+      { k: "今日调用", v: total, sub: "成功 " + okN + " · 失败 " + failN + " · 成功率 " + rate },
+      { k: "今日 tokens", v: (today.est ? "≈ " : "") + sysAiFmtTok(tk),
+        sub: "输入 " + sysAiFmtTok(today.tokens_in || 0) + " / 输出 " + sysAiFmtTok(today.tokens_out || 0) },
+      { k: "今日平均耗时", v: today.avg_ms ? sysAiLiveDur(today.avg_ms) : "-",
+        sub: total ? "共 " + total + " 次调用" : "今天还没有调用" },
+    ];
+    return tiles.map(function (t) {
+      return '<div class="ai-live-tile' + t.cls + '"><div class="ai-live-tile-k">' + t.k + "</div>" +
+        '<div class="ai-live-tile-v">' + esc(String(t.v)) + "</div>" +
+        '<div class="ai-live-tile-s">' + esc(t.sub) + "</div></div>";
+    }).join("");
+  }
+  function sysAiLiveActiveHtml(act) {
+    if (!act.length) {
+      return '<div class="ai-live-idle"><i class="bi bi-zzz"></i><span>暂无运行中的 AI 调用</span></div>';
+    }
+    return act.map(function (a) {
+      var mod = SYS_MOD_TITLE[a.module] || a.module;
+      var extra = [];
+      if (a.tools) extra.push("工具调用 " + a.tools + " 次");
+      if (a.chars) extra.push("已输出 " + a.chars + " 字");
+      if (a.detail) extra.push(a.detail);
+      return '<div class="ai-live-run">' +
+        '<div class="ai-live-run-hd">' +
+          '<span class="ai-live-pulse"></span>' +
+          '<span class="ai-live-mod" data-live-mod="' + esc(a.module) + '" title="点击查看该模块的调用明细">' +
+            esc(mod) + "</span>" +
+          (a.model ? '<code class="ai-live-model" title="' + esc(a.model) + '">' + esc(a.model) + "</code>" : "") +
+          '<span class="ai-live-phase">' + esc(a.phase || "运行中") + "</span>" +
+          '<span class="ai-live-el" data-ms="' + (Number(a.elapsed_ms) || 0) + '">' +
+            sysAiLiveDur(a.elapsed_ms) + "</span>" +
+        "</div>" +
+        '<div class="ai-live-bar"><i></i></div>' +
+        '<div class="ai-live-detail">' + esc(extra.length ? extra.join(" · ") : "等待模型响应…") + "</div>" +
+      "</div>";
+    }).join("");
+  }
+  function sysAiLiveRecentHtml(recs) {
+    if (!recs.length) return '<div class="sysai-detail-none">还没有调用记录</div>';
+    return '<div class="sysai-calls ai-live-calls">' +
+      '<div class="sysai-call sysai-call-hd">' +
+        '<span class="sysai-call-ts">时间</span>' +
+        '<span class="sysai-call-r">结果</span>' +
+        '<span class="sysai-call-ms">耗时</span>' +
+        '<span class="sysai-call-model">模型</span>' +
+        '<span class="sysai-call-tok">tokens</span>' +
+        '<span class="sysai-call-req">模块 / 请求</span>' +
+        '<span class="sysai-call-err">说明</span></div>' +
+      recs.map(function (c) {
+        var tk = (c.tokens_in || c.tokens_out)
+          ? (c.est ? "≈ " : "") + sysAiFmtTok(c.tokens_in) + " → " + sysAiFmtTok(c.tokens_out) : "-";
+        var ts = String(c.ts || "");
+        if (ts.length > 8) ts = ts.slice(11);        // 只显示时分秒
+        return '<div class="sysai-call' + (c.ok ? "" : " err") + '" data-call-id="' + esc(c.id) + '" title="点击查看这次调用的详情">' +
+          '<span class="sysai-call-ts">' + esc(ts || "-") + "</span>" +
+          '<span class="sysai-call-r">' + (c.ok ? "成功" : "失败") + "</span>" +
+          '<span class="sysai-call-ms">' + (c.ms ? c.ms + " ms" : "-") + "</span>" +
+          '<span class="sysai-call-model" title="' + esc(c.model || "未记录") + '">' + esc(c.model || "-") + "</span>" +
+          '<span class="sysai-call-tok" title="' + (c.est ? "按字数估算：输入 → 输出" : "输入 → 输出 tokens") + '">' +
+            esc(tk) + "</span>" +
+          '<span class="sysai-call-req" title="' + esc(c.req || "") + '">' +
+            '<b class="ai-live-mod-lb">' + esc(SYS_MOD_TITLE[c.module] || c.module || "-") + "</b>" +
+            (c.req ? " " + esc(c.req) : "") + "</span>" +
+          '<span class="sysai-call-err">' + esc(c.error || "") + "</span></div>";
+      }).join("") + "</div>";
+  }
+  function sysAiLiveRender(d) {
+    var tiles = document.getElementById("sysAiLiveTiles");
+    var activeBox = document.getElementById("sysAiLiveActive");
+    var recentBox = document.getElementById("sysAiLiveRecent");
+    var runN = document.getElementById("sysAiLiveRunCount");
+    var recN = document.getElementById("sysAiLiveRecentCount");
+    var act = d.active || [], recs = d.recent || [];
+    if (tiles) tiles.innerHTML = sysAiLiveTilesHtml(d);
+    if (runN) runN.textContent = String(act.length);
+    if (activeBox) {
+      activeBox.innerHTML = sysAiLiveActiveHtml(act);
+      activeBox.querySelectorAll(".ai-live-mod[data-live-mod]").forEach(function (el) {
+        el.onclick = function () { sysAiOpenDetail(el.dataset.liveMod); };
+      });
+    }
+    if (recentBox) {                         // 详情已改为独立悬浮框，列表照常刷新
+      recentBox.innerHTML = sysAiLiveRecentHtml(recs);
+      if (recN) recN.textContent = String(recs.length);
+      recentBox.querySelectorAll(".sysai-call[data-call-id]").forEach(function (row) {
+        row.classList.add("clickable");
+        if (sysAiPopId && row.dataset.callId === sysAiPopId) row.classList.add("sel");
+        row.onclick = function () { sysAiToggleCallDetail(row); };
+      });
+    }
+  }
+  /* 两次轮询之间在本地把「已运行时间」继续往上走（每秒刷新一次） */
+  function sysAiLiveTick() {
+    var els = document.querySelectorAll("#sysAiLive .ai-live-el");
+    if (!els.length || !sysAiLive.fetchTs) return;
+    var extra = Date.now() - sysAiLive.fetchTs;
+    els.forEach(function (el) {
+      var base = Number(el.dataset.ms) || 0;
+      var txt = sysAiLiveDur(base + Math.max(0, extra));
+      if (el.textContent !== txt) el.textContent = txt;
+    });
+  }
+  async function sysAiLiveFetch(force) {
+    var el = document.getElementById("sysAiLive");
+    if (!el) { if (sysAiPopId) sysAiCloseCallDetail(); return; }   // 设置页已关掉 → 顺带收掉悬浮详情
+    if (sysAiLive.paused && !force) return;
+    // 只在设置页可见且「系统 AI」分区显示时轮询（切到别的分区 / 关掉设置页就省请求）
+    if (!force && sysAiLive.data && el.offsetParent === null) return;
+    if (sysAiLive._busy) return;
+    sysAiLive._busy = true;
+    try {
+      var r = await fetch("/api/ai/usage/live", { cache: "no-store" });
+      var d = await r.json();
+      if (!r.ok || d.error) throw new Error(d.error || ("HTTP " + r.status));
+      sysAiLive.ok = true; sysAiLive.err = "";
+      sysAiLive.data = d; sysAiLive.fetchTs = Date.now();
+      sysAiLive.lastUpd = sysAiLiveClock();
+      sysAiLiveRender(d);
+    } catch (e) {
+      sysAiLive.ok = false;
+      sysAiLive.err = String((e && e.message) || e);
+    } finally {
+      sysAiLive._busy = false;
+      sysAiLiveRenderState();
+    }
+  }
+  function sysAiLiveBind() {
+    var el = document.getElementById("sysAiLive");
+    if (!el) return;
+    var tgl = document.getElementById("sysAiLiveToggle");
+    var ref = document.getElementById("sysAiLiveRefresh");
+    if (tgl) tgl.onclick = function () {
+      sysAiLive.paused = !sysAiLive.paused;
+      tgl.textContent = sysAiLive.paused ? "继续" : "暂停";
+      if (!sysAiLive.paused) sysAiLiveFetch();
+      sysAiLiveRenderState();
+    };
+    if (ref) ref.onclick = function () { sysAiLiveFetch(true); };
+    if (!sysAiLive.timer) sysAiLive.timer = setInterval(function () { sysAiLiveFetch(); }, 2000);
+    if (!sysAiLive.tickTimer) sysAiLive.tickTimer = setInterval(sysAiLiveTick, 500);
+    sysAiLiveFetch();                        // 立即拉一次，不等第一个 2 秒
   }
   /* ---------------- 「总统计」：所有模块的调用汇总表（悬浮框） ---------------- */
   var sysAiUsageCache = null;        // 最近一次 /api/ai/usage 的结果：弹窗先用它渲染，再拉新数据

@@ -42,6 +42,7 @@ from flask import (
 
 from ...log import get_logger
 from ...services.adm import overview, users_admin
+from ...services.ide import ailive
 
 _log = get_logger()
 bp = Blueprint("adm", __name__)
@@ -1203,6 +1204,7 @@ def api_adm_icons_ai_list():
 
 
 @bp.route("/api/adm/icons/ai/generate", methods=["POST"])
+@ailive.tracked("icon")
 def api_adm_icons_ai_generate():
     """AI 生成图标：body {prompt, style?, count?}，返回未落库的候选图标。"""
     import urllib.request

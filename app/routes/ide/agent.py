@@ -52,7 +52,8 @@ from .ai import (_clean_content, _load_cfg, _sys_pick, _override_pick, _log_ai_c
                  _estimate_msgs, _estimate_tokens,
                  _open_stream, _sse, _inject_system_time, _sys_err_response,
                  _inject_web_search, _SKILL_PROMPTS, _is_retryable_status, _is_retryable_text,
-                 _retry_wait, _RETRY_MAX, _last_user_text, _fire_notify_async)
+                 _retry_wait, _RETRY_MAX, _last_user_text, _fire_notify_async,
+                 _live_begin, _live_feed, _live_end)
 
 _log = get_logger()
 bp = Blueprint("agent", __name__)
@@ -1733,15 +1734,29 @@ def api_ai_agent():
         """包一层用于统计调用次数（成功与否只有把流读完才知道）"""
         t0 = time.time()
         err = ""
+        live_id = _live_begin("agent", model, phase="启动智能体")
         try:
             for chunk in gen():
                 if not err and b'"error"' in (chunk or b""):
                     err = "接口返回错误"
+                # 实时进度：解析事件推进「思考 / 调用工具 / 生成回复 / 重试」阶段
+                try:
+                    txt_out = chunk.decode("utf-8") if isinstance(chunk, bytes) else str(chunk)
+                    for line in txt_out.splitlines():
+                        if not line.startswith("data: "):
+                            continue
+                        try:
+                            _live_feed(live_id, json.loads(line[6:]))
+                        except (TypeError, ValueError):
+                            pass
+                except Exception:                        # noqa: BLE001
+                    pass
                 yield chunk
         except Exception as e:  # noqa: BLE001
             err = str(e)
             raise
         finally:
+            _live_end(live_id)
             if usage_meta["in"] or usage_meta["out"]:
                 tin, tout, est = usage_meta["in"], usage_meta["out"], False
             else:                                    # 上游没给 usage：按字数兜底估算

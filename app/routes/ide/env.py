@@ -24,7 +24,7 @@ from flask import Blueprint, request, jsonify
 
 from ... import config
 from ...log import get_logger
-from ...services.ide import envai, envhist, envprobe, envinstall
+from ...services.ide import ailive, envai, envhist, envprobe, envinstall
 
 
 _log = get_logger()
@@ -169,6 +169,7 @@ def api_env_install_cancel():
 
 
 @bp.route("/api/env/ai-install", methods=["POST"])
+@ailive.tracked("envinstall")
 def api_env_ai_install():
     """AI 安装方案（内置接口，只服务这一件事）。
 

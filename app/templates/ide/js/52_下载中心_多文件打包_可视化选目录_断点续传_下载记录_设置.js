@@ -1053,7 +1053,7 @@ function dlTaskCard(t) {
         '<span class="dlc-sp"></span>' +
         (t.error ? '<span class="dlc-terr" title="' + dlA(t.error) + '">' + esc(String(t.error)) + '</span>' : '') +
         (dlErrNeedFfmpeg(t)
-          ? '<button class="dlc-instbtn" data-act="install-ffmpeg" title="一键安装 ffmpeg（用户级，约 40 MB，无需管理员权限）">' +
+          ? '<button class="dlc-instbtn" data-act="install-ffmpeg" title="一键安装 ffmpeg（国内镜像加速，用户级无需管理员权限）">' +
             '<i class="bi bi-download"></i>一键安装 ffmpeg</button>' : '') +
         '<span class="dlc-speed">' + dlSpeed(speed) + '</span>' +
         '<span class="dlc-eta">' + (speed > 0 ? dlEta((size - done) / speed) : "") + '</span>' +

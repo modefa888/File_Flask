@@ -13,6 +13,7 @@
     start_install(rid, key) -> 任务 id
     task_log(tid, offset) -> {lines, done, ok, error, ...}
 """
+import gzip
 import io
 import json
 import os
@@ -171,27 +172,70 @@ def _resolve_gradle():
             "strip": 1, "sub": f"gradle-{v}", "kind": "zip", "files": [("bin/gradle", "gradle")]}
 
 
-def _resolve_ffmpeg():
-    """FFmpeg 官方静态编译包（johnvansickle）。
+_FFMPEG_MIRROR_DIR = "https://cdn.npmmirror.com/binaries/ffmpeg-static"
+_FFMPEG_OFFICIAL_DIR = "https://johnvansickle.com/ffmpeg/releases"
+_FFMPEG_FALLBACK_VER = "b6.1.1"         # 国内镜像元数据不可用时兜底的版本
 
-    固定入口 ffmpeg-release-<arch>-static.tar.xz 始终指向最新稳定版，不用联网解析版本号；
-    按本机架构选择对应静态包，解压后一级目录即 ffmpeg / ffprobe（strip=1）。
+
+def _resolve_ffmpeg():
+    """FFmpeg 静态包：优先国内镜像（npmmirror，同步 John Van Sickle 官方构建），官方源兜底。
+
+    官方源 johnvansickle.com 在国内往往只有 20~40 KB/s，npmmirror 的 CDN 通常有几 MB/s。
+    镜像里按架构提供单独 gzip 压缩的 ffmpeg / ffprobe 可执行文件；若镜像下载失败，
+    安装阶段会自动回退到官方的 ffmpeg-release-<arch>-static.tar.xz。
     """
     import platform
     mach = (platform.machine() or "").lower()
     if mach in ("aarch64", "arm64"):
-        arch = "arm64"
+        arch, off_arch = "arm64", "arm64"
     elif mach.startswith("armv7") or mach == "armhf":
-        arch = "armhf"
+        arch, off_arch = "arm", "armhf"
     elif mach.startswith("arm"):
-        arch = "armel"
+        arch, off_arch = "arm", "armel"
+    elif mach in ("i386", "i686", "x86"):
+        arch, off_arch = "ia32", "i386"
     else:
-        arch = "amd64"
-    name = f"ffmpeg-release-{arch}-static.tar.xz"
-    return {"version": "",
-            "url": f"https://johnvansickle.com/ffmpeg/releases/{name}",
-            "strip": 1, "sub": name[:-len(".tar.xz")],
-            "files": [("ffmpeg", "ffmpeg"), ("ffprobe", "ffprobe")]}
+        arch, off_arch = "x64", "amd64"
+
+    # 尝试从镜像目录解析最新版本；超时/断网不报错，直接用内置版本
+    ver = _FFMPEG_FALLBACK_VER
+    try:
+        cats = _get_json("https://registry.npmmirror.com/-/binary/ffmpeg-static/")
+        vers = [x["name"].strip("/") for x in cats
+                if x.get("type") == "dir" and str(x.get("name", "")).startswith("b")]
+        if vers:
+            def _vkey(s):
+                parts = []
+                for seg in s.lstrip("b").split("."):
+                    parts.append(int(seg) if seg.isdigit() else 0)
+                while len(parts) < 3:
+                    parts.append(0)
+                return tuple(parts[:3])
+            ver = max(vers, key=_vkey)
+    except Exception:
+        pass
+
+    base = f"{_FFMPEG_MIRROR_DIR}/{ver}"
+    items = []
+    for name in ("ffmpeg", "ffprobe"):
+        fn = f"{name}-linux-{arch}.gz"
+        items.append({
+            "name": name, "gunzip": True,
+            "urls": [f"{base}/{fn}",
+                     f"https://registry.npmmirror.com/-/binary/ffmpeg-static/{ver}/{fn}"],
+        })
+    official_name = f"ffmpeg-release-{off_arch}-static.tar.xz"
+    return {
+        "version": ver.lstrip("b"),
+        "url": items[0]["urls"][0],
+        "kind": "binaries",
+        "items": items,
+        "fallback": {
+            "url": f"{_FFMPEG_OFFICIAL_DIR}/{official_name}",
+            "strip": 1, "sub": official_name[:-len(".tar.xz")],
+            "files": [("ffmpeg", "ffmpeg"), ("ffprobe", "ffprobe")],
+        },
+    }
 
 
 # ======================================================================
@@ -280,10 +324,11 @@ PLANS = {
                             packages=["docker-compose-plugin"])],
     "jq": [dict(key="apt", mode="system", label="系统包（需要管理员权限）", packages=["jq"])],
     "ffmpeg": [
-        dict(key="user", mode="user", label="官方静态编译版（用户级，无需管理员）",
-             size="约 40 MB", dest="ffmpeg", resolver=_resolve_ffmpeg, strip=1,
-             files=[("ffmpeg", "ffmpeg"), ("ffprobe", "ffprobe")],
-             note="下载官方最新稳定版静态包到 ~/.local/ffmpeg，并软链 ffmpeg / ffprobe 到 ~/.local/bin"),
+        dict(key="user", mode="user", label="官方静态编译版（国内镜像加速，无需管理员）",
+             size="约 58 MB（ffmpeg + ffprobe）", dest="ffmpeg", resolver=_resolve_ffmpeg,
+             strip=1, files=[("ffmpeg", "ffmpeg"), ("ffprobe", "ffprobe")],
+             note="优先从国内 npmmirror 镜像下载官方静态包，失败自动回退官方源；"
+                  "安装到 ~/.local/ffmpeg 并软链到 ~/.local/bin"),
         dict(key="apt", mode="system", label="系统包（需要管理员权限）", packages=["ffmpeg"]),
     ],
     "tmux": [dict(key="apt", mode="system", label="系统包（需要管理员权限）", packages=["tmux"])],
@@ -403,13 +448,18 @@ def _fmt_size(n):
         n /= 1024.0
 
 
-def _download(task, url, dest, desc=""):
-    """下载文件。支持断点续传：中断后从已下载的字节继续，适合不稳定网络。"""
+def _download(task, url, dest, desc="", part=None, strict=False):
+    """下载文件。支持断点续传：中断后从已下载的字节继续，适合不稳定网络。
+
+    part 可指定独立的断点文件（多源回退时避免不同来源的残片混用）；
+    strict=True 时所有重试都失败会抛异常，便于调用方切换备用源。
+    """
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     task.log(f"下载 {desc or url}")
     task.log(f"  ← {url}", "dim")
-    tmp = dest + ".part"
+    tmp = part or (dest + ".part")
     total = 0
+    completed = False
     for attempt in range(1, _DOWNLOAD_ATTEMPTS + 1):
         if task.cancelled:
             raise RuntimeError("已取消")
@@ -447,6 +497,7 @@ def _download(task, url, dest, desc=""):
                 if total and got < total:
                     raise RuntimeError(f"连接中断（已下载 {_fmt_size(got)} / {_fmt_size(total)}）")
             os.replace(tmp, dest)
+            completed = True
             task.log(f"  完成：{_fmt_size(os.path.getsize(dest))}", "ok")
             return
         except Exception as e:
@@ -456,9 +507,31 @@ def _download(task, url, dest, desc=""):
             if attempt < _DOWNLOAD_ATTEMPTS:
                 task.log("  稍后重试（支持断点续传）", "dim")
                 time.sleep(2 * attempt)
+    if strict:
+        raise RuntimeError(f"下载失败（{_DOWNLOAD_ATTEMPTS} 次尝试后仍未完成）")
     if not os.path.exists(dest) and os.path.exists(tmp):
         os.replace(tmp, dest)
     task.log(f"  完成：{_fmt_size(os.path.getsize(dest))}（重试后成功）", "ok")
+
+
+def _download_first_ok(task, urls, dest, desc=""):
+    """按优先级尝试候选源，任一源可用即完成；每个源使用独立的断点文件。"""
+    last = None
+    for idx, url in enumerate(urls):
+        part = dest + f".src{idx}.part"
+        try:
+            _download(task, url, dest, desc=desc, part=part, strict=True)
+            return url
+        except Exception as e:
+            last = e
+            if task.cancelled:
+                raise RuntimeError("已取消")
+            task.log(f"  源 {idx + 1}/{len(urls)} 失败：{e}", "err")
+            try:
+                os.remove(part)
+            except OSError:
+                pass
+    raise RuntimeError("所有下载源均失败：" + str(last))
 
 
 def _extract(task, archive, dest, strip=1, kind="tarball"):
@@ -576,16 +649,49 @@ def _run_user_plan(task, plan):
         return
 
     info = _resolve_for_install(task, plan)
-    url = (info or {}).get("url") or plan.get("url")
+    info = info or {}
+    kind = info.get("kind") or kind
+    fb = (info.get("fallback") or {}) if kind == "binaries" else {}
+
+    if kind == "binaries":                               # 国内镜像：逐个下载 gzip 静态二进制
+        items = info.get("items") or []
+        os.makedirs(dest, exist_ok=True)
+        try:
+            if not items:
+                raise RuntimeError("镜像方案缺少文件清单")
+            for it in items:
+                fn = it["name"] + (".gz" if it.get("gunzip") else "")
+                raw = os.path.join(SRC_DIR, f"{dest_rel.replace('/', '_')}_{fn}")
+                _download_first_ok(task, it["urls"], raw, desc=f"{task.rid} {it['name']}")
+                out = os.path.join(dest, it["name"])
+                if it.get("gunzip"):
+                    with gzip.open(raw, "rb") as src_f, open(out, "wb") as out_f:
+                        shutil.copyfileobj(src_f, out_f)
+                else:
+                    shutil.copyfile(raw, out)
+                os.chmod(out, os.stat(out).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+                task.installed.append(_symlink(task, out, it["name"]))
+                try:
+                    os.remove(raw)
+                except OSError:
+                    pass
+            task.log("完成", "ok")
+            return
+        except Exception as e:
+            if not fb.get("url"):
+                raise
+            task.log("国内镜像不可用，回退官方源：" + str(e), "err")
+
+    url = fb.get("url") or info.get("url") or plan.get("url")
     if not url:
         raise RuntimeError("无法解析下载地址")
-    strip = int(plan.get("strip") or (info or {}).get("strip") or 1)
+    strip = int(fb.get("strip") or plan.get("strip") or info.get("strip") or 1)
     ext = ".zip" if url.endswith(".zip") else (".tar.xz" if url.endswith(".tar.xz") else ".tar.gz")
     archive = os.path.join(SRC_DIR, f"{dest_rel.replace('/', '_')}{ext}")
-    _download(task, url, archive, desc=f"{task.rid} {(info or {}).get('version', '')}".strip())
+    _download(task, url, archive, desc=f"{task.rid} {info.get('version', '')}".strip())
     _extract(task, archive, dest, strip=strip, kind="zip" if ext == ".zip" else "tarball")
 
-    files = plan.get("files") or (info or {}).get("files") or []
+    files = fb.get("files") or plan.get("files") or info.get("files") or []
     for rel, name in files:
         src = os.path.join(dest, rel)
         if os.path.exists(src):

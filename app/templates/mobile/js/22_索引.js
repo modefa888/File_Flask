@@ -2,10 +2,12 @@
   var _idxTimer = null;
   function openIdxPage() {
     document.getElementById("idxPage").classList.add("show");
+    window.__mPagePush(closeIdxPage);
     document.body.classList.add("lock");
     idxFetch();
   }
   function closeIdxPage() {
+    window.__mPagePop(closeIdxPage);
     document.getElementById("idxPage").classList.remove("show");
     document.body.classList.remove("lock");
     ensureIdxPoll(false);
@@ -124,7 +126,6 @@
       }
     });
   });
-  document.getElementById("idxBack").addEventListener("click", closeIdxPage);
   document.getElementById("mmIdxBtn").addEventListener("click", function () {
     toggleMoreMenu(false); openIdxPage();
   });

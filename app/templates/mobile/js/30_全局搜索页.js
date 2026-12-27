@@ -245,11 +245,13 @@
     setScope("local");            // 每次打开记录当前目录，默认搜索当前文件夹
     spUpdateFilterBadge();        // 同步大小筛选按钮的点亮状态
     document.getElementById("searchPage").classList.add("show");
+    window.__mPagePush(closeSearchPage);
     document.body.classList.add("lock");
     setTimeout(function () { spInput.focus(); }, 60);
   }
   function closeSearchPage() {
     spSession++;                  // 终止进行中的搜索
+    window.__mPagePop(closeSearchPage);
     document.getElementById("searchPage").classList.remove("show");
     document.body.classList.remove("lock");
     spStatus.textContent = "";
@@ -277,7 +279,6 @@
   }
   spScopeGlobal.addEventListener("click", function () { onScopeTap("global"); });
   spScopeLocal.addEventListener("click", function () { onScopeTap("local"); });
-  document.getElementById("spBack").addEventListener("click", closeSearchPage);
   document.getElementById("searchBtn").addEventListener("click", openSearchPage);
   document.getElementById("spGo").addEventListener("click", function () {
     spInput.blur();

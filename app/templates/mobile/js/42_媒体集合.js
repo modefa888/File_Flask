@@ -102,6 +102,7 @@
 
   function openMediaPage() {
     document.getElementById("mediaPage").classList.add("show");
+    window.__mPagePush(closeMediaPage);
     document.body.classList.add("lock");
     _mdCache = {};          // 每次打开都重新取数据，避免看到已删除 / 已改动的旧列表
     _mdPageMem = {};        // 页码记忆一并重置
@@ -122,6 +123,7 @@
 
   function closeMediaPage() {
     mdCloseSearch();        // 顺手收起搜索浮层，避免下次打开还挂着
+    window.__mPagePop(closeMediaPage);
     document.getElementById("mediaPage").classList.remove("show");
     document.body.classList.remove("lock");
     _md.token++;            // 让在途请求失效，避免关闭后仍渲染
@@ -505,7 +507,6 @@
   }
 
   document.getElementById("mdFilterBtn").addEventListener("click", showMdFilterSettings);
-  document.getElementById("mdBack").addEventListener("click", closeMediaPage);
   document.getElementById("mdClose").addEventListener("click", closeMediaPage);
   document.getElementById("mmMediaBtn").addEventListener("click", function () {
     toggleMoreMenu(false);

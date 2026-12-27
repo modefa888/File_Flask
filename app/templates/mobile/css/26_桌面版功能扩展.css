@@ -1,0 +1,133 @@
+  /* ===== 桌面版功能扩展（更多菜单新增项 + 通用移动端页面） ===== */
+  #moreMenu { max-height: calc(100vh - 90px); overflow-y: auto; }
+  .sp-head button.ext-txt { width: auto; padding: 0 10px; font-size: 13px; white-space: nowrap; }
+  .sp-head button { white-space: nowrap; flex: 0 0 auto; }
+  .ext-path-row { display: flex; align-items: center; gap: 6px; }
+  .ext-path-row .ext-input { flex: 1; min-width: 0; margin: 6px 0; }
+  .ext-mini-btn {
+    flex: 0 0 auto; border: 1px solid #d0d5dd; background: #fff; color: #344054;
+    border-radius: 7px; padding: 7px 9px; font-size: 12px; white-space: nowrap; cursor: pointer;
+  }
+  .ext-mini-btn.primary { background: var(--primary, #1f6feb); border-color: var(--primary, #1f6feb); color: #fff; }
+  .ext-row-label { font-size: 11.5px; color: #8a94a6; margin-bottom: 2px; }
+
+  .ext-card {
+    background: #fff; border: 1px solid #e6eaf0; border-radius: 10px;
+    padding: 10px 12px; margin: 8px 0; font-size: 13px; color: var(--text, #1f2937);
+  }
+  .ext-card-hd { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+  .ext-card-sub { color: #8a94a6; font-size: 11.5px; margin-top: 3px; line-height: 1.5; word-break: break-all; }
+  .ext-card-acts { display: flex; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+  .ext-btn {
+    border: 1px solid #d0d5dd; background: #fff; color: #344054; border-radius: 7px;
+    padding: 5px 10px; font-size: 12px; cursor: pointer;
+  }
+  .ext-btn.primary { background: var(--primary, #1f6feb); border-color: var(--primary, #1f6feb); color: #fff; }
+  .ext-btn.danger { color: #d92d20; border-color: #fda29b; }
+  .ext-btn:disabled { opacity: .45; }
+  .ext-stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin: 8px 0; }
+  .ext-stat {
+    background: #fff; border: 1px solid #e6eaf0; border-radius: 10px; padding: 9px 11px;
+  }
+  .ext-stat-k { font-size: 11px; color: #8a94a6; }
+  .ext-stat-v { font-size: 16px; font-weight: 700; color: var(--text, #1f2937); margin-top: 2px; }
+  .ext-input {
+    width: 100%; box-sizing: border-box; padding: 8px 10px; margin: 6px 0;
+    border: 1px solid #d0d5dd; border-radius: 8px; font-size: 13px; color: var(--text, #1f2937); background: #fff;
+  }
+  .ext-empty { text-align: center; color: #98a2b3; padding: 36px 12px; font-size: 13px; }
+  .ext-badge {
+    flex: 0 0 auto; display: inline-block; width: auto; min-width: 0;
+    padding: 1px 7px; border-radius: 10px; font-size: 11px;
+    background: #eef4ff; color: #1f6feb; margin-left: 6px;
+  }
+  .ext-badge.ok { background: #ecfdf3; color: #067647; }
+  .ext-badge.fail { background: #fef3f2; color: #b42318; }
+  .ext-pre {
+    background: #f8fafc; border: 1px solid #e6eaf0; border-radius: 8px; padding: 8px;
+    font: 11.5px/1.6 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap;
+    word-break: break-all; max-height: 260px; overflow: auto;
+  }
+
+  /* ===== 共享文件夹选择器 ===== */
+  .ext-pick-mask {
+    position: fixed; inset: 0; background: rgba(15, 23, 42, .45); z-index: 1200;
+    display: none; align-items: center; justify-content: center; padding: 16px;
+  }
+  .ext-pick-mask.show { display: flex; }
+  .ext-pick {
+    width: min(460px, 100%); max-height: min(78vh, 640px); background: #fff;
+    border-radius: 14px; display: flex; flex-direction: column; overflow: hidden;
+    box-shadow: 0 18px 48px rgba(15, 23, 42, .25);
+  }
+  .ext-pick-hd {
+    display: flex; align-items: center; gap: 8px; padding: 12px 14px;
+    border-bottom: 1px solid #e6eaf0; font-size: 14px; font-weight: 600; color: var(--text, #1f2937);
+  }
+  .ext-pick-hd button {
+    border: 0; background: transparent; color: #667085; font-size: 18px; line-height: 1;
+    padding: 2px 6px; cursor: pointer; flex: 0 0 auto;
+  }
+  .ext-pick-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ext-pick-bar {
+    display: flex; align-items: center; gap: 6px; padding: 8px 12px;
+    border-bottom: 1px solid #eef1f6; flex-wrap: wrap;
+  }
+  .ext-pick-bar .ext-mini-btn { padding: 5px 8px; }
+  .ext-pick-cur {
+    flex: 1 1 100%; min-width: 0; font-size: 11px; color: #667085;
+    background: #f8fafc; border-radius: 6px; padding: 5px 8px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .ext-pick-list { flex: 1; overflow: auto; padding: 6px 8px; min-height: 120px; }
+  .ext-pick-item {
+    display: flex; align-items: center; gap: 7px; padding: 9px 8px; border-radius: 7px;
+    font-size: 13px; color: var(--text, #1f2937); cursor: pointer;
+  }
+  .ext-pick-item:active, .ext-pick-item:hover { background: #f2f6ff; }
+  .ext-pick-foot {
+    display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+    padding: 10px 12px; border-top: 1px solid #e6eaf0;
+  }
+  .ext-pick-foot .ext-btn { white-space: nowrap; }
+
+  /* ===== 上传文件 / AI 文件管理 ===== */
+  .ext-up-file { display: flex; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+  .ext-up-file .ext-btn { white-space: nowrap; }
+  .ext-ai-chat { display: flex; flex-direction: column; gap: 8px; padding: 4px 0 8px; }
+  .ext-ai-msg { font-size: 13px; line-height: 1.55; word-break: break-word; }
+  .ext-ai-msg .bubble {
+    display: inline-block; max-width: 100%; padding: 8px 11px; border-radius: 10px;
+    background: #f2f4f8; color: var(--text, #1f2937); white-space: pre-wrap;
+  }
+  .ext-ai-msg.user { text-align: right; }
+  .ext-ai-msg.user .bubble { background: var(--primary, #1f6feb); color: #fff; }
+  .ext-ai-msg.err .bubble { background: #fef3f2; color: #b42318; }
+  /* ===== AI 文件管理页：卡片固定顶部、聊天区滚动、输入栏贴底 ===== */
+  #extAiPage .sp-body {
+    display: flex; flex-direction: column; overflow: hidden;
+    padding: 8px 10px calc(8px + var(--safe-bottom));
+  }
+  #extAiPage .ext-card { flex: 0 0 auto; margin: 0 0 8px; }
+  #extAiPage .ext-ai-chat {
+    flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch;
+    padding: 4px 2px 8px;
+  }
+  #extAiPage .ext-ai-chat > * { flex: 0 0 auto; }
+  #extAiPage .ext-ai-bar {
+    position: static; flex: 0 0 auto; background: transparent;
+    padding: 8px 0 0; border-top: 1px solid #e6eaf0;
+  }
+  .ext-ai-msg.thinking .bubble { display: inline-flex; align-items: center; gap: 7px; color: #8a94a6; }
+  .ext-ai-spin {
+    width: 13px; height: 13px; flex: 0 0 auto; border-radius: 50%;
+    border: 2px solid rgba(31, 111, 235, .2); border-top-color: var(--primary, #1f6feb);
+    animation: spin .8s linear infinite;
+  }
+  .ext-ai-step { font-size: 11px; color: #667085; padding: 3px 8px; border-left: 2px solid #d0d5dd; line-height: 1.6; word-break: break-all; }
+  .ext-ai-step.ok { border-left-color: #16a34a; }
+  .ext-ai-step.bad { border-left-color: #dc2626; color: #b42318; }
+  .ext-ai-step .ext-mini-btn { padding: 4px 9px; font-size: 11.5px; margin-left: 4px; }
+  .ext-ai-bar { display: flex; gap: 6px; align-items: center; }
+  .ext-ai-bar .ext-input { flex: 1; margin: 0; }
+  .ext-ai-bar .ext-btn { white-space: nowrap; }

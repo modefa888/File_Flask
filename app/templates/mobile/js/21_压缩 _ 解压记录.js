@@ -2,10 +2,12 @@
   var _ahItems = [];
   function openAhPage() {
     document.getElementById("histPage").classList.add("show");
+    window.__mPagePush(closeAhPage);
     document.body.classList.add("lock");
     loadAh();
   }
   function closeAhPage() {
+    window.__mPagePop(closeAhPage);
     document.getElementById("histPage").classList.remove("show");
     document.body.classList.remove("lock");
   }
@@ -141,4 +143,3 @@
   document.getElementById("mmHistBtn").addEventListener("click", function () {
     toggleMoreMenu(false); openAhPage();
   });
-  document.getElementById("ahBack").addEventListener("click", closeAhPage);

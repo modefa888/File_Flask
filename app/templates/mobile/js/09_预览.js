@@ -130,6 +130,7 @@
       });
   }
 
+  window.__mobileVpOpenVideo = vpOpenVideo;
   // 图片查看器：PhotoSwipe（全屏看图，自带双指缩放 / 双击放大 / 左右滑动切换 / 下滑关闭）
   // 打开前批量取原图真实尺寸（服务端只读文件头），避免初始构图跳动、双击放大比例不准。
   function openImageGallery(item, contextItems) {

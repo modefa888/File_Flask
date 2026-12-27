@@ -2,6 +2,8 @@
   function showLoading(on) {
     document.getElementById("loading").classList.toggle("show", !!on);
   }
+  window.__mobileReload = function () { return load(state.path, true, { silent: true }); };
+  window.__mobileGoto = function (p) { return load(p, true); };
   // 提示条同时只显示一条：新提示先顶掉旧的（含旧定时器），不堆叠
   var _toastEl = null, _toastFade = null, _toastKill = null;
   function toast(msg, type) {

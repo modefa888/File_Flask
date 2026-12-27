@@ -11,7 +11,11 @@
     _zipPwd = "";                                 // 每次打开重置密码
     _zipOuter = ""; _zipNestedEntry = ""; _zipOuterName = ""; _zipOuterDir = ""; _zipOuterPwd = "";
     document.getElementById("zpTitle").textContent = _zipName;
-    document.getElementById("zipPage").classList.add("show");
+    var zpEl = document.getElementById("zipPage");
+    if (!zpEl.classList.contains("show")) {
+      zpEl.classList.add("show");
+      window.__mPagePush(closeZipViewer);
+    }
     loadZipDir("");
   }
   // 打开外层包内的 zip 成员（嵌套查看）
@@ -25,7 +29,11 @@
     _zipName = memberEntry.split("/").pop() || memberEntry;
     _zipDir = ""; _zipView = "list"; _zipPwd = "";
     document.getElementById("zpTitle").textContent = _zipName;
-    document.getElementById("zipPage").classList.add("show");
+    var zpEl = document.getElementById("zipPage");
+    if (!zpEl.classList.contains("show")) {
+      zpEl.classList.add("show");
+      window.__mPagePush(closeZipViewer);
+    }
     loadZipDir("");
   }
   // 从嵌套包退回外层包刚才所在的目录
@@ -46,6 +54,7 @@
     });
   }
   function closeZipViewer() {
+    window.__mPagePop(closeZipViewer);
     document.getElementById("zipPage").classList.remove("show");
     _zipAbs = ""; _zipDir = ""; _zipView = "list";
     _zipOuter = ""; _zipNestedEntry = ""; _zipOuterName = ""; _zipOuterDir = ""; _zipOuterPwd = "";
@@ -320,20 +329,6 @@
   document.getElementById("zpClose").addEventListener("click", function () {
     if (_zipOuter) { backToOuterZip(); return; }               // 嵌套查看中 → 先退回外层包
     closeZipViewer();
-  });
-  document.getElementById("zpBack").addEventListener("click", function () {
-    if (_zipView === "img") { loadZipDir(_zipDir); return; }   // 从图片视图返回列表
-    if (_zipDir) {                                             // 子目录 → 上一级
-      var parts = _zipDir.split("/");
-      parts.pop();
-      loadZipDir(parts.join("/"));
-      return;
-    }
-    if (_zipOuter) {                                           // 嵌套包根目录 → 返回外层包刚才的目录
-      backToOuterZip();
-      return;
-    }
-    closeZipViewer();                                          // 根目录 → 关闭
   });
   document.getElementById("zpExtract").addEventListener("click", function () {
     if (_zipOuter) {                                           // 嵌套包 → 解压到外层包所在目录

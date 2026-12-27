@@ -1108,6 +1108,34 @@
     ],
   };
 
+  /* 菜单图标语义配色（深浅主题各自适配，见 css/16_菜单栏下拉.css） */
+  const MENU_ICON_TONE = {
+    "bi-play-circle": "run", "bi-play-fill": "run", "bi-check-lg": "run",
+    "bi-sliders": "param", "bi-arrow-clockwise": "param", "bi-search": "param",
+    "bi-arrow-down": "param", "bi-arrow-up": "param", "bi-zoom-in": "param",
+    "bi-zoom-out": "param", "bi-eye": "param", "bi-hash": "param",
+    "bi-bug": "debug", "bi-arrow-left-right": "debug", "bi-diagram-3": "debug",
+    "bi-layout-split": "debug",
+    "bi-stop-circle": "stop", "bi-record-circle": "stop", "bi-x-lg": "stop",
+    "bi-broadcast": "bg", "bi-terminal": "bg", "bi-clock-history": "bg",
+    "bi-layout-sidebar": "bg", "bi-house": "bg", "bi-keyboard": "bg",
+    "bi-info-circle": "bg",
+    "bi-play-btn": "task", "bi-textarea-t": "task", "bi-list-ul": "task",
+    "bi-aspect-ratio": "task", "bi-text-paragraph": "task",
+    "bi-cpu": "env", "bi-pencil": "env", "bi-folder-plus": "env",
+    "bi-folder-symlink": "env", "bi-file-earmark": "env",
+    "bi-file-earmark-plus": "env", "bi-folder2": "env",
+    "bi-eraser": "clean",
+    "bi-shield-check": "muted", "bi-box-arrow-down": "muted",
+    "bi-dash": "muted", "bi-exclamation-triangle": "stop",
+  };
+  function menuIconHtml(icon) {
+    if (!icon) return "";
+    if (icon.startsWith("<")) return icon;
+    const tone = MENU_ICON_TONE[icon] || "";
+    return '<i class="bi ' + icon + (tone ? ' mi-ic-' + tone : '') + '"></i>';
+  }
+
   const menuDrop = $("menuDrop");
   let openMenuKey = null;
   function closeDrop() {
@@ -1121,8 +1149,7 @@
       const el = document.createElement("div");
       el.className = "mi" + (it.danger ? " danger" : "") + (it.disabled ? " disabled" : "");
       const subItems = it.sub ? ((typeof it.sub === "function" ? it.sub() : it.sub) || []) : null;
-      const topIcon = it.icon || "";
-      el.innerHTML = (topIcon ? (topIcon.startsWith("<") ? topIcon : '<i class="bi ' + topIcon + '"></i>') : "") + '<span>' + it.label + "</span>" +
+      el.innerHTML = menuIconHtml(it.icon) + '<span>' + it.label + "</span>" +
         (it.sc ? '<span class="sc">' + it.sc + "</span>" : "") +
         (subItems ? '<span class="sub-arrow"><i class="bi bi-chevron-right"></i></span>' : "");
       if (subItems) {
@@ -1133,8 +1160,7 @@
         subItems.forEach(s => {
           const se = document.createElement("div");
           se.className = "mi" + (s.disabled ? " disabled" : "");
-          const subIcon = s.icon || "bi-folder2";
-          se.innerHTML = (subIcon.startsWith("<") ? subIcon : '<i class="bi ' + subIcon + '"></i>') + '<span class="lt-nm">' + esc(s.label) + "</span>";
+          se.innerHTML = menuIconHtml(s.icon || "bi-folder2") + '<span class="lt-nm">' + esc(s.label) + "</span>";
           if (s.act && !s.disabled) se.onclick = (ev) => { ev.stopPropagation(); closeDrop(); s.act(); };
           sub.appendChild(se);
         });

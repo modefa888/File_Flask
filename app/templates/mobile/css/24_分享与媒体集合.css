@@ -134,8 +134,8 @@
   /* ===== 媒体集合页 ===== */
   /* 标题占满剩余宽度，让关闭按钮贴到最右边 */
   #mdTitle { flex: 1; min-width: 0; font-size: 16px; font-weight: 600; }
-  /* 顶栏里的 🔍 / ⚙️ 与 ✕ 同款方块（复用 .sp-head button）；当前分类设了筛选时 ⚙️ 点亮 */
-  #mdFilterBtn.on { background: #fff; color: var(--primary); }
+  /* 顶栏里的 🔍 / ⚙️ 与 ✕ 同款图标按钮（复用 .sp-head button）；当前分类设了筛选时 ⚙️ 高亮 */
+  #mdFilterBtn.on { background: transparent; color: #fde047; }
 
   /* 搜索浮层：点顶栏 🔍 从底部弹出输入条 */
   .md-search-mask {

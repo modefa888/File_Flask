@@ -41,6 +41,24 @@
     if (v === "grid" || v === "list") state.view = v;
     state.showHidden = spLsGet(HIDDEN_KEY, false) === true;
   })();
+  window.__mobileState = state;   // 供主 IIFE 之外的独立模块读取当前目录
+
+  // 子页面历史栈：打开子页面时压一条浏览器历史，系统滑动返回 / 返回键（popstate）逐层关闭页面
+  var pageHistStack = [];
+  window.__mPagePush = function (closeFn) {
+    if (typeof closeFn !== "function") return;
+    pageHistStack.push(closeFn);
+    try { history.pushState({ fmPage: pageHistStack.length }, ""); } catch (e) {}
+  };
+  window.__mPagePop = function (closeFn) {
+    var i = pageHistStack.lastIndexOf(closeFn);
+    if (i >= 0) pageHistStack.splice(i, 1);
+  };
+  window.addEventListener("popstate", function () {
+    var fn = pageHistStack.pop();
+    if (!fn) return;
+    try { fn(); } catch (e) {}
+  });
   var pendingOp = null;   // 待执行的移动/复制: { mode: "move"|"copy", paths: [...] }
   var lpFired = false;    // 长按已触发标记，用于抑制随后的 click
   var MOBILE_IMG_EXT = ["jpg","jpeg","png","gif","bmp","webp","heic","tif","tiff","svg"];

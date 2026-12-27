@@ -26,3 +26,25 @@
   /* 子菜单里的 Seti 图标：去掉为行内文件名设计的下沉偏移，避免在 flex 居中行里偏下 */
   .ctx-menu .mi .seti-ic { transform: none; }
 
+  /* 菜单栏下拉图标按语义着色（深色主题） */
+  .ctx-menu .mi > i.mi-ic-run   { color: #4ade80; }
+  .ctx-menu .mi > i.mi-ic-param { color: #22d3ee; }
+  .ctx-menu .mi > i.mi-ic-debug { color: #c084fc; }
+  .ctx-menu .mi > i.mi-ic-stop  { color: #fb7185; }
+  .ctx-menu .mi > i.mi-ic-bg    { color: #60a5fa; }
+  .ctx-menu .mi > i.mi-ic-task  { color: #818cf8; }
+  .ctx-menu .mi > i.mi-ic-env   { color: #fbbf24; }
+  .ctx-menu .mi > i.mi-ic-clean { color: #fb923c; }
+  .ctx-menu .mi > i.mi-ic-muted { color: #9ca3af; }
+
+  /* 浅色主题下用更深的颜色保证对比度 */
+  :where(html.theme-light) .ctx-menu .mi > i.mi-ic-run   { color: #16a34a; }
+  :where(html.theme-light) .ctx-menu .mi > i.mi-ic-param { color: #0891b2; }
+  :where(html.theme-light) .ctx-menu .mi > i.mi-ic-debug { color: #9333ea; }
+  :where(html.theme-light) .ctx-menu .mi > i.mi-ic-stop  { color: #e11d48; }
+  :where(html.theme-light) .ctx-menu .mi > i.mi-ic-bg    { color: #2563eb; }
+  :where(html.theme-light) .ctx-menu .mi > i.mi-ic-task  { color: #4f46e5; }
+  :where(html.theme-light) .ctx-menu .mi > i.mi-ic-env   { color: #d97706; }
+  :where(html.theme-light) .ctx-menu .mi > i.mi-ic-clean { color: #ea580c; }
+  :where(html.theme-light) .ctx-menu .mi > i.mi-ic-muted { color: #64748b; }
+

@@ -374,10 +374,12 @@
   // ===== 分享记录页（有效 / 历史） =====
   function openSharePage() {
     document.getElementById("sharePage").classList.add("show");
+    window.__mPagePush(closeSharePage);
     document.body.classList.add("lock");
     loadShares();
   }
   function closeSharePage() {
+    window.__mPagePop(closeSharePage);
     document.getElementById("sharePage").classList.remove("show");
     document.body.classList.remove("lock");
   }
@@ -487,7 +489,6 @@
   });
 
   document.getElementById("shRefresh").addEventListener("click", loadShares);
-  document.getElementById("shBack").addEventListener("click", closeSharePage);
   document.getElementById("mmShareBtn").addEventListener("click", function () {
     toggleMoreMenu(false);
     openSharePage();

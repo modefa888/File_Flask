@@ -177,7 +177,6 @@
   <!-- 全局搜索页 -->
   <div class="search-page" id="searchPage">
     <div class="sp-head">
-      <button id="spBack" title="返回">⬅️</button>
       <input id="spInput" type="search" enterkeyhint="search" placeholder="搜索文件 / 文件夹名称…" />
       <button id="spGo" title="搜索">🔍</button>
     </div>
@@ -199,7 +198,6 @@
   <!-- 压缩包查看页（不解压浏览） -->
   <div class="search-page zip-page" id="zipPage">
     <div class="sp-head">
-      <button id="zpBack" title="返回">⬅️</button>
       <div id="zpTitle">压缩包</div>
       <button id="zpExtract" title="解压到当前目录">📂 解压</button>
       <button id="zpClose" title="关闭">✕</button>
@@ -213,7 +211,6 @@
   <!-- 回收站页 -->
   <div class="search-page trash-page" id="trashPage">
     <div class="sp-head">
-      <button id="trBack" title="返回">⬅️</button>
       <div id="trTitle">🗑 回收站</div>
       <button id="trClear" title="清空回收站">清空</button>
     </div>
@@ -224,7 +221,6 @@
   <!-- 压缩 / 解压记录页 -->
   <div class="search-page trash-page" id="histPage">
     <div class="sp-head">
-      <button id="ahBack" title="返回">⬅️</button>
       <div id="ahTitle">📜 压缩 / 解压记录</div>
       <button id="ahClear" title="清空记录">清空</button>
     </div>
@@ -235,7 +231,6 @@
   <!-- 索引详情页 -->
   <div class="search-page trash-page" id="idxPage">
     <div class="sp-head">
-      <button id="idxBack" title="返回">⬅️</button>
       <div id="idxTitle">🗂 索引</div>
       <button id="idxRebuild" title="重建索引">重建</button>
     </div>
@@ -246,7 +241,6 @@
   <!-- 分享记录页 -->
   <div class="search-page" id="sharePage">
     <div class="sp-head">
-      <button id="shBack" title="返回">⬅️</button>
       <div id="shTitle">🔗 分享记录</div>
       <div class="sh-tabs" id="shTabs"></div>
       <button id="shRefresh" title="刷新">⟳</button>
@@ -258,7 +252,6 @@
   <!-- 媒体集合页 -->
   <div class="search-page" id="mediaPage">
     <div class="sp-head">
-      <button id="mdBack" title="返回">⬅️</button>
       <div id="mdTitle">🖼️ 媒体集合</div>
       <button id="mdSearchBtn" title="搜索文件名">🔍</button>
       <button id="mdFilterBtn" title="设置文件大小筛选">⚙️</button>
@@ -386,6 +379,7 @@
   <div class="add-menu" id="addMenu">
     <button class="add-item" id="addFolderBtn">📁 新建文件夹</button>
     <button class="add-item" id="addFileBtn">📄 新建文件</button>
+    <button class="add-item" id="addUploadBtn">📤 上传文件</button>
     <button class="add-item" id="addFavBtn">⭐ 收藏当前文件夹</button>
   </div>
 
@@ -399,7 +393,15 @@
     <button class="add-item" id="mmHistBtn">📜 压缩/解压记录</button>
     <button class="add-item" id="mmMediaBtn">🖼️ 媒体集合</button>
     <button class="add-item" id="mmShareBtn">🔗 分享记录</button>
-    {% if is_admin %}<button class="add-item" id="mmToolsBtn">🧰 代理与下载</button>{% endif %}
+    <button class="add-item" id="mmPlayHistBtn">🎬 视频播放历史记录</button>
+    <button class="add-item" id="mmVaultBtn">🔐 保险箱</button>
+    <button class="add-item" id="mmUploadBtn">📤 上传记录</button>
+    <button class="add-item" id="mmVerBtn">🕒 版本历史</button>
+    <button class="add-item" id="mmDupBtn">🧩 文件去重</button>
+    <button class="add-item" id="mmDcmpBtn">📂 目录对比</button>
+    <button class="add-item" id="mmAiBtn">🤖 AI 文件管理</button>
+    {% if is_admin %}<button class="add-item" id="mmToolsBtn">🧰 代理与下载</button>
+    <button class="add-item" id="mmWorkBuddyBtn">🪙 WorkBuddy 积分</button>{% endif %}
   </div>
 
   <!-- 多选操作栏 -->

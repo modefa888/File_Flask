@@ -23,10 +23,12 @@
   }
   function openTrash() {
     document.getElementById("trashPage").classList.add("show");
+    window.__mPagePush(closeTrash);
     document.body.classList.add("lock");
     loadTrash();
   }
   function closeTrash() {
+    window.__mPagePop(closeTrash);
     document.getElementById("trashPage").classList.remove("show");
     document.body.classList.remove("lock");
   }
@@ -149,4 +151,3 @@
   document.getElementById("mmTrashBtn").addEventListener("click", function () {
     toggleMoreMenu(false); openTrash();
   });
-  document.getElementById("trBack").addEventListener("click", closeTrash);

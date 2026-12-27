@@ -902,6 +902,7 @@ select.dlc-sel-native {
 .dlc-srow .dlc-sinfo { flex: 1 1 220px; min-width: 0; }
 .dlc-srow .dlc-slabel { font-size: 12.5px; color: var(--dlc-fg); }
 .dlc-srow .dlc-sdesc { font-size: 11px; color: var(--dlc-dim); margin-top: 2px; line-height: 1.6; }
+.dlc-srow .dlc-sdesc a { color: var(--dlc-acc); text-decoration: underline; }
 /* 控件区：宽屏靠右、窄屏可以收缩并换行（之前 flex:none 会撑爆整行，
    把左边的标题挤成一个字一行） */
 .dlc-srow .dlc-sctl {
@@ -916,6 +917,7 @@ select.dlc-sel-native {
 }
 .dlc-srow .dlc-sctl > .dlc-pathbox { flex: 1 1 auto; min-width: 140px; }
 .dlc-srow .dlc-sctl .dlc-input { max-width: 100%; }
+.dlc-srow .dlc-sctl > .dlc-ta { flex: 1 1 220px; width: 260px; min-width: 160px; max-width: 100%; }
 /* 说明行（没有控件，下面接一块自定义内容，如通知账号勾选） */
 .dlc-srow-top { align-items: flex-start; margin-bottom: 0;
   border-bottom-left-radius: 0; border-bottom-right-radius: 0; }

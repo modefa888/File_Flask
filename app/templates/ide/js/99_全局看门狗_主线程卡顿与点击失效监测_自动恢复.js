@@ -24,6 +24,8 @@
      - 控制台可手动调用 window.__ideRecover("manual")；
        状态查看 window.__ideWatchdogStatus()。
    所有动作只做「解除阻塞 / 状态自愈」，不会修改用户的文件内容，也不 reload 页面。
+   设置页「设置 → 界面稳定性」可开关监测、调整阈值 / 提示时长并查看卡顿与恢复历史；
+   参数存 localStorage["ide.settings"] 的 wd* 键，历史存 localStorage["ide.watchdog.history"]。
    ============================================================================ */
 (function initIdeWatchdog() {
   "use strict";
@@ -54,6 +56,63 @@
     revShown: false,
   };
   window.__ideWatchdog = W;
+
+  /* ---------------- 可配置参数（设置 → 界面稳定性；实时读取，改完即生效） ---------------- */
+  const WD_DEFAULTS = {
+    enabled: true, freezeSec: 3, autoRecover: true, toast: true,
+    toastSec: 8, autoHeal: true, versionCheck: true, history: true,
+  };
+  let _cfgRaw = null, _cfgCache = null;
+  function wdCfg() {
+    // 直接以 localStorage 原文作为缓存键：设置页改动后立即生效，无需等定时过期
+    let text = "{}";
+    try { text = localStorage.getItem("ide.settings") || "{}"; } catch (_) {}
+    if (_cfgCache && text === _cfgRaw) return _cfgCache;
+    let raw = {};
+    try { raw = JSON.parse(text) || {}; } catch (_) {}
+    const num = (v, lo, hi, def) => {
+      const n = parseInt(v, 10);
+      return isNaN(n) ? def : Math.max(lo, Math.min(hi, n));
+    };
+    const c = {
+      enabled: raw.wdEnabled !== false,
+      freezeSec: num(raw.wdFreezeSec, 1, 15, 3),
+      autoRecover: raw.wdAutoRecover !== false,
+      toast: raw.wdToast !== false,
+      toastSec: num(raw.wdToastSec, 0, 60, 8),
+      autoHeal: raw.wdAutoHeal !== false,
+      versionCheck: raw.wdVersionCheck !== false,
+      history: raw.wdHistory !== false,
+    };
+    _cfgRaw = text; _cfgCache = c;
+    return c;
+  }
+  window.__ideWatchdogConfig = wdCfg;
+
+  /* ---------------- 卡顿 / 恢复历史（保存在浏览器本地，设置页可查看与清空） ---------------- */
+  const HIST_KEY = "ide.watchdog.history";
+  const HIST_MAX = 100;
+  function wdHistory() {
+    try {
+      const a = JSON.parse(localStorage.getItem(HIST_KEY) || "[]");
+      return Array.isArray(a) ? a : [];
+    } catch (_) { return []; }
+  }
+  function pushHistory(kind, title, detail, sec) {
+    if (!wdCfg().history) return;
+    try {
+      const a = wdHistory();
+      a.unshift({ ts: Date.now(), kind: String(kind || ""), title: String(title || ""),
+                  detail: String(detail || "").slice(0, 300), sec: Number(sec) || 0 });
+      if (a.length > HIST_MAX) a.length = HIST_MAX;
+      localStorage.setItem(HIST_KEY, JSON.stringify(a));
+    } catch (_) {}
+  }
+  window.__ideWatchdogHistory = wdHistory;
+  window.__ideWatchdogClearHistory = function () {
+    try { localStorage.removeItem(HIST_KEY); } catch (_) {}
+    return [];
+  };
 
   // 出帧探针：主线程被阻塞时 rAF 和 setInterval 都会停；但「主线程活着、渲染/合成卡住」
   // 时 setInterval 照常触发、rAF 却停摆 —— 这正是「页面卡住但请求继续」的特征
@@ -128,7 +187,7 @@
       return b;
     }
     pill.appendChild(mkBtn("恢复响应", "重置导航锁 / 解除遮挡 / 重激活当前标签（也可连按两次 Esc）", function () {
-      recover("pill", { force: true });
+      recover("pill", { force: true, manual: true });
       showPill("已执行恢复；若仍无法操作，请点「刷新页面」", { autoHide: 6000, showReload: true });
     }));
     const reloadBtn = mkBtn("刷新页面", "重新加载当前页面", function () { location.reload(); });
@@ -150,6 +209,8 @@
   function showPill(text, opts) {
     try {
       opts = opts || {};
+      const cfg = wdCfg();
+      if (!cfg.enabled || !cfg.toast) return;
       const el = ensurePill();
       pillText.textContent = String(text || "");
       const reloadBtn = el.querySelector("#ideWdgPillReload");
@@ -161,9 +222,11 @@
       el.style.borderColor = light ? "#d0d0d0" : "#4a4a4a";
       el.style.display = "flex";
       if (pillTimer) { clearTimeout(pillTimer); pillTimer = 0; }
-      const secs = opts.autoHide !== undefined ? opts.autoHide : 0;
-      pillHideAt = secs > 0 ? Date.now() + secs : 0;
-      if (secs > 0) pillTimer = setTimeout(hidePill, secs);
+      // 显式 autoHide 优先；否则取「提示时长」设置（0 = 不自动隐藏）
+      const ms = opts.autoHide !== undefined ? Math.max(0, Number(opts.autoHide) || 0)
+                                            : (cfg.toastSec > 0 ? cfg.toastSec * 1000 : 0);
+      pillHideAt = ms > 0 ? Date.now() + ms : 0;
+      if (ms > 0) pillTimer = setTimeout(hidePill, ms);
     } catch (_) {}
   }
   function hidePill() {
@@ -244,6 +307,7 @@
         z: (getComputedStyle(el).zIndex || ""),
         active: window.__ideLastActive || "",
       });
+      pushHistory("autofix", "自动解除遮挡", String(why || "") + "：" + desc(el), 0);
       return true;
     } catch (_) { return false; }
   }
@@ -410,6 +474,9 @@
   /* ---------------- 自愈：解除阻塞 + 恢复状态 ---------------- */
   function recover(reason, opts) {
     opts = opts || {};
+    const cfg = wdCfg();
+    // enabled 只管「自动监测 / 自动恢复」；手动恢复（连按两次 Esc、提示条按钮、设置页按钮）始终可用
+    if (!cfg.autoRecover && !opts.manual) return false;
     const now = Date.now();
     if (!opts.force && now - W.lastRecoverAt < 2500) return false;
     W.lastRecoverAt = now;
@@ -481,14 +548,27 @@
       blocker: blocker,
       active: window.__ideLastActive || "",
     });
+    const DID_LABEL = {
+      navSync: "校准导航", cursor: "重置光标", neutralize: "解除遮挡",
+      reactivate: "重激活标签", esc: "尝试关闭弹层"
+    };
+    const didText = did.map(function (d) {
+      if (DID_LABEL[d]) return DID_LABEL[d];
+      if (d.indexOf("body:") === 0) return "清理拖拽态";
+      if (d.indexOf("drag:") === 0) return "清理拖拽元素";
+      return d;
+    }).join("、");
+    pushHistory("recover", opts.manual ? "手动恢复" : "自动恢复",
+                (didText || String(reason || "已执行")) + (blocker ? "；仍有遮挡 " + blocker : ""), 0);
     return did.length > 0;
   }
-  window.__ideRecover = function (reason) { return recover(reason || "manual", { force: true }); };
+  window.__ideRecover = function (reason) { return recover(reason || "manual", { force: true, manual: true }); };
 
   /* ---------------- 点击失败回调（由 00_preamble.js 诊断上报调用） ---------------- */
   window.__ideWatchdogAlert = function (kind, obj) {
     if (kind !== "deadclick" && kind !== "blocked") return;
     try {
+      if (!wdCfg().enabled) return;
       const now = Date.now();
       W.alertCount++;
       const close = now - W.lastAlertAt < 3500;
@@ -498,6 +578,8 @@
       // 短时间内连续两次点击失效：判定界面卡住，立即自动恢复
       W.lastAlertAt = 0;
       const did = recover("click:" + kind, { force: true });
+      pushHistory(kind, kind === "deadclick" ? "点击无响应" : "点击被遮挡",
+                  obj ? JSON.stringify(obj).slice(0, 180) : "", 0);
       if (did) {
         report("watchdog", {
           action: "auto-recover-click", kind: kind, active: window.__ideLastActive || "",
@@ -529,6 +611,7 @@
           if (n > 0) {
             showPill("已自动解除遮挡，页面可继续操作", { autoHide: 5000 });
             report("watchdog", { action: "auto-neutralize", layer: key, active: window.__ideLastActive || "" });
+            pushHistory("autofix", "自动解除遮挡", key, 0);
           }
         }
       } else {
@@ -549,6 +632,7 @@
             for (let i = 0; i < dragEls.length; i++) dragEls[i].classList.remove("dragging");
           }
           report("watchdog", { action: "auto-clear-drag", active: window.__ideLastActive || "" });
+          pushHistory("autofix", "清理残留拖拽态", "鼠标已松开，已清除 resizing-x / resizing-y / dragging", 0);
           recover("stuck-drag", { force: true });
         }
       }
@@ -575,6 +659,8 @@
             active: window.__ideLastActive || "",
           });
           recover("blocker:" + spots[0].where, { force: true });
+          pushHistory("blocker", "浮层遮挡页面",
+            spots.map(function (s) { return s.where + " → " + s.layer; }).join("；"), 0);
           if (n > 0) showPill("检测到有浮层挡住页面，已自动恢复响应", { autoHide: 6000, showReload: true });
         }
       } else {
@@ -600,6 +686,7 @@
               why: "pointer-events:" + sels[i], layer: desc(el),
               active: window.__ideLastActive || "",
             });
+            pushHistory("autofix", "恢复容器可点击", "pointer-events:none → auto：" + sels[i] + " " + desc(el), 0);
           }
         }
       }
@@ -611,10 +698,13 @@
     const gap = now - W.lastTick;
     W.lastTick = now;
     W.ticks++;
+    const cfg = wdCfg();
+    const freezeMs = cfg.freezeSec * 1000;
     // 启动前 8 秒是页面初始化阶段，忽略计时器间隔波动，避免误报
-    if (now - W.startedAt > 8000 && gap > 3000 && !document.hidden) {
+    if (cfg.enabled && now - W.startedAt > 8000 && gap > freezeMs && !document.hidden) {
       W.freezeCount++;
       W.maxGap = Math.max(W.maxGap, gap);
+      const sec = (gap / 1000).toFixed(1);
       report("freeze", {
         gap: gap,
         active: window.__ideLastActive || "",
@@ -622,14 +712,15 @@
         nodes: document.querySelectorAll("*").length,
       });
       recover("freeze:" + gap, { force: true });
-      showPill("页面刚才卡顿了 " + (gap / 1000).toFixed(1) + " 秒，已自动恢复", { autoHide: 8000, showReload: true });
+      pushHistory("freeze", "主线程卡顿", "心跳间隔 " + sec + " 秒（阈值 " + cfg.freezeSec + " 秒），已自动恢复", Number(sec));
+      showPill("页面刚才卡顿了 " + sec + " 秒，已自动恢复", { autoHide: 8000, showReload: true });
     }
-    if (W.ticks % 2 === 0) autoHeal();
+    if (cfg.enabled && cfg.autoHeal && W.ticks % 2 === 0) autoHeal();
 
     // 主线程活着（心跳 / 轮询请求照常）但画面不再出帧 → 渲染/合成卡住。
     // 只在「最近 4 秒内还有用户点击」时判定（窗口被遮挡 / 最小化时 rAF 本来就会停，避免误报）
     try {
-      if (!document.hidden && W.lastPointerAt && now - W.lastPointerAt < 4000) {
+      if (cfg.enabled && !document.hidden && W.lastPointerAt && now - W.lastPointerAt < 4000) {
         const sinceRaf = now - (W.lastRafAt || W.startedAt);
         if (sinceRaf > 1600) W.jankStreak++;
         else W.jankStreak = 0;
@@ -642,13 +733,14 @@
             nodes: document.querySelectorAll("*").length,
           });
           recover("jank:" + sinceRaf, { force: true });
+          pushHistory("jank", "画面渲染卡住", "rAF 停摆 " + (sinceRaf / 1000).toFixed(1) + " 秒，已尝试恢复", Number((sinceRaf / 1000).toFixed(1)));
           showPill("界面渲染似乎卡住了，已尝试恢复；若仍不动请点「刷新页面」", { autoHide: 0, showReload: true });
         }
       } else W.jankStreak = 0;
     } catch (_) {}
 
     // 每 30 秒比对一次前端资源指纹：标签页开太久会一直跑旧脚本，修复不生效
-    if (W.ticks % 30 === 5) checkRev();
+    if (cfg.enabled && cfg.versionCheck && W.ticks % 30 === 5) checkRev();
 
     // 自动隐藏（由 tick 控制，避免后台标签页计时器被节流后不触发）
     if (pillHideAt && now >= pillHideAt) hidePill();
@@ -667,6 +759,7 @@
           if (!d || !d.rev || d.rev === window.__ideRev || W.revShown) return;
           W.revShown = true;
           report("rev", { have: window.__ideRev, srv: d.rev, active: window.__ideLastActive || "" });
+          pushHistory("rev", "检测到新版本", "本地 " + (window.__ideRev || "?") + " → 服务端 " + d.rev + "，请刷新页面", 0);
           showPill("检测到新版本：点「刷新页面」加载最新脚本", { autoHide: 0, showReload: true });
         })
         .catch(function () { revChecking = false; });
@@ -709,6 +802,8 @@
       blockedStreak: W.blockedStreak,
       spotStreak: W.spotStreak,
       active: window.__ideLastActive || "",
+      config: wdCfg(),
+      historyCount: wdHistory().length,
     };
   };
 

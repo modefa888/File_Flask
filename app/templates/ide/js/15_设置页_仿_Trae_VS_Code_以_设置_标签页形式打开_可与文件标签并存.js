@@ -11,9 +11,14 @@
       // 外观：界面主题支持跟随系统；代码主题分别对应浅色 / 深色界面
       theme: "dark", playerTheme: "auto", actOrder: [],
       uiFontSize: 14, cmThemeLight: "default", cmThemeDark: "material-darker",
-      showLineNumbers: true },
+      showLineNumbers: true,
+      // 界面稳定性 / 看门狗（99_ 实时读取，改完即生效）
+      wdEnabled: true, wdFreezeSec: 3, wdAutoRecover: true,
+      wdToast: true, wdToastSec: 8, wdAutoHeal: true,
+      wdVersionCheck: true, wdHistory: true },
     (() => { try { return JSON.parse(localStorage.getItem("ide.settings") || "{}"); } catch (_) { return {}; } })()
   );
+  let wdSyncControls = null;   // 看门狗分区控件同步回调（由 watchdogMountSettings 注册）
   /* 可选 CodeMirror 主题：前 3 个来自 vendor 自带主题，其余见 59_代码主题扩展.css。
      浅色 / 深色各自独立一组：下拉只列本组主题，预览也只按本组配色渲染。 */
   const CM_LIGHT_THEMES = ["default", "eclipse", "idea", "github-light", "vitesse-light",
@@ -326,6 +331,7 @@ const SETTINGS_PATH = "\u0000settings";   // 设置页虚拟路径（不与真�
         '<div class="set-navitem" data-sec="sec-cmdguard"><i class="bi bi-shield-shaded"></i>命令安全</div>' +
         '<div class="set-navitem" data-sec="sec-chat"><i class="bi bi-chat-square-text"></i>对话</div>' +
         '<div class="set-navitem" data-sec="sec-hints"><i class="bi bi-card-text"></i>文件说明</div>' +
+        '<div class="set-navitem" data-sec="sec-watchdog"><i class="bi bi-activity"></i>界面稳定性</div>' +
       '</div>' +
       '<div class="set-content">' +
         '<div class="set-sec" id="sec-appearance"><h2 data-kw="外观 主题 背景 颜色 深色 浅色 白 黑 白天 黑夜 theme dark light">外观</h2>' +
@@ -588,6 +594,7 @@ const SETTINGS_PATH = "\u0000settings";   // 设置页虚拟路径（不与真�
         cmdGuardBuildSectionHTML() +
         chatBuildSectionHTML() +
         hintsBuildSectionHTML() +
+        watchdogBuildSectionHTML() +
       '</div>' +
     '</div>';
     const q = (s) => host.querySelector(s);
@@ -1083,6 +1090,7 @@ const SETTINGS_PATH = "\u0000settings";   // 设置页虚拟路径（不与真�
           // 导入后用磁盘里的最新值刷新内存设置对象，再同步外观分区控件
           try { Object.assign(IDE_SETTINGS, JSON.parse(localStorage.getItem("ide.settings") || "{}")); } catch (_) {}
           applyIdeSettings(); syncAppControls();
+          if (wdSyncControls) wdSyncControls();
           toast("设置已导入，部分项刷新页面后生效", "ok");
           renderStorageInfo();
         } catch (_) { toast("导入失败：不是有效的设置备份文件", "err"); }
@@ -1115,7 +1123,10 @@ const SETTINGS_PATH = "\u0000settings";   // 设置页虚拟路径（不与真�
         httpForApiDebug: false, httpTestUrl: "",
         theme: "dark", playerTheme: "auto", actOrder: [], actDisabled: [],
         uiFontSize: 14, cmThemeLight: "default", cmThemeDark: "material-darker",
-        showLineNumbers: true });
+        showLineNumbers: true,
+        wdEnabled: true, wdFreezeSec: 3, wdAutoRecover: true,
+        wdToast: true, wdToastSec: 8, wdAutoHeal: true,
+        wdVersionCheck: true, wdHistory: true });
       saveIdeSettings(); applyIdeSettings();
       ideSettingSet("actOrder", []); ideSettingSet("actDisabled", []);    // 顺序与启用状态都恢复默认
       applyActOrder(); actOrderRender(); syncAppControls();
@@ -1131,6 +1142,7 @@ const SETTINGS_PATH = "\u0000settings";   // 设置页虚拟路径（不与真�
       q("#setHttpTestUrl").value = ""; q("#setHttpTestRes").textContent = "";
       q("#setHttpTestRes").className = "net-test-res";
       syncProxyAddrUI();
+      if (wdSyncControls) wdSyncControls();
       // 同步重置各开关的运行时状态
       showAllFiles = false; showHidden = false;
       gitViewMode = "list"; gitCommitFileMode = "tree";
@@ -1222,6 +1234,7 @@ const SETTINGS_PATH = "\u0000settings";   // 设置页虚拟路径（不与真�
     cmdGuardMountSettings(host); // 挂载「命令安全」分区（设置 → 命令安全）
     chatMountSettings(host);   // 挂载「对话」分区（设置 → 对话）
     hintsMountSettings(host);  // 挂载「文件说明」分区（设置 → 文件说明）
+    watchdogMountSettings(host); // 挂载「界面稳定性」分区（看门狗参数与历史）
     if (typeof gitCredsMountSettings === "function") gitCredsMountSettings(host); // 挂载「Git 认证」分区
   }
   /* ---------- 命令注册表 + 自定义快捷键（设置 → 快捷键 可视化修改，localStorage 持久化） ---------- */
@@ -1528,5 +1541,178 @@ const SETTINGS_PATH = "\u0000settings";   // 设置页虚拟路径（不与真�
     if (!Object.keys(SPECIAL_NAME_BASE).length && !Object.keys(SPECIAL_NAME_CUSTOM).length) {
       try { loadSpecialHints().then(renderHintsList); } catch (_) {}
     }
+  }
+
+  /* ================================================================
+   * 设置 → 界面稳定性：全局看门狗（99_ 全局看门狗_主线程卡顿与点击失效监测_自动恢复.js）
+   * 参数保存在 ide.settings（wd* 键），99_ 实时读取、改完即生效；
+   * 「卡顿 / 恢复历史」保存在浏览器 localStorage["ide.watchdog.history"]，不污染服务端日志。
+   * ================================================================ */
+  const WD_KW = "看门狗 界面稳定性 卡顿 卡住 无响应 自动恢复 监测 提示条 历史 记录 watchdog freeze recover";
+  function watchdogBuildSectionHTML() {
+    return '<div class="set-sec" id="sec-watchdog">' +
+      '<h2 data-kw="' + WD_KW + '">界面稳定性</h2>' +
+      '<div class="wd-status" id="wdStatus" data-kw="' + WD_KW + '"></div>' +
+      '<div class="set-row" data-kw="' + WD_KW + ' 启用 开关 关闭 enabled">' +
+        '<div class="set-info"><div class="set-label">启用卡顿监测</div>' +
+        '<div class="set-desc">监测主线程卡顿、点击无响应、浮层遮挡与渲染停摆。关闭后停止自动监测、自动恢复与提示条；手动恢复（连按两次 Esc / 下方按钮）仍可用</div></div>' +
+        '<input type="checkbox" id="wdEnabled"></div>' +
+      '<div class="set-row" data-kw="' + WD_KW + ' 自动恢复 自愈 auto recover">' +
+        '<div class="set-info"><div class="set-label">自动恢复响应</div>' +
+        '<div class="set-desc">检测到卡顿时自动清理导航锁、拖拽残留、遮挡层并重激活当前标签，不修改文件内容、不刷新页面</div></div>' +
+        '<input type="checkbox" id="wdAutoRecover"></div>' +
+      '<div class="set-row" data-kw="' + WD_KW + ' 阈值 秒 心跳 判定 freeze sec">' +
+        '<div class="set-info"><div class="set-label">卡顿判定阈值（秒）</div>' +
+        '<div class="set-desc">主线程心跳间隔超过该秒数即判定为卡顿并触发恢复，范围 1–15，默认 3</div></div>' +
+        '<input type="number" min="1" max="15" id="wdFreezeSec"></div>' +
+      '<div class="set-row" data-kw="' + WD_KW + ' 自动自愈 遮挡 拖拽 pointer events auto heal">' +
+        '<div class="set-info"><div class="set-label">自动清理遮挡与拖拽残留</div>' +
+        '<div class="set-desc">每 2 秒自检：让不可见全屏遮罩让出点击、清理鼠标松开后残留的 resizing/dragging 状态、修复容器 pointer-events:none</div></div>' +
+        '<input type="checkbox" id="wdAutoHeal"></div>' +
+      '<div class="set-row" data-kw="' + WD_KW + ' 版本 更新 刷新 rev version check">' +
+        '<div class="set-info"><div class="set-label">检查脚本版本更新</div>' +
+        '<div class="set-desc">每 30 秒比对服务端脚本指纹，标签页脚本落后时提示「刷新页面」</div></div>' +
+        '<input type="checkbox" id="wdVersionCheck"></div>' +
+      '<div class="set-row" data-kw="' + WD_KW + ' 提示条 toast 通知 气泡">' +
+        '<div class="set-info"><div class="set-label">显示恢复提示条</div>' +
+        '<div class="set-desc">右下角弹出「资源管理器卡住了 X 秒，已自动恢复」等提示与「恢复响应 / 刷新页面」按钮</div></div>' +
+        '<input type="checkbox" id="wdToast"></div>' +
+      '<div class="set-row" data-kw="' + WD_KW + ' 提示条 停留 时长 秒 toast sec">' +
+        '<div class="set-info"><div class="set-label">提示条停留时长（秒）</div>' +
+        '<div class="set-desc">0–60；设为 0 表示不自动隐藏，需手动关闭。即时生效</div></div>' +
+        '<input type="number" min="0" max="60" id="wdToastSec"></div>' +
+      '<div class="set-row" data-kw="' + WD_KW + ' 历史 记录 保存 history">' +
+        '<div class="set-info"><div class="set-label">记录卡顿 / 恢复历史</div>' +
+        '<div class="set-desc">把卡顿、点击无响应、遮挡自愈与恢复动作记到浏览器本地（最多 100 条），可在下方查看与清空</div></div>' +
+        '<input type="checkbox" id="wdHistory"></div>' +
+      '<div class="set-row" data-kw="' + WD_KW + ' 立即恢复 手动 按钮 manual recover">' +
+        '<div class="set-info"><div class="set-label">手动恢复响应</div>' +
+        '<div class="set-desc">立即执行一次强制恢复（等价于连按两次 Esc），用于界面已卡住时</div></div>' +
+        '<button class="set-btn" id="wdRecoverBtn">立即恢复</button></div>' +
+      '<div class="wd-hd" data-kw="' + WD_KW + ' 历史 记录 查看 清空">' +
+        '<span>卡顿 / 恢复历史 <em id="wdHistCount">0 条</em></span>' +
+        '<span class="wd-hd-acts"><button class="set-btn" id="wdHistRefresh">刷新</button>' +
+        '<button class="set-btn" id="wdHistClear">清空历史</button></span></div>' +
+      '<div class="fh-list wd-hist" id="wdHistList"></div>' +
+    '</div>';
+  }
+
+  function watchdogMountSettings(host) {
+    const q = (s) => host.querySelector(s);
+    // 本地转义含引号：history 的 detail 可能来自 DOM 描述，需安全放进 data-kw 属性
+    const wdEsc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    const statusEl = q("#wdStatus"), countEl = q("#wdHistCount"), listEl = q("#wdHistList");
+    const CHK = [["#wdEnabled", "wdEnabled"], ["#wdAutoRecover", "wdAutoRecover"],
+      ["#wdAutoHeal", "wdAutoHeal"], ["#wdVersionCheck", "wdVersionCheck"],
+      ["#wdToast", "wdToast"], ["#wdHistory", "wdHistory"]];
+    const NUM = [["#wdFreezeSec", "wdFreezeSec", 1, 15, 3], ["#wdToastSec", "wdToastSec", 0, 60, 8]];
+    const KIND_LABEL = {
+      freeze: "卡顿", jank: "渲染", blocker: "遮挡", autofix: "自愈",
+      recover: "恢复", deadclick: "点击", blocked: "点击", rev: "版本"
+    };
+    const ALERT_KIND = { freeze: 1, jank: 1, blocker: 1, deadclick: 1, blocked: 1 };
+
+    function syncWDControls() {
+      CHK.forEach(([sel, key]) => { const el = q(sel); if (el) el.checked = IDE_SETTINGS[key] !== false; });
+      NUM.forEach(([sel, key, lo, hi, def]) => {
+        const el = q(sel);
+        if (!el) return;
+        const n = parseInt(IDE_SETTINGS[key], 10);
+        el.value = isNaN(n) ? def : Math.max(lo, Math.min(hi, n));
+      });
+    }
+    wdSyncControls = syncWDControls;
+    syncWDControls();
+
+    function wdSave(key, val) {
+      IDE_SETTINGS[key] = val;
+      saveIdeSettings();     // 99_ 以 localStorage 原文作缓存键，改完即刻生效
+    }
+    CHK.forEach(([sel, key]) => {
+      const el = q(sel);
+      if (el) el.addEventListener("change", (e) => wdSave(key, !!e.target.checked));
+    });
+    NUM.forEach(([sel, key, lo, hi, def]) => {
+      const el = q(sel);
+      if (el) el.addEventListener("change", (e) => {
+        const n = parseInt(e.target.value, 10);
+        const v = isNaN(n) ? def : Math.max(lo, Math.min(hi, n));
+        e.target.value = v;
+        wdSave(key, v);
+      });
+    });
+
+    function renderStatus() {
+      if (!statusEl) return;
+      const st = (typeof window.__ideWatchdogStatus === "function") ? window.__ideWatchdogStatus() : null;
+      if (!st) { statusEl.textContent = "看门狗模块未加载"; return; }
+      const c = st.config || {};
+      const on = c.enabled !== false;
+      const state = on ? (c.autoRecover !== false ? "监测中 · 自动恢复已开启" : "监测中 · 仅告警") : "已关闭（手动恢复仍可用）";
+      statusEl.innerHTML =
+        '<span class="wd-dot' + (on ? " on" : "") + '"></span>' +
+        '<span class="wd-state">' + wdEsc(state) + '</span>' +
+        '<span class="wd-metrics">运行 ' + wdEsc(st.uptimeSec) + ' 秒 · 卡顿 ' + wdEsc(st.freezeCount) +
+        ' 次 · 恢复 ' + wdEsc(st.recoverCount) + ' 次 · 最大心跳间隔 ' +
+        wdEsc((st.maxGapMs / 1000).toFixed(1)) + ' 秒</span>';
+    }
+    function fmtTime(ts) {
+      try {
+        return new Date(ts).toLocaleString("zh-CN", {
+          hour12: false, month: "2-digit", day: "2-digit",
+          hour: "2-digit", minute: "2-digit", second: "2-digit"
+        });
+      } catch (_) { return String(ts || ""); }
+    }
+    function renderHistory() {
+      if (!listEl) return;
+      const arr = (typeof window.__ideWatchdogHistory === "function") ? window.__ideWatchdogHistory() : [];
+      if (countEl) countEl.textContent = arr.length + " 条";
+      if (!arr.length) {
+        listEl.innerHTML = '<div class="fh-empty">暂无卡顿 / 恢复记录。界面发生卡顿、点击无响应或自动自愈时会记录在这里。</div>';
+        return;
+      }
+      listEl.innerHTML = arr.slice(0, 100).map((h) => {
+        const kind = String(h.kind || "");
+        const kindName = KIND_LABEL[kind] || kind || "事件";
+        const title = String(h.title || kindName);
+        const detail = String(h.detail || "");
+        const sec = Number(h.sec) || 0;
+        return '<div class="set-row wd-hrow" data-kw="' + wdEsc((title + " " + detail + " " + kindName + " " + WD_KW).toLowerCase()) + '">' +
+          '<div class="set-info"><div class="set-label">' + wdEsc(title) +
+            '<span class="fh-badge' + (ALERT_KIND[kind] ? " on" : "") + '">' + wdEsc(kindName) + '</span></div>' +
+          (detail ? '<div class="set-desc">' + wdEsc(detail) + '</div>' : '') + '</div>' +
+          '<div class="wd-hmeta">' + (sec ? '<span class="wd-sec">' + wdEsc(sec) + ' 秒</span>' : '') +
+            '<span class="wd-time">' + wdEsc(fmtTime(h.ts)) + '</span></div></div>';
+      }).join("");
+    }
+    renderStatus();
+    renderHistory();
+
+    const recBtn = q("#wdRecoverBtn");
+    if (recBtn) recBtn.onclick = () => {
+      if (typeof window.__ideRecover !== "function") { toast("看门狗模块未加载", "err"); return; }
+      try { window.__ideRecover("settings"); } catch (_) {}
+      toast("已执行恢复响应", "ok");
+      renderStatus(); renderHistory();
+    };
+    const refreshBtn = q("#wdHistRefresh");
+    if (refreshBtn) refreshBtn.onclick = () => { renderStatus(); renderHistory(); };
+    const clearBtn = q("#wdHistClear");
+    if (clearBtn) clearBtn.onclick = () => {
+      if (typeof window.__ideWatchdogClearHistory === "function") window.__ideWatchdogClearHistory();
+      renderHistory();
+      toast("已清空卡顿 / 恢复历史", "ok");
+    };
+    window.addEventListener("storage", (e) => {
+      if (e.key === "ide.settings") { syncWDControls(); renderStatus(); }
+      else if (e.key === "ide.watchdog.history") renderHistory();
+    });
+    setInterval(() => {
+      if (!host.isConnected) return;
+      const sec = q("#sec-watchdog");
+      if (sec && sec.style.display !== "none") { renderStatus(); renderHistory(); }
+    }, 4000);
   }
 

@@ -2,7 +2,7 @@
    下载中心（编辑器区域标签页）
      · 任务：可视化勾选任意文件 / 文件夹 → 打包 → 下载，实时进度 / 速度 / 剩余时间；
      · 记录：全部下载历史，支持搜索 / 筛选 / 分页 / 导出 CSV / 清空；
-     · 设置：默认下载目录（可视化选择）、断点续传、并发、限速、压缩级别、自动清理；
+     · 设置：默认下载目录（可视化选择）、断点续传、并发、限速、压缩级别、自动清理、标题违规字打码；
      · 续传：后端 /api/dl/stream/<id> 支持 Range（206），前端按已下载字节续传；
             浏览器支持 File System Access API 时用「另存为」句柄，可真正写盘续写。
      须放在 16_（关闭大 IIFE）之前，复用闭包内的 $ / esc / toast / findTab / tabs /
@@ -20,6 +20,8 @@ const DL = {
   pendingAuto: [],      // 新建后待自动开始的任务 id
   notify: null,         // 下载通知配置（/api/dl/notify）
   renamingId: "",       // 正在行内改名的任务 id（改名期间暂停列表重建，避免输入框失焦）
+  maskTrie: null,       // 标题违规词前缀树（内置词库 + 自定义补充词）
+  maskBaseText: "",     // 内置词库原文（自定义词变化时重建前缀树用）
   poll: null, view: "tasks", pick: null,
 };
 
@@ -29,6 +31,92 @@ if (typeof titles !== "undefined") titles.downloads = "下载中心";
 
 /* ---------------- 工具 ---------------- */
 function dlA(s) { return esc(s).replace(/"/g, "&quot;"); }
+
+/* ==================================================================
+   标题违规字打码（✴）：开启设置 mask_title 后，把下载标题 / 来源中命中的
+   违规词按字替换为 ✴。词库来自 /static/sensitive_words.txt（UTF-8，每行一词，
+   # 开头为注释），仅在界面显示层替换，不改真实文件名、不写入记录、不影响复制。
+   ================================================================== */
+const DL_MASK_CHAR = "✴";
+function dlMaskActive() { return !!(DL.cfg && DL.cfg.mask_title) && !!DL.maskTrie; }
+function dlParseMaskWords(text) {
+  const root = Object.create(null);
+  let maxLen = 0, count = 0;
+  String(text || "").split(/\r?\n/).forEach(function (line) {
+    if (!line || line.charAt(0) === "#") return;
+    line.split(/[,，、\s]+/).forEach(function (part) {
+      const w = part.trim().toLowerCase();
+      if (!w || w.length < 1 || (/^[\x00-\x7f]+$/.test(w) && w.length < 4)) return;  // 纯 ASCII 至少 4 字符，避免误伤 mp4 等
+      let node = root;
+      for (let i = 0; i < w.length; i++) {
+        const ch = w.charAt(i);
+        node = node[ch] || (node[ch] = Object.create(null));
+      }
+      if (!node.__end) { node.__end = 1; count++; }
+      if (w.length > maxLen) maxLen = w.length;
+    });
+  });
+  return { root: root, maxLen: maxLen, count: count };
+}
+let dlMaskLoading = null;
+function dlBuildMaskTrie(extra) {
+  DL.maskTrie = dlParseMaskWords((DL.maskBaseText || "") + "\n" + String(extra || ""));
+  return DL.maskTrie;
+}
+function dlEnsureMaskWords() {
+  if (!DL.cfg || !DL.cfg.mask_title) return Promise.resolve(false);
+  if (DL.maskTrie) {
+    // 自定义补充词变化时重建（以已加载词库原文作缓存键）
+    if (DL.maskTrie._extra !== (DL.cfg.mask_extra || "")) {
+      DL.maskTrie = dlBuildMaskTrie(DL.cfg.mask_extra);
+      DL.maskTrie._extra = DL.cfg.mask_extra || "";
+    }
+    return Promise.resolve(true);
+  }
+  if (dlMaskLoading) return dlMaskLoading;
+  dlMaskLoading = fetch("/static/sensitive_words.txt", { cache: "force-cache" })
+    .then(function (r) { return r && r.ok ? r.text() : ""; })
+    .then(function (txt) {
+      DL.maskBaseText = txt;
+      DL.maskTrie = dlBuildMaskTrie(DL.cfg && DL.cfg.mask_extra);
+      DL.maskTrie._extra = (DL.cfg && DL.cfg.mask_extra) || "";
+      return DL.maskTrie.count > 0;
+    })
+    .catch(function () { return false; })
+    .then(function (ok) { dlMaskLoading = null; return ok; });
+  return dlMaskLoading;
+}
+function dlMaskTitle(s) {
+  if (!dlMaskActive() || s == null) return s;
+  const str = String(s);
+  if (!str) return str;
+  const low = str.toLowerCase(), root = DL.maskTrie.root, maxLen = DL.maskTrie.maxLen;
+  let out = "", i = 0, hit = false;
+  while (i < str.length) {
+    let node = root, m = 0;
+    for (let j = i; j < str.length && j - i < maxLen; j++) {
+      node = node[low.charAt(j)];
+      if (!node) break;
+      if (node.__end) m = j - i + 1;    // 最长匹配优先，避免短词先截断
+    }
+    if (m) { out += DL_MASK_CHAR.repeat(m); i += m; hit = true; }
+    else { out += str.charAt(i); i++; }
+  }
+  if (!hit) return str;
+  // 严格模式：命中任意违规词就把整个标题打码（保留扩展名便于识别文件类型），
+  // 防止人名、编号等未收录的上下文继续泄漏
+  if (DL.cfg && DL.cfg.mask_strict) {
+    const m = /(\.[a-z0-9]{1,8})$/i.exec(str);
+    return DL_MASK_CHAR.repeat(m ? str.length - m[0].length : str.length) + (m ? m[0] : "");
+  }
+  return out;
+}
+function dlMaskA(s) { return dlA(dlMaskTitle(s)); }
+function dlMaskRefresh() {
+  if (DL.view === "tasks") dlRenderTasks();
+  else if (DL.view === "records") dlRenderRecords();
+  if (dlSideVisible()) dlSideRender();
+}
 
 /* ==================================================================
    自定义下拉框：原生 <select> 只留作数据源（.value / change / data-cfg 全部照旧），
@@ -600,6 +688,9 @@ async function dlLoadTasks(silent) {
   DL.tasks = d.items || [];
   DL.stats = d.stats || {};
   if (d.settings) DL.cfg = d.settings;
+  if (DL.cfg && DL.cfg.mask_title) {
+    dlEnsureMaskWords().then(function (ok) { if (ok) dlMaskRefresh(); });
+  }
   dlPaintNav();
   if (DL.view === "tasks") dlRenderTasks();
   if (dlSideVisible()) dlSideRender();
@@ -633,6 +724,9 @@ async function dlLoadUsage(silent) {
   }
   DL.cfg = d.settings || DL.cfg;
   DL.usage = d.usage || null;
+  if (DL.cfg && DL.cfg.mask_title) {
+    dlEnsureMaskWords().then(function (ok) { if (ok) dlMaskRefresh(); });
+  }
   dlPaintNav();
   if (DL.view !== "settings") return;
   DL.settingsPending = false;
@@ -816,9 +910,9 @@ function dlSideItem(t) {
       '" title="删除任务（记录同时移除）"><i class="bi bi-trash3"></i></button>';
   }
   return '<div class="dls-item ' + dlTaskClass(st, t) + '" data-id="' + dlA(t.id) + '" title="' +
-    dlA(dlIsRemote(t) ? (t.url || t.name) : t.name) + '">' +
+    dlMaskA(dlIsRemote(t) ? (t.url || t.name) : t.name) + '">' +
     '<div class="dls-top"><i class="bi ' + ic.i + '"></i>' +
-      '<span class="dls-nm">' + esc(t.name) + '</span>' + acts + '</div>' +
+      '<span class="dls-nm">' + esc(dlMaskTitle(t.name)) + '</span>' + acts + '</div>' +
     '<div class="dls-bar"><i style="width:' + pct.toFixed(1) + '%"></i></div>' +
     '<div class="dls-meta"><span>' + dlStatusText(st, t) +
       (speed > 0 ? " · " + dlSpeed(speed) : "") + '</span>' +
@@ -1027,8 +1121,8 @@ function dlTaskCard(t) {
     '<div class="dlc-tbody">' +
       '<div class="dlc-trow1">' +
         (cleaned
-          ? '<span class="dlc-tname static" title="' + dlA(t.name) + '（产物已清理，不可重命名）">' + esc(t.name) + '</span>'
-          : '<span class="dlc-tname" data-act="rename" title="点击重命名">' + esc(t.name) + '</span>') +
+          ? '<span class="dlc-tname static" title="' + dlMaskA(t.name) + '（产物已清理，不可重命名）">' + esc(dlMaskTitle(t.name)) + '</span>'
+          : '<span class="dlc-tname" data-act="rename" title="点击重命名">' + esc(dlMaskTitle(t.name)) + '</span>') +
         '<span class="dlc-pill ' + st + '">' + dlStatusText(st, t) + '</span>' +
         (t.opts && t.opts.proxy
           ? '<span class="dlc-pill proxy" title="经代理下载：' + dlA(t.opts.proxy) + '">' +
@@ -1039,8 +1133,8 @@ function dlTaskCard(t) {
           : '<span class="dlc-tsize">' + dlSize(size) + '</span>') +
       '</div>' +
       '<div class="dlc-trow2"><span class="dlc-path" title="' +
-        dlA(dlIsRemote(t) ? (t.url || "") : ((t.src || []).join(" | ") || t.src_dir || t.artifact)) + '">' +
-        esc(dlIsRemote(t) ? (t.url || "") : ((t.src || []).join(" | ") || t.src_dir || t.artifact || "")) + '</span>' +
+        dlMaskA(dlIsRemote(t) ? (t.url || "") : ((t.src || []).join(" | ") || t.src_dir || t.artifact)) + '">' +
+        esc(dlMaskTitle(dlIsRemote(t) ? (t.url || "") : ((t.src || []).join(" | ") || t.src_dir || t.artifact || ""))) + '</span>' +
         '<span>' + esc(t.note || t.ts || "") + '</span></div>' +
       '<div class="dlc-bar' + (waitBar ? " building" : "") + '"><i style="width:' + pct.toFixed(2) + '%"></i></div>' +
       '<div class="dlc-trow3">' +
@@ -1410,9 +1504,9 @@ function dlRenderRecords() {
       '<td style="text-align:center"><input type="checkbox" class="dlc-ck" data-id="' +
         dlA(t.id) + '"' + (sel ? " checked" : "") + '></td>' +
       '<td style="color:var(--dlc-dim);white-space:nowrap">' + esc(String(t.ts || "").slice(5)) + '</td>' +
-      '<td><div class="dlc-fn" title="' + dlA(t.name) + '">' + esc(t.name) + '</div>' +
-        '<div class="dlc-fp" title="' + dlA((t.src || []).join(" | ") || t.artifact) + '">' +
-        esc((t.src || []).join(" | ") || t.artifact || "") + '</div></td>' +
+      '<td><div class="dlc-fn" title="' + dlMaskA(t.name) + '">' + esc(dlMaskTitle(t.name)) + '</div>' +
+        '<div class="dlc-fp" title="' + dlMaskA((t.src || []).join(" | ") || t.artifact) + '">' +
+        esc(dlMaskTitle((t.src || []).join(" | ") || t.artifact || "")) + '</div></td>' +
       '<td>' + (({ zip: "zip 包", text: "文本", url: "链接", torrent: "磁力" })[t.kind] || "单文件") + '</td>' +
       '<td class="dlc-num">' + dlSize(size) + '</td>' +
       '<td class="dlc-num">' + (size ? pct.toFixed(0) + "%" : "-") + '</td>' +
@@ -1515,6 +1609,23 @@ function dlRenderSettings() {
       dlSRow("默认代理", "留空则走系统 / 环境变量代理；例：http://127.0.0.1:7890",
         '<input class="dlc-input" type="text" data-cfg="proxy" data-kind="str" ' +
         'placeholder="http://127.0.0.1:7890" value="' + dlA(c.proxy || "") + '" style="width:220px">') +
+    '</div>' +
+    '<div class="dlc-sec"><h3><i class="bi bi-eye-slash"></i>标题显示' +
+      '<small>违规字打码 · 仅影响界面显示</small></h3>' +
+      dlSRow("标题违规字打码（✴）",
+        '开启后按内置违规词库（约 2.5 万条）把下载标题 / 来源中的违规字替换为 ✴ 显示；关闭则正常显示。' +
+        '只改显示，不修改真实文件名、下载内容与「复制全部信息」，行内重命名仍使用原文件名。' +
+        ' <a href="/static/sensitive_words.txt" target="_blank" rel="noopener">查看词库</a>',
+        dlSw("mask_title", c.mask_title)) +
+      dlSRow("命中即整行打码",
+        '严格模式：只要标题命中任意一个违规词，就把整个标题打码（保留扩展名），避免未收录的人名 / 上下文继续泄漏',
+        dlSw("mask_strict", c.mask_strict)) +
+      dlSRow("自定义补充词",
+        '词库总有漏网之鱼：把新遇到的违规词 / 黑话加到这里（每行一个或逗号分隔），保存后立即并入词库生效',
+        '<textarea class="dlc-ta" id="dlMaskExtra" placeholder="每行一个或逗号分隔，例如：吃瓜、大秀、露脸"' +
+        '>' + esc(c.mask_extra || "") + '</textarea>' +
+        '<button class="dlc-btn sm" data-act="save-mask-extra" style="margin-top:6px">' +
+        '<i class="bi bi-check2"></i>保存补充词</button>') +
     '</div>' +
     '<div class="dlc-sec"><h3><i class="bi bi-bell"></i>通知' +
       '<small>下载完成 / 失败时推送到桌面 · 邮件 · 群机器人</small></h3>' +
@@ -1632,7 +1743,7 @@ function dlInfoOpen(id) {
   };
   let body = "";
   body += push("任务 ID", t.id, '<code>' + esc(t.id) + '</code>');
-  body += push("文件名", t.name);
+  body += push("文件名", t.name, esc(dlMaskTitle(t.name)));
   body += push("状态", dlStatusText(st, t),
     '<span class="dlc-pill ' + st + '">' + dlStatusText(st, t) + '</span>');
   body += push("类型", t.kind);
@@ -1648,12 +1759,12 @@ function dlInfoOpen(id) {
   const srcTxt = dlIsRemote(t) ? (t.url || "")
     : ((t.src || []).join("\n") || t.src_dir || "");
   body += push("来源" + (dlIsRemote(t) ? "链接" : "路径"), srcTxt,
-    '<span class="dlc-iflong">' + esc(srcTxt || "-") + '</span>' +
+    '<span class="dlc-iflong">' + esc(dlMaskTitle(srcTxt || "-")) + '</span>' +
     (srcTxt ? ' <button class="dlc-mini" data-a="copy-src">复制</button>' : ''));
   body += push("保存目录", t.save_dir,
-    '<span class="dlc-iflong">' + esc(t.save_dir || "-") + '</span>');
+    '<span class="dlc-iflong">' + esc(dlMaskTitle(t.save_dir || "-")) + '</span>');
   body += push("产物文件", t.artifact,
-    '<span class="dlc-iflong">' + esc(t.artifact || "-") + '</span>' +
+    '<span class="dlc-iflong">' + esc(dlMaskTitle(t.artifact || "-")) + '</span>' +
     (t.exists ? ' <em class="dlc-ifok">存在</em>' : ' <em class="dlc-ifbad">已清理</em>'));
   body += push("备注", t.note);
   if (t.opts && t.opts.proxy)
@@ -1688,7 +1799,7 @@ function dlInfoOpen(id) {
   m.innerHTML =
     '<div class="dlc-info">' +
       '<div class="dlc-info-hd"><i class="bi bi-info-circle"></i><b>任务详情</b>' +
-        '<span class="dlc-info-nm" title="' + dlA(t.name || "") + '">' + esc(t.name || "") + '</span>' +
+        '<span class="dlc-info-nm" title="' + dlMaskA(t.name || "") + '">' + esc(dlMaskTitle(t.name || "")) + '</span>' +
         '<button class="dlc-info-x" data-a="close" title="关闭"><i class="bi bi-x-lg"></i></button></div>' +
       '<div class="dlc-info-bd">' + body + '</div>' +
       '<div class="dlc-info-ft">' +
@@ -1789,6 +1900,10 @@ function dlOnClick(e) {
   if (act === "clear") return dlClearRecords();
   if (act === "clean") return dlCleanArtifacts();
   if (act === "reset-cfg") return dlResetCfg();
+  if (act === "save-mask-extra") {
+    const ta = $("dlMaskExtra");
+    return dlSaveCfg({ mask_extra: ta ? ta.value : "" });
+  }
   if (act === "pickdir") return dlPickDir();
   if (act === "picknetdir") return dlPickNetDir();
   if (act === "p-prev") { if (DL.page > 1) { DL.page--; dlLoadRecords(); } return; }
@@ -1905,7 +2020,7 @@ async function dlSegsPaint(id) {
   }
   const sv = d.segs;
   let head = '<div class="dlc-segs-head">' +
-    '<i class="bi bi-stack"></i><b class="dlc-segs-title">' + esc(d.name || "任务") + '</b>' +
+    '<i class="bi bi-stack"></i><b class="dlc-segs-title">' + esc(dlMaskTitle(d.name || "任务")) + '</b>' +
     '<span class="dlc-pill ' + esc(d.status || "") + '">' + esc(dlStatusText(d.status || "", null)) + '</span>' +
     '<span class="dlc-sp"></span>' +
     '<button class="dlc-iconbtn" data-segs="close" title="关闭"><i class="bi bi-x-lg"></i></button>' +
@@ -2286,6 +2401,7 @@ const DL_CFG_DEFAULT = {
   keep_days: 7, max_rows: 500, resume: true, use_fs: true, auto_start: true,
   notify: true, concurrency: 2, throttle_kbps: 0, zip_level: 6, threads: 2,
   include_hidden: false, keep_structure: true,
+  mask_title: false, mask_strict: false, mask_extra: "",
 };
 
 async function dlSaveCfg(patch, silent) {
@@ -2294,6 +2410,11 @@ async function dlSaveCfg(patch, silent) {
   DL.cfg = d.settings || DL.cfg;
   DL.usage = d.usage || DL.usage;
   dlPaintNav();
+  const maskPatch = "mask_title" in patch || "mask_strict" in patch || "mask_extra" in patch;
+  if (DL.cfg && DL.cfg.mask_title && maskPatch) {
+    await dlEnsureMaskWords();   // 同时处理自定义补充词变化后的前缀树重建
+  }
+  if (maskPatch) dlMaskRefresh();
   if (!silent) toast("设置已保存", "ok");
 }
 async function dlResetCfg() {
@@ -2306,6 +2427,7 @@ async function dlResetCfg() {
   DL.cfg = d.settings;
   toast("已恢复默认", "ok");
   dlRenderSettings();
+  dlMaskRefresh();
 }
 
 async function dlAddCurrent() {
@@ -2348,7 +2470,7 @@ function dlConfirmNative(btn, id) {
   p._btn = btn;
   p.innerHTML =
     '<div class="dlc-cpop-tt"><i class="bi bi-download"></i>下载到本机</div>' +
-    '<div class="dlc-cpop-nm" title="' + dlA(t.name || id) + '">' + esc(t.name || id) + '</div>' +
+    '<div class="dlc-cpop-nm" title="' + dlMaskA(t.name || id) + '">' + esc(dlMaskTitle(t.name || id)) + '</div>' +
     '<div class="dlc-cpop-msg">将交给浏览器 / 下载工具直链下载' +
       (t.size ? "（" + dlSize(t.size) + "）" : "") + '，确定继续？</div>' +
     '<div class="dlc-cpop-btns">' +

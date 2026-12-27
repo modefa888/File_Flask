@@ -73,6 +73,9 @@ _DEFAULTS = {
     "save_dir": ARTIFACT_ROOT,       # 网络下载默认保存目录
     "user_agent": "",                # 网络下载默认 UA（空 = 内置浏览器 UA）
     "proxy": "",                     # 网络下载代理（如 http://127.0.0.1:7890）
+    "mask_title": False,             # 标题违规字打码显示（✴，仅影响界面显示）
+    "mask_strict": False,            # 命中任意违规词即整行打码（避免残留人名/上下文）
+    "mask_extra": "",                # 自定义补充词（每行一个或逗号分隔）
 }
 
 
@@ -862,8 +865,8 @@ def save_settings(patch):
                       "throttle_kbps": (0, 1024 * 1024), "zip_level": (0, 9), "threads": (1, 32)}
             lo, hi = limits[k]
             cfg[k] = max(lo, min(hi, n))
-        elif k in ("user_agent", "proxy"):
-            cfg[k] = str(v or "").strip()[:500]
+        elif k in ("user_agent", "proxy", "mask_extra"):
+            cfg[k] = str(v or "").strip()[: (5000 if k == "mask_extra" else 500)]
         else:
             cfg[k] = bool(v)
     try:

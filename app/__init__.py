@@ -132,6 +132,7 @@ def _register_blueprints(app: Flask) -> None:
     from .routes.ide.iptv import bp as iptv_bp
     from .routes.ide.downloads import bp as downloads_bp
     from .routes.ide.scraper import bp as scraper_bp
+    from .routes.ide.wallpaper import bp as wallpaper_bp
     from .routes.ide.workbuddy import bp as workbuddy_bp
     from .routes.ide.traecn import bp as traecn_bp
     from .routes.ide.codearts import bp as codearts_bp
@@ -146,7 +147,7 @@ def _register_blueprints(app: Flask) -> None:
                term_bp, termai_bp, debug_bp, env_bp, proc_bp, shares_bp, ai_bp, web_search_bp,
                agent_bp, chat_history_bp, pip_bp, npm_bp,
                plugins_bp, dbconn_bp, httpreq_bp, cron_bp, sshconn_bp, sshfile_bp, hints_bp, collab_bp,
-               v2ray_bp, iptv_bp, downloads_bp, scraper_bp, workbuddy_bp, traecn_bp,
+               v2ray_bp, iptv_bp, downloads_bp, scraper_bp, wallpaper_bp, workbuddy_bp, traecn_bp,
                codearts_bp, tunnel_bp,
                adm_bp, update_bp, datasource_bp):
         app.register_blueprint(bp)
@@ -195,29 +196,34 @@ def _install_compression(app: Flask) -> None:
         if "accept-encoding" not in vary.lower():
             response.headers["Vary"] = (vary + ", Accept-Encoding").lstrip(", ") if vary else "Accept-Encoding"
 
+    def _close_wrapper(wrapper):
+        """替换响应后关闭原 FileWrapper，避免文件句柄泄漏。"""
+        if wrapper is not None:
+            try:
+                wrapper.close()
+            except Exception:
+                pass
+
     def _read_body(response):
-        """取响应完整字节；无法安全读取（生成器流式 / 超大文件）时返回 None。"""
+        """取响应完整字节，返回 (data, wrapper)。
+
+        send_file / send_static_file 用 FileWrapper + direct_passthrough；
+        这里读完底层文件后先不关闭，只有响应确实被压缩替换时才关闭包装器，
+        否则 WSGI 仍需迭代原 FileWrapper（提前关闭会导致 read of closed file）。
+        """
         if response.content_length is not None and response.content_length > _MAX_SIZE:
-            return None
+            return None, None
         if response.is_streamed or response.direct_passthrough:
-            # send_file / send_static_file 用 FileWrapper + direct_passthrough，
-            # 这里直接读底层文件并关闭包装器，避免替换响应后文件句柄泄漏
             wrapper = getattr(response, "response", None)
             fileobj = getattr(wrapper, "file", None)
             if fileobj is None or not hasattr(fileobj, "seek"):
-                return None
-            try:
-                pos = fileobj.tell()
-                fileobj.seek(0)
-                data = fileobj.read()
-                fileobj.seek(pos)
-                return data
-            finally:
-                try:
-                    wrapper.close()
-                except Exception:
-                    pass
-        return response.get_data()
+                return None, None
+            pos = fileobj.tell()
+            fileobj.seek(0)
+            data = fileobj.read()
+            fileobj.seek(pos)
+            return data, wrapper
+        return response.get_data(), None
 
     @app.after_request
     def _compress_response(response):
@@ -249,22 +255,26 @@ def _install_compression(app: Flask) -> None:
                     suffix = ".br" if use_br else ".gz"
                     pre_path = raw_path + suffix
                     if os.path.isfile(pre_path):
+                        wrapper = getattr(response, "response", None)
                         with open(pre_path, "rb") as f:
                             _set_encoded(response, f.read(), "br" if use_br else "gzip")
+                        _close_wrapper(wrapper)
                         return response
 
-            data = _read_body(response)
+            data, wrapper = _read_body(response)
             if data is None or len(data) < _MIN_SIZE:
                 return response
             if use_br:
                 compressed = _brotli.compress(data, quality=_BR_QUALITY)
                 if len(compressed) < len(data):
                     _set_encoded(response, compressed, "br")
+                    _close_wrapper(wrapper)
                     return response
             if use_gzip:
                 compressed = gzip.compress(data, compresslevel=_GZIP_LEVEL)
                 if len(compressed) < len(data):
                     _set_encoded(response, compressed, "gzip")
+                    _close_wrapper(wrapper)
         except Exception:
             pass                                  # 压缩失败时返回原始响应，不影响功能
         return response

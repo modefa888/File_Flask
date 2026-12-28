@@ -76,7 +76,7 @@
                 <td class="file-owner" title="${_escAttr(item.owner || '-')}">${_escHtml(item.owner || '-')}</td>
                 <td class="text-end file-size">${item.size_str || '-'}</td>
                 <td>${typeBadge}</td>
-                <td style="font-size:0.85rem;color:#4a5568;">${item.mtime || '-'}</td>
+                <td class="file-mtime">${item.mtime || '-'}</td>
                 <td class="text-center">${moreBtn}</td>
             </tr>`;
             }

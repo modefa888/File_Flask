@@ -303,19 +303,32 @@
             background: #eff6ff;
         }
 
-        .file-table .file-perm {
-            font-size: .78rem;
+        /* 数据行各列统一垂直居中与字号/行高，避免权限、用户、大小与类型徽标上下错位 */
+        .file-table tbody td {
+            vertical-align: middle;
+        }
+
+        .file-table .file-perm,
+        .file-table .file-owner,
+        .file-table .file-size,
+        .file-table .file-mtime {
+            font-size: .82rem;
+            line-height: 1.5;
             color: #475569;
             white-space: nowrap;
         }
 
         .file-table .file-owner {
-            font-size: .78rem;
-            color: #475569;
             max-width: 90px;
             overflow: hidden;
             text-overflow: ellipsis;
-            white-space: nowrap;
+        }
+
+        /* inline 徽标的内边距不参与行盒计算，改用 inline-flex 让徽标与文字真正同心 */
+        .file-table .file-type-badge {
+            display: inline-flex;
+            align-items: center;
+            line-height: 1.5;
         }
 
         .hidden-mark {

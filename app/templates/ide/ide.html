@@ -264,6 +264,10 @@ html.theme-light .CodeMirror-foldgutter-folded:hover:after { color: #111; opacit
 <style>
 {% include 'ide/css/63_自定义下拉框.css' %}
 </style>
+{# 图片背景：设置 → 外观 → 界面背景（body.ide-bg-on 才生效，不影响默认外观） #}
+<style>
+{% include 'ide/css/68_图片背景.css' %}
+</style>
 </head>
 <body>
 <script>/* 首屏按已保存的主题立即上色，避免深色闪一下再变浅；跟随系统时用 prefers-color-scheme 预判 */
@@ -305,6 +309,7 @@ try { if (localStorage.getItem('ide.sidebar.collapsed') === '1') document.docume
 </script>
 <script>
 {% include 'ide/js/00_preamble.js' %}
+{% include 'ide/js/68_图片背景.js' %}
 {% include 'ide/js/01_Markdown_预览_编辑_分屏_预览_三种模式.js' %}
 {% include 'ide/js/02_查找_替换_VS_Code_风格_Aa_大小写_ab_全字_正则_匹配计数.js' %}
 {% include 'ide/js/03_AI_助手_右侧面板_OpenAI_兼容接口的流式对话.js' %}

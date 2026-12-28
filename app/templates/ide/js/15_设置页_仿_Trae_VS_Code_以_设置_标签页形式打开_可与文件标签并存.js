@@ -12,6 +12,9 @@
       theme: "dark", playerTheme: "auto", actOrder: [],
       uiFontSize: 14, cmThemeLight: "default", cmThemeDark: "material-darker",
       showLineNumbers: true,
+      // 界面背景：Bing 每日壁纸图库 / 自定义地址，68_图片背景.js 实时读取
+      bgEnabled: false, bgMode: "bing", bgUrl: "", bgId: "",
+      bgVeil: 45, bgAlpha: 86, bgFit: "cover",
       // 界面稳定性 / 看门狗（99_ 实时读取，改完即生效）
       wdEnabled: true, wdFreezeSec: 3, wdAutoRecover: true,
       wdToast: true, wdToastSec: 8, wdAutoHeal: true,
@@ -165,6 +168,8 @@
     // 标题栏主题切换按钮：图标显隐由 CSS 跟随 .theme-light，这里同步悬浮提示
     const tbTheme = document.getElementById("tbTheme");
     if (tbTheme) tbTheme.title = light ? "当前浅色主题，点击切换到深色" : "当前深色主题，点击切换到浅色";
+    // 界面图片背景：由 68_图片背景.js 按当前设置实时应用
+    if (typeof window.ideApplyBgSettings === "function") window.ideApplyBgSettings(IDE_SETTINGS);
   }
 
   /* ---------- 活动栏图标顺序（设置 → 外观 可修改） ----------
@@ -355,6 +360,50 @@ const SETTINGS_PATH = "\u0000settings";   // 设置页虚拟路径（不与真�
               appRow("播放器主题", "标签页内嵌视频 / 音频播放器的皮肤；「跟随编辑器」跟随上面的界面主题。",
                 appSel("setPlayerTheme", "bi-play-circle", '<option value="auto">跟随编辑器</option><option value="light">白天（浅色）</option><option value="dark">黑夜（深色）</option>'),
                 "外观 主题 播放器 视频 音频 皮肤 白天 黑夜 跟随编辑器 player video theme skin light dark auto") +
+            '</div>' +
+          '</div>' +
+          '<div class="app-group">' +
+            '<h3 class="app-group-hd">界面背景</h3>' +
+            '<p class="app-group-desc">用图片装点 IDE 界面。壁纸由本服务代理 Bing 每日图库并缓存，也支持上传多张本地背景图随时可视化切换。</p>' +
+            '<div class="app-card">' +
+              appRow("启用图片背景", "开启后界面半透明并透出所选背景图，可调节遮罩与面板透明度兼顾可读性。",
+                appSwitch("setBgEnable"),
+                "外观 背景 图片 壁纸 开启 关闭 background wallpaper enable") +
+              appRow("背景来源", "Bing 每日图库可挑选最近 8 天壁纸；本地背景图可上传多张图片并可视化切换；也可填写自定义图片地址。",
+                appSel("setBgMode", "bi-image", '<option value="bing">Bing 每日图库</option><option value="local">本地背景图</option><option value="custom">自定义图片地址</option>'),
+                "外观 背景 来源 图库 bing 本地 上传 自定义 URL background source") +
+              appRow("自定义图片地址", "填写 http(s) 图片 URL 或站内 /static/ 路径；选择「自定义图片地址」时生效。",
+                '<div class="bg-url"><input id="setBgCustomUrl" type="text" placeholder="https://... 或 /static/..." spellcheck="false"></div>',
+                "外观 背景 图片 地址 URL 自定义 custom background") +
+              appRow("背景遮罩", "在背景图上叠加一层遮罩，数值越大文字越清晰（0–90%）。",
+                appNum("setBgVeil", 0, 90, "%"),
+                "外观 背景 遮罩 暗度 对比度 veil overlay opacity") +
+              appRow("面板透明度", "侧栏、标题栏、底部面板的不透明度；数值越小背景透出越多（40–100%）。",
+                appNum("setBgAlpha", 40, 100, "%"),
+                "外观 背景 面板 透明度 alpha opacity") +
+              appRow("图片铺放", "背景图适应窗口的方式：填满、完整显示或原始尺寸。",
+                appSel("setBgFit", "bi-aspect-ratio", '<option value="cover">填满（cover）</option><option value="contain">完整显示（contain）</option><option value="auto">原始尺寸</option>'),
+                "外观 背景 铺放 适应 填满 拉伸 fit cover contain") +
+              '<div class="set-row actord" data-kw="外观 背景 图片 图库 bing 壁纸 缩略图 换一张 gallery wallpaper">' +
+                '<div class="set-label">Bing 壁纸图库</div>' +
+                '<div class="set-desc" style="margin-bottom:12px;">点选缩略图立即应用；刷新可获取最新每日壁纸。</div>' +
+                '<div class="bg-toolbar" style="margin-bottom:12px;">' +
+                  '<button class="bg-btn" id="bgRefreshBtn" type="button"><i class="bi bi-arrow-clockwise"></i> 刷新图库</button>' +
+                  '<span class="bg-status" id="bgStatus">点击刷新加载 Bing 壁纸</span>' +
+                '</div>' +
+                '<div class="bg-gallery" id="bgGallery"></div>' +
+              '</div>' +
+              '<div class="set-row actord" data-kw="外观 背景 图片 本地 上传 图库 缩略图 切换 删除 缓存 gallery upload local wallpaper">' +
+                '<div class="set-label">本地背景图</div>' +
+                '<div class="set-desc" style="margin-bottom:12px;">支持一次上传多张图片（JPG / PNG / WebP / GIF，单张不超过 12MB），点选缩略图即可可视化切换本地背景。</div>' +
+                '<div class="bg-toolbar" style="margin-bottom:12px;">' +
+                  '<button class="bg-btn" id="bgUploadBtn" type="button"><i class="bi bi-cloud-arrow-up"></i> 上传背景图</button>' +
+                  '<button class="bg-btn" id="bgLocalBtn" type="button"><i class="bi bi-arrow-clockwise"></i> 刷新本地</button>' +
+                  '<input id="bgUploadInput" type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple hidden>' +
+                  '<span class="bg-status" id="bgLocalStatus">正在加载本地背景…</span>' +
+                '</div>' +
+                '<div class="bg-gallery" id="bgLocalGallery"></div>' +
+              '</div>' +
             '</div>' +
           '</div>' +
           '<div class="app-group">' +
@@ -719,6 +768,22 @@ const SETTINGS_PATH = "\u0000settings";   // 设置页虚拟路径（不与真�
     /* 外观分区：控件与设置值同步（代码字号 / 自动换行等原先「编辑器」分区的设置已并入此处） */
     const appVal = (id, v) => { const el = q(id); if (el) el.value = v; };
     const appChk = (id, v) => { const el = q(id); if (el) el.checked = !!v; };
+    // 界面背景控件引用：须在首次 syncAppControls() 之前声明，避免暂时性死区
+    const bgGallery = q("#bgGallery"), bgStatus = q("#bgStatus");
+    const bgLocalGallery = q("#bgLocalGallery"), bgLocalStatus = q("#bgLocalStatus"), bgUploadInput = q("#bgUploadInput");
+    let bgImages = [];
+    let bgLocalImages = [];
+    let bgUploading = false;
+    // 同步原生 select 的值与自绘下拉按钮文字（程序化改值不会触发 change，自绘下拉不会自动刷新）
+    function appSelSet(id, v) {
+      const el = q(id);
+      if (!el) return;
+      el.value = v;
+      const wrap = el.closest ? el.closest(".cselect") : null;
+      const lab = wrap && wrap.querySelector(".cselect-label");
+      const opt = el.options ? el.options[el.selectedIndex] : null;
+      if (lab && opt) lab.textContent = opt.text;
+    }
     function syncAppControls() {
       appVal("#setTheme", ["dark", "light", "system"].indexOf(IDE_SETTINGS.theme) >= 0 ? IDE_SETTINGS.theme : "dark");
       appVal("#setUiFontSize", uiFontSize());
@@ -728,6 +793,14 @@ const SETTINGS_PATH = "\u0000settings";   // 设置页虚拟路径（不与真�
       appChk("#setAppLineNumbers", IDE_SETTINGS.showLineNumbers !== false);
       appVal("#setAppFontSize", IDE_SETTINGS.fontSize);
       appChk("#setAppLineWrap", IDE_SETTINGS.lineWrap);
+      // 界面背景控件同步
+      appChk("#setBgEnable", !!IDE_SETTINGS.bgEnabled);
+      appSelSet("#setBgMode", ["bing", "local", "custom"].indexOf(IDE_SETTINGS.bgMode) >= 0 ? IDE_SETTINGS.bgMode : "bing");
+      appVal("#setBgCustomUrl", IDE_SETTINGS.bgMode === "custom" ? (IDE_SETTINGS.bgUrl || "") : "");
+      appVal("#setBgVeil", Math.max(0, Math.min(90, parseInt(IDE_SETTINGS.bgVeil, 10) || 0)));
+      appVal("#setBgAlpha", Math.max(40, Math.min(100, parseInt(IDE_SETTINGS.bgAlpha, 10) || 86)));
+      appSelSet("#setBgFit", ["cover", "contain", "auto"].indexOf(IDE_SETTINGS.bgFit) >= 0 ? IDE_SETTINGS.bgFit : "cover");
+      syncBgGallerySelection();
       renderAppPreview();
     }
     function applyCodeFontSize(v) {
@@ -978,6 +1051,219 @@ const SETTINGS_PATH = "\u0000settings";   // 设置页虚拟路径（不与真�
       if (typeof applyVideoPlayerTheme === "function") applyVideoPlayerTheme();
       toast(v === "auto" ? "播放器已跟随编辑器主题" : (v === "light" ? "播放器已切换到白天皮肤" : "播放器已切换到黑夜皮肤"), "ok");
     });
+    // ---- 界面背景（Bing 图库 / 本地上传与切换 / 自定义地址 / 遮罩 / 面板透明度）----
+    const bgEsc = s => String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const bgAttr = s => bgEsc(s).replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+    function syncBgGallerySelection() {
+      [bgGallery, bgLocalGallery].forEach(g => {
+        if (!g) return;
+        g.querySelectorAll(".bg-thumb").forEach(el => {
+          el.classList.toggle("on", !!IDE_SETTINGS.bgUrl && el.dataset.url === IDE_SETTINGS.bgUrl);
+        });
+      });
+    }
+    function applyBgImage(url, id, mode, name, title, silent) {
+      IDE_SETTINGS.bgUrl = url || "";
+      IDE_SETTINGS.bgId = id || "";
+      IDE_SETTINGS.bgMode = mode === "local" ? "local" : (mode === "custom" ? "custom" : "bing");
+      IDE_SETTINGS.bgEnabled = true;
+      saveIdeSettings();
+      appChk("#setBgEnable", true);
+      appSelSet("#setBgMode", IDE_SETTINGS.bgMode);
+      applyIdeSettings();
+      syncBgGallerySelection();
+      if (!silent) toast("已应用背景：" + (title || "壁纸"), "ok");
+    }
+    function bgThumbHtml(im, localGallery) {
+      const isUpload = im.kind === "upload";
+      let badge = "";
+      if (localGallery) {
+        badge = '<span class="bg-badge' + (isUpload ? '' : ' bg-badge-cache') + '">' + (isUpload ? '上传' : '缓存') + '</span>';
+      } else if (im.local) {
+        badge = '<span class="bg-badge">本地</span>';
+      }
+      const del = localGallery && isUpload
+        ? '<button class="bg-del" type="button" data-name="' + bgAttr(im.name || "") + '" title="删除这张背景图"><i class="bi bi-x-lg"></i></button>'
+        : "";
+      const tip = [im.title, im.copyright].filter(Boolean).join(" · ");
+      return '<div class="bg-thumb' + (im.url === IDE_SETTINGS.bgUrl ? ' on' : '') + '" data-url="' + bgAttr(im.url) +
+        '" data-id="' + bgAttr(im.id || "") + '" data-name="' + bgAttr(im.name || "") + '" title="' + bgAttr(tip) + '">' +
+        '<img src="' + bgAttr(im.url) + '" alt="' + bgAttr(im.title || "壁纸") + '" loading="lazy">' +
+        badge + del +
+        (im.title ? '<span class="bg-tt">' + bgEsc(im.title) + '</span>' : '') +
+        '</div>';
+    }
+    function bindBgGallery(container, images, mode, localGallery) {
+      if (!container) return;
+      container.querySelectorAll(".bg-thumb").forEach(el => {
+        el.addEventListener("click", e => {
+          if (e.target && e.target.closest && e.target.closest(".bg-del")) return;
+          const url = el.dataset.url || "";
+          if (!url) return;
+          const picked = (images || []).find(x => x.url === url) || {};
+          applyBgImage(url, el.dataset.id || "", mode, el.dataset.name || "", picked.title || "壁纸");
+        });
+      });
+      if (!localGallery) return;
+      container.querySelectorAll(".bg-del").forEach(btn => {
+        btn.addEventListener("click", e => {
+          e.preventDefault();
+          e.stopPropagation();
+          const name = btn.dataset.name || "";
+          if (!name || typeof window.ideBgDelete !== "function") return;
+          const doDel = () => {
+            window.ideBgDelete(name).then(() => window.ideBgLocalList().then(list => {
+              list = list || [];
+              renderLocalGallery(list);
+              const wasCurrent = !!IDE_SETTINGS.bgUrl && IDE_SETTINGS.bgUrl.indexOf("/api/ide/wallpaper/local/" + name) >= 0;
+              let hasBg = wasCurrent;
+              if (wasCurrent) {
+                const next = list.find(x => x.url && x.url.indexOf(name) < 0);
+                if (next) {
+                  applyBgImage(next.url, next.id || "", "local", next.name || "", next.title || "本地背景", true);
+                } else {
+                  hasBg = false;
+                  IDE_SETTINGS.bgUrl = ""; IDE_SETTINGS.bgId = "";
+                  saveIdeSettings(); applyIdeSettings(); syncBgGallerySelection();
+                }
+              }
+              toast(hasBg ? "已删除背景图" : "已删除背景图，当前未设置背景", "ok");
+            })).catch(err => {
+              toast("删除失败：" + ((err && err.message) || "未知错误"), "err");
+            });
+          };
+          if (typeof uiConfirm === "function") {
+            uiConfirm("删除背景图", "确定删除这张本地上传的背景图？", "删除", true).then(ok => { if (ok) doDel(); });
+          } else {
+            doDel();
+          }
+        });
+      });
+    }
+    function renderBgGallery(images, label) {
+      bgImages = images || [];
+      if (!bgGallery) return;
+      bgGallery.innerHTML = bgImages.map(im => bgThumbHtml(im, false)).join("");
+      bindBgGallery(bgGallery, bgImages, "bing", false);
+      if (bgStatus) {
+        bgStatus.className = "bg-status" + (bgImages.length ? "" : " err");
+        bgStatus.textContent = bgImages.length ? (label + " · 共 " + bgImages.length + " 张") : "暂无可显示的壁纸";
+      }
+    }
+    function renderLocalGallery(images) {
+      bgLocalImages = images || [];
+      if (!bgLocalGallery) return;
+      bgLocalGallery.innerHTML = bgLocalImages.map(im => bgThumbHtml(im, true)).join("");
+      bindBgGallery(bgLocalGallery, bgLocalImages, "local", true);
+      if (bgLocalStatus) {
+        const upCount = bgLocalImages.filter(x => x.kind === "upload").length;
+        bgLocalStatus.className = "bg-status" + (bgLocalImages.length ? "" : " err");
+        bgLocalStatus.textContent = bgLocalImages.length
+          ? "本地背景 · 共 " + bgLocalImages.length + " 张（上传 " + upCount + " 张）"
+          : "还没有本地背景，点击「上传背景图」添加";
+      }
+    }
+    function loadBingGallery() {
+      if (typeof window.ideBgFetchBing !== "function") return;
+      if (bgStatus) { bgStatus.className = "bg-status"; bgStatus.textContent = "正在获取 Bing 壁纸…"; }
+      q("#bgRefreshBtn").disabled = true;
+      window.ideBgFetchBing(8).then(list => {
+        renderBgGallery(list, "Bing 每日图库");
+        // 开启背景但未选图时，默认应用第一张
+        if (list.length && IDE_SETTINGS.bgEnabled && !IDE_SETTINGS.bgUrl) {
+          IDE_SETTINGS.bgUrl = list[0].url; IDE_SETTINGS.bgId = list[0].id;
+          saveIdeSettings(); applyIdeSettings(); syncBgGallerySelection();
+        }
+      }).catch(err => {
+        if (bgStatus) {
+          bgStatus.className = "bg-status err";
+          bgStatus.textContent = "获取失败：" + ((err && err.message) || "网络不可用") + "，可点「刷新图库」重试或使用本地背景";
+        }
+      }).finally(() => { q("#bgRefreshBtn").disabled = false; });
+    }
+    function loadLocalGallery() {
+      if (typeof window.ideBgLocalList !== "function") return Promise.resolve();
+      if (bgLocalStatus) { bgLocalStatus.className = "bg-status"; bgLocalStatus.textContent = "正在加载本地背景…"; }
+      return window.ideBgLocalList().then(list => {
+        renderLocalGallery(list);
+        return list;
+      }).catch(() => {
+        if (bgLocalStatus) { bgLocalStatus.className = "bg-status err"; bgLocalStatus.textContent = "读取本地背景失败"; }
+        return null;
+      });
+    }
+    function uploadBgFiles(fileList) {
+      const files = Array.from(fileList || []);
+      if (!files.length || bgUploading || typeof window.ideBgUpload !== "function") return;
+      bgUploading = true;
+      const upBtn = q("#bgUploadBtn");
+      if (upBtn) upBtn.disabled = true;
+      if (bgLocalStatus) { bgLocalStatus.className = "bg-status"; bgLocalStatus.textContent = "正在上传 " + files.length + " 张图片…"; }
+      window.ideBgUpload(files).then(res => {
+        const imgs = (res && res.images) || [], errs = (res && res.errors) || [];
+        if (imgs.length) {
+          const first = imgs[0];
+          applyBgImage(first.url, first.id || "", "local", first.name || "", first.title || "本地背景", true);
+          toast("已上传 " + imgs.length + " 张背景图" + (errs.length ? "（" + errs.length + " 张未上传：" + errs[0] + "）" : "") +
+            "，已应用「" + (first.title || "本地背景") + "」", errs.length ? "info" : "ok");
+        } else if (errs.length) {
+          toast("上传失败：" + errs[0], "err");
+          if (bgLocalStatus) { bgLocalStatus.className = "bg-status err"; bgLocalStatus.textContent = "上传失败：" + errs[0]; }
+        }
+        return loadLocalGallery();
+      }).catch(err => {
+        const msg = (err && err.message) || "网络错误";
+        toast("上传失败：" + msg, "err");
+        if (bgLocalStatus) { bgLocalStatus.className = "bg-status err"; bgLocalStatus.textContent = "上传失败：" + msg; }
+      }).finally(() => {
+        bgUploading = false;
+        if (upBtn) upBtn.disabled = false;
+        if (bgUploadInput) bgUploadInput.value = "";
+      });
+    }
+    q("#setBgEnable").addEventListener("change", e => {
+      IDE_SETTINGS.bgEnabled = e.target.checked;
+      saveIdeSettings(); applyIdeSettings();
+      if (e.target.checked && IDE_SETTINGS.bgMode === "bing" && !bgImages.length) loadBingGallery();
+      if (e.target.checked && IDE_SETTINGS.bgMode === "local" && !bgLocalImages.length) loadLocalGallery();
+      toast(e.target.checked ? "已启用图片背景" : "已关闭图片背景", "ok");
+    });
+    q("#setBgMode").addEventListener("change", e => {
+      const v = e.target.value;
+      IDE_SETTINGS.bgMode = ["bing", "local", "custom"].indexOf(v) >= 0 ? v : "bing";
+      saveIdeSettings(); syncAppControls(); applyIdeSettings();
+      if (IDE_SETTINGS.bgMode === "bing" && !bgImages.length) loadBingGallery();
+      if (IDE_SETTINGS.bgMode === "local") loadLocalGallery();
+    });
+    q("#setBgCustomUrl").addEventListener("change", e => {
+      IDE_SETTINGS.bgUrl = e.target.value.trim();
+      IDE_SETTINGS.bgMode = "custom";
+      if (IDE_SETTINGS.bgUrl) IDE_SETTINGS.bgEnabled = true;
+      saveIdeSettings(); appChk("#setBgEnable", !!IDE_SETTINGS.bgEnabled);
+      appSelSet("#setBgMode", "custom");
+      applyIdeSettings(); syncBgGallerySelection();
+    });
+    const commitBgNum = (id, key, lo, hi, def) => {
+      const raw = parseInt(q(id).value, 10);
+      IDE_SETTINGS[key] = isNaN(raw) ? def : Math.max(lo, Math.min(hi, raw));
+      q(id).value = IDE_SETTINGS[key];
+      saveIdeSettings(); applyIdeSettings();
+    };
+    q("#setBgVeil").addEventListener("change", () => commitBgNum("#setBgVeil", "bgVeil", 0, 90, 45));
+    q("#setBgAlpha").addEventListener("change", () => commitBgNum("#setBgAlpha", "bgAlpha", 40, 100, 86));
+    bindNumWheel("#setBgVeil", v => commitBgNum("#setBgVeil", "bgVeil", 0, 90, 45), 45);
+    bindNumWheel("#setBgAlpha", v => commitBgNum("#setBgAlpha", "bgAlpha", 40, 100, 86), 86);
+    q("#setBgFit").addEventListener("change", e => {
+      IDE_SETTINGS.bgFit = e.target.value;
+      saveIdeSettings(); applyIdeSettings();
+    });
+    q("#bgRefreshBtn").addEventListener("click", loadBingGallery);
+    q("#bgLocalBtn").addEventListener("click", loadLocalGallery);
+    q("#bgUploadBtn").addEventListener("click", () => { if (bgUploadInput) bgUploadInput.click(); });
+    if (bgUploadInput) bgUploadInput.addEventListener("change", e => uploadBgFiles(e.target.files));
+    // 打开设置页即加载本地背景缩略图（便于直接可视化切换）
+    loadLocalGallery();
+    if (IDE_SETTINGS.bgMode === "bing" || IDE_SETTINGS.bgEnabled) loadBingGallery();
     // ---- 活动栏图标顺序（外观）：拖动 / 上下移动，改动即时保存并应用到左侧活动栏 ----
     const actList = q("#setActOrder");
     function actOrderIds() { return [...actList.querySelectorAll(".actord-item:not(.actord-ph)")].map(el => el.dataset.panel); }

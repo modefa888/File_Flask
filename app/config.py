@@ -48,6 +48,9 @@ PORT = _env_int("PORT", 5001)
 # /static/（第三方库、字体、自定义脚本）浏览器缓存时长，默认 7 天；
 # 页面 HTML 仍保持 no-store，模板改动即时生效，两者互不干扰。
 STATIC_CACHE_SECONDS = _env_int("STATIC_CACHE_SECONDS", 604800)
+# 模板热重载：默认开启以保持「改前端刷新即生效」；生产环境可在 .env 设为 0
+# 以省去每次请求对上百个模板文件的 mtime 检查（bundle 化后 HTML 已很小，收益有限）。
+TEMPLATES_AUTO_RELOAD = _env_bool("TEMPLATES_AUTO_RELOAD", True)
 
 # 应用版本号：IDE 的「帮助 → 关于」等处展示。
 # 发版时改这里，或用环境变量 APP_VERSION 覆盖（不想动代码时用 .env 更省事）。

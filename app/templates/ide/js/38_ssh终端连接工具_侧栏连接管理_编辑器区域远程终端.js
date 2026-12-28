@@ -1019,7 +1019,31 @@
           selectionBackground: "#264f78", black: "#1e1e1e", brightBlack: "#666" };
   }
 
-  function buildSshTerm(tab, c, sid, home, cwd, sysinfo) {
+  // xterm 体积 ~284KB 且仅在真正打开 SSH 终端时才需要：按需加载，避免拖慢 IDE 首屏
+  let _xtermReady = null;
+  function ensureXterm() {
+    if (window.Terminal && window.FitAddon && window.FitAddon.FitAddon) return Promise.resolve();
+    if (!_xtermReady) {
+      _xtermReady = new Promise((resolve, reject) => {
+        const s1 = document.createElement("script");
+        s1.src = "/static/vendor/xterm/lib/xterm.js";
+        s1.onload = () => {
+          const s2 = document.createElement("script");
+          s2.src = "/static/vendor/xterm/lib/addon-fit.js";
+          s2.onload = resolve;
+          s2.onerror = reject;
+          document.head.appendChild(s2);
+        };
+        s1.onerror = reject;
+        document.head.appendChild(s1);
+      });
+    }
+    return _xtermReady;
+  }
+
+  async function buildSshTerm(tab, c, sid, home, cwd, sysinfo) {
+    try { await ensureXterm(); }
+    catch (e) { toast("终端组件加载失败，请刷新重试", "err"); return; }
     const wrap = document.createElement("div");
     wrap.className = "ssh-term-wrap";
     const bar = document.createElement("div");

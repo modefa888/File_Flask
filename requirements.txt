@@ -26,3 +26,5 @@ playwright>=1.40
 bs4
 
 beautifulsoup4==4.15.0
+# 响应压缩：支持 Brotli（未安装时自动降级为 gzip）
+Brotli>=1.1.0

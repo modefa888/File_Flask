@@ -61,17 +61,20 @@ def create_app(test_config=None) -> Flask:
         MAX_CONTENT_LENGTH=32 * 1024 * 1024,   # 32MB 请求体上限
         # 静态资源（vendor / 字体 / 自定义脚本）交给浏览器缓存，页面 HTML 仍 no-store
         SEND_FILE_MAX_AGE_DEFAULT=config.STATIC_CACHE_SECONDS,
-        # 后台 / IDE 的页面把 CSS / JS 都内联进模板：模板一改就要能立刻生效，
-        # 否则进程不重启时会一直渲染启动时缓存的旧模板（表现为「改了前端没变化」）。
-        TEMPLATES_AUTO_RELOAD=True,
+        # 模板热重载（默认开启，可用 .env 的 TEMPLATES_AUTO_RELOAD 关闭）
+        TEMPLATES_AUTO_RELOAD=config.TEMPLATES_AUTO_RELOAD,
     )
-    app.jinja_env.auto_reload = True      # 只按 mtime 重编译改动过的模板，其余仍走缓存
+    # 用打包加载器把模板内联的 include 合并成带版本号的静态 bundle
+    from .assets import BundledFileSystemLoader, vendor_bundle_url, warmup_templates
+    app.jinja_loader = BundledFileSystemLoader(config.TEMPLATE_FOLDER)
+    app.jinja_env.globals["vendor_bundle_url"] = vendor_bundle_url
     if test_config:
         app.config.update(test_config)
+    app.jinja_env.auto_reload = app.config["TEMPLATES_AUTO_RELOAD"]
 
     _register_blueprints(app)
     _init_collab_ws(app)
-    _install_gzip(app)
+    _install_compression(app)
     _install_request_logging(app)
     _install_error_handlers(app)
     _init_chat_engine()
@@ -79,6 +82,7 @@ def create_app(test_config=None) -> Flask:
     _init_cron_engine(app)
     _init_v2ray_traffic(app)
     _sync_api_registry(app)
+    warmup_templates(app)
 
     return app
 
@@ -158,24 +162,38 @@ def _sync_api_registry(app: Flask) -> None:
         _log.warning("接口登记表同步失败，继续启动: %s", e)
 
 
-def _install_gzip(app: Flask) -> None:
-    """对文本类响应启用 gzip 压缩。
+def _install_compression(app: Flask) -> None:
+    """对文本类响应启用 Brotli / gzip 压缩。
 
-    页面把业务 JS / CSS 全部内联进 HTML（IDE 页约 4.9MB），开启 gzip 后
-    传输量可降约 70%~79%。只压缩文本类、非流式、非 Range 的响应，
-    避免影响视频流 / SSE / 已压缩的图片字体与文件下载。
+    静态 bundle 在生成时已预压缩为 .br / .gz，请求时直接读取，免去实时压缩 CPU；
+    其余文本响应（HTML/JSON/CSS/JS）按客户端 Accept-Encoding 实时压缩。
+    只压缩文本类、非流式、非 Range 的响应，避免影响视频流 / SSE / 图片字体与文件下载。
     """
     import gzip
     from flask import request
 
+    try:
+        import brotli as _brotli
+    except ImportError:
+        _brotli = None
+
     _MIN_SIZE = 1024
     _MAX_SIZE = 8 * 1024 * 1024
-    _LEVEL = 6
+    _GZIP_LEVEL = 6
+    _BR_QUALITY = 4
     _MIMETYPES = frozenset({
         "text/html", "text/css", "text/plain", "text/javascript",
         "application/javascript", "application/json", "application/xml",
         "text/xml", "image/svg+xml", "application/manifest+json",
     })
+
+    def _set_encoded(response, data, encoding):
+        response.set_data(data)
+        response.headers["Content-Encoding"] = encoding
+        response.headers.pop("ETag", None)        # 压缩后的实体与未压缩版本 ETag 不同
+        vary = response.headers.get("Vary", "")
+        if "accept-encoding" not in vary.lower():
+            response.headers["Vary"] = (vary + ", Accept-Encoding").lstrip(", ") if vary else "Accept-Encoding"
 
     def _read_body(response):
         """取响应完整字节；无法安全读取（生成器流式 / 超大文件）时返回 None。"""
@@ -202,13 +220,11 @@ def _install_gzip(app: Flask) -> None:
         return response.get_data()
 
     @app.after_request
-    def _gzip_response(response):
+    def _compress_response(response):
         try:
             if request.method == "HEAD" or response.status_code == 204:
                 return response
             if response.headers.get("Content-Encoding"):
-                return response
-            if "gzip" not in request.headers.get("Accept-Encoding", "").lower():
                 return response
             if response.status_code == 206 or "Range" in request.headers:
                 return response
@@ -218,19 +234,37 @@ def _install_gzip(app: Flask) -> None:
             mimetype = (response.mimetype or "").lower()
             if mimetype not in _MIMETYPES and not mimetype.startswith("text/"):
                 return response
+            accept = request.headers.get("Accept-Encoding", "").lower()
+            use_br = _brotli is not None and "br" in accept
+            use_gzip = "gzip" in accept
+            if not (use_br or use_gzip):
+                return response
+
+            # 静态 bundle 直接发送预压缩文件（.br / .gz），零实时压缩开销
+            if request.path.startswith("/static/dist/"):
+                from .assets import DIST_DIR
+                rel = request.path[len("/static/dist/"):]
+                if rel and "/" not in rel and "\\" not in rel:
+                    raw_path = os.path.join(DIST_DIR, rel)
+                    suffix = ".br" if use_br else ".gz"
+                    pre_path = raw_path + suffix
+                    if os.path.isfile(pre_path):
+                        with open(pre_path, "rb") as f:
+                            _set_encoded(response, f.read(), "br" if use_br else "gzip")
+                        return response
+
             data = _read_body(response)
             if data is None or len(data) < _MIN_SIZE:
                 return response
-            compressed = gzip.compress(data, compresslevel=_LEVEL)
-            if len(compressed) >= len(data):
-                return response
-            response.set_data(compressed)
-            response.headers["Content-Encoding"] = "gzip"
-            # 压缩后的实体与未压缩版本的 ETag 不同，移除以免缓存误判
-            response.headers.pop("ETag", None)
-            vary = response.headers.get("Vary", "")
-            if "accept-encoding" not in vary.lower():
-                response.headers["Vary"] = (vary + ", Accept-Encoding").lstrip(", ") if vary else "Accept-Encoding"
+            if use_br:
+                compressed = _brotli.compress(data, quality=_BR_QUALITY)
+                if len(compressed) < len(data):
+                    _set_encoded(response, compressed, "br")
+                    return response
+            if use_gzip:
+                compressed = gzip.compress(data, compresslevel=_GZIP_LEVEL)
+                if len(compressed) < len(data):
+                    _set_encoded(response, compressed, "gzip")
         except Exception:
             pass                                  # 压缩失败时返回原始响应，不影响功能
         return response

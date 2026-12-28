@@ -38,9 +38,7 @@ def main() -> None:
         threading.Timer(1.0, open_browser, args=[port]).start()
 
     app = create_app()
-    # 始终让模板改动即时生效：非 debug 模式下 Jinja 会缓存模板，
-    # 改了 templates/*.html 却只刷新浏览器看不到效果，容易被误判为“修改无效”。
-    app.config["TEMPLATES_AUTO_RELOAD"] = True
+    # 模板热重载由 config.TEMPLATES_AUTO_RELOAD 控制（默认开启，可在 .env 关闭）
     try:
         app.run(host=config.HOST, port=port, debug=debug,
                 use_reloader=debug, threaded=True)

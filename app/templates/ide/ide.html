@@ -86,8 +86,7 @@ html.theme-light .CodeMirror-foldgutter-folded:hover:after { color: #111; opacit
 <link rel="stylesheet" href="/static/vendor/codemirror/dracula.min.css">
 <link rel="stylesheet" href="/static/vendor/codemirror/monokai.min.css">
 <link rel="stylesheet" href="/static/vendor/xterm/css/xterm.css">
-<script src="/static/vendor/xterm/lib/xterm.js"></script>
-<script src="/static/vendor/xterm/lib/addon-fit.js"></script>
+{# xterm.js / addon-fit.js 改为打开 SSH 终端时按需加载，见 38_ssh终端连接工具.js #}
 <style>
 {% include 'ide/css/00_preamble.css' %}
 </style>
@@ -279,23 +278,21 @@ try {
 try { if (localStorage.getItem('ide.sidebar.collapsed') === '1') document.documentElement.classList.add('sb-pre'); } catch (e) {}
 </script>
 {% include 'ide/partials/body.html' %}
-<script src="/static/vendor/codemirror/codemirror.min.js"></script>
-<!-- dialog 插件：search 插件没有它时会退化成原生 prompt() 弹窗 -->
-<script src="/static/vendor/codemirror/addon/dialog/dialog.min.js"></script>
-<script src="/static/vendor/codemirror/addon/selection/active-line.min.js"></script>
-<script src="/static/vendor/codemirror/addon/edit/matchbrackets.min.js"></script>
-<script src="/static/vendor/codemirror/addon/edit/closebrackets.min.js"></script>
-<script src="/static/vendor/codemirror/addon/search/searchcursor.min.js"></script>
-<script src="/static/vendor/codemirror/addon/search/search.min.js"></script>
-{# 代码补全：show-hint 提供候选列表控件，候选内容由 37_代码补全 模块提供 #}
-<script src="/static/vendor/codemirror/show-hint.min.js"></script>
-{# 代码折叠：foldcode 提供折叠指令，foldgutter 提供行号旁 -/+ 折叠三角，
-   brace-fold（花括号）/ comment-fold（注释块）/ indent-fold（无花括号语言如 python/ruby）为具体折叠策略 #}
-<script src="/static/vendor/codemirror/addon/fold/foldcode.js"></script>
-<script src="/static/vendor/codemirror/addon/fold/foldgutter.js"></script>
-<script src="/static/vendor/codemirror/addon/fold/brace-fold.js"></script>
-<script src="/static/vendor/codemirror/addon/fold/comment-fold.js"></script>
-<script src="/static/vendor/codemirror/addon/fold/indent-fold.js"></script>
+{# CodeMirror 核心 + addon 合并为一个带版本号的静态包（顺序不变，dialog 必须在 search 前） #}
+<script src="{{ vendor_bundle_url('ide_vendor_codemirror',
+  '/static/vendor/codemirror/codemirror.min.js',
+  '/static/vendor/codemirror/addon/dialog/dialog.min.js',
+  '/static/vendor/codemirror/addon/selection/active-line.min.js',
+  '/static/vendor/codemirror/addon/edit/matchbrackets.min.js',
+  '/static/vendor/codemirror/addon/edit/closebrackets.min.js',
+  '/static/vendor/codemirror/addon/search/searchcursor.min.js',
+  '/static/vendor/codemirror/addon/search/search.min.js',
+  '/static/vendor/codemirror/show-hint.min.js',
+  '/static/vendor/codemirror/addon/fold/foldcode.js',
+  '/static/vendor/codemirror/addon/fold/foldgutter.js',
+  '/static/vendor/codemirror/addon/fold/brace-fold.js',
+  '/static/vendor/codemirror/addon/fold/comment-fold.js',
+  '/static/vendor/codemirror/addon/fold/indent-fold.js') }}"></script>
 {# 敏感字段传输加密：注入 RSA 公钥 + 纯 JS 加密工具（供各提交处调用 window.TP） #}
 <script>window.__tpPub = {{ (tp_pub or {'enabled': false})|tojson }};</script>
 <script>window.__collabUser = {{ (collab_user or '')|tojson }};</script>

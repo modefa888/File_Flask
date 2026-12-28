@@ -183,5 +183,38 @@ html.theme-light .ws-card:hover .ws-title { color: #004494; }
 html.theme-light .ws-snippet { color: #57606a; }
 html.theme-light .ws-rank { color: #005fb8; background: rgba(0, 95, 184, .1); }
 html.theme-light .ws-source { color: #005fb8; background: rgba(0, 95, 184, .09); }
-html.theme-light .cmdk-panel { background: #fff; border-color: #dfe4ee; }
 html.theme-light .cmdk-mask { background: rgba(15, 23, 42, .3); }
+html.theme-light .cmdk-panel { background: #fff; border-color: #dfe4ee; }
+/* 命令面板文字：基础规则用未定义的 --fg/--fg-mute 回退成深色主题的浅灰白，
+   浅色白底下几乎看不清；这里显式加深，并保证高亮项文字与蓝底有足够对比度 */
+html.theme-light .cmdk-bar { color: #57606a; border-bottom-color: #e6e9ef; }
+html.theme-light .cmdk-bar input { color: #1f2328; }
+html.theme-light .cmdk-bar input::placeholder { color: #6e7681; }
+html.theme-light .cmdk-bar kbd,
+html.theme-light .cmdk-foot kbd { color: #57606a; border-color: #d0d7de; background: #f6f8fa; }
+html.theme-light .cmdk-item { color: #1f2328; }
+html.theme-light .cmdk-item i { color: #57606a; }
+html.theme-light .cmdk-item:hover { background: #f0f4fa; }
+html.theme-light .cmdk-item.active { background: #dbe8fb; color: #004494; }
+html.theme-light .cmdk-empty { color: #57606a; }
+html.theme-light .cmdk-foot { color: #57606a; border-top-color: #e6e9ef; }
+
+/* 命令面板图标按语义着色，配色与菜单栏下拉（16_）一致；放在文件末尾以覆盖基础灰 */
+.cmdk-item > i.mi-ic-run   { color: #4ade80; }
+.cmdk-item > i.mi-ic-param { color: #22d3ee; }
+.cmdk-item > i.mi-ic-debug { color: #c084fc; }
+.cmdk-item > i.mi-ic-stop  { color: #fb7185; }
+.cmdk-item > i.mi-ic-bg    { color: #60a5fa; }
+.cmdk-item > i.mi-ic-task  { color: #818cf8; }
+.cmdk-item > i.mi-ic-env   { color: #fbbf24; }
+.cmdk-item > i.mi-ic-clean { color: #fb923c; }
+.cmdk-item > i.mi-ic-muted { color: #9ca3af; }
+:where(html.theme-light) .cmdk-item > i.mi-ic-run   { color: #16a34a; }
+:where(html.theme-light) .cmdk-item > i.mi-ic-param { color: #0891b2; }
+:where(html.theme-light) .cmdk-item > i.mi-ic-debug { color: #9333ea; }
+:where(html.theme-light) .cmdk-item > i.mi-ic-stop  { color: #e11d48; }
+:where(html.theme-light) .cmdk-item > i.mi-ic-bg    { color: #2563eb; }
+:where(html.theme-light) .cmdk-item > i.mi-ic-task  { color: #4f46e5; }
+:where(html.theme-light) .cmdk-item > i.mi-ic-env   { color: #d97706; }
+:where(html.theme-light) .cmdk-item > i.mi-ic-clean { color: #ea580c; }
+:where(html.theme-light) .cmdk-item > i.mi-ic-muted { color: #64748b; }

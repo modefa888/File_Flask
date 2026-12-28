@@ -94,6 +94,17 @@ html.theme-light body { background: #ffffff; color: #1f2328; }
 :where(html.theme-light) .side-panel input:not([type="checkbox"]):not([type="radio"]) {
   background: #ffffff; border-color: #cecece; color: #1f2328;
 }
+/* 侧栏输入框聚焦配色：浅色主题下用更柔和的蓝呼吸流光（02_ 中统一应用） */
+:where(html.theme-light) .side-panel {
+  --sp-focus: #005fb8;
+  --sp-focus-ring: rgba(0, 95, 184, .14);
+}
+/* 浅色主题切换到浅色版本的关键帧 */
+:where(html.theme-light) .side-panel input:not([type="checkbox"]):not([type="radio"])
+  :not(.bad):not(.invalid):not(.api-url-invalid):focus,
+:where(html.theme-light) #searchPanel input:focus {
+  animation-name: sp-focus-glow-light;
+}
 :where(html.theme-light) .side-panel .ph { color: #8a8a8a; }
 
 /* 文件树 Git 状态着色（深色下偏亮，浅色下需要加深） */

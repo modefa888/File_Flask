@@ -1593,6 +1593,17 @@ const SETTINGS_PATH = "\u0000settings";   // 设置页虚拟路径（不与真�
     { id: "kb-output",      label: "切换输出面板",       def: "Mod+`",        run: () => toggleOutput() },
     { id: "kb-settings",    label: "打开设置",           def: "Mod+,",        run: () => openSettingsTab() },
     { id: "kb-inline-chat", label: "内联对话（编辑器 / 终端）", def: "Mod+I",   run: () => inlineChatDispatch() },
+    // 编辑增强（与「编辑」菜单共用同一批函数）
+    { id: "kb-toggle-comment", label: "切换行注释",       def: "Mod+Alt+/",              run: () => editToggleComment() },
+    { id: "kb-move-up",        label: "向上移动行",       def: "Alt+ArrowUp",            run: () => editMoveLine(-1) },
+    { id: "kb-move-down",      label: "向下移动行",       def: "Alt+ArrowDown",          run: () => editMoveLine(1) },
+    { id: "kb-dup-line",       label: "复制行",           def: "Mod+Shift+Alt+ArrowDown",run: () => editDuplicateLine() },
+    { id: "kb-del-line",       label: "删除行",           def: "Mod+Shift+K",            run: () => editDeleteLine() },
+    // 选择与跳转增强（与「选择 / 转到」菜单共用同一批函数）
+    { id: "kb-sel-all-occ",    label: "选中所有相同匹配", def: "Mod+Shift+L",            run: () => selAllOccurrences() },
+    { id: "kb-jump-bracket",   label: "跳转到匹配括号",   def: "Mod+Shift+\\",            run: () => editJumpToBracket() },
+    { id: "kb-doc-start",      label: "跳转到文件开头",   def: "Mod+Home",               run: () => cmCmd("goDocStart") },
+    { id: "kb-doc-end",        label: "跳转到文件结尾",   def: "Mod+End",                run: () => cmCmd("goDocEnd") },
   ];
   let kbCustom = (() => {
     try {

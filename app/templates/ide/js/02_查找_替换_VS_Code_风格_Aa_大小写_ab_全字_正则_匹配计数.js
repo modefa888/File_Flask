@@ -821,18 +821,30 @@
           '<button class="m-ok" id="umOk">' + (opts.okText || "确定") + "</button></div>" +
         "</div>";
       ov.classList.add("show");
+      const openedAt = Date.now();
       const inp = $("umInput");
       if (inp) { inp.value = opts.input || ""; inp.placeholder = opts.placeholder || ""; }
       const close = (val) => { ov.classList.remove("show"); ov.innerHTML = ""; resolve(val); };
       $("umOk").onclick = () => close(inp ? inp.value.trim() : true);
       if (!opts.hideCancel) $("umCancel").onclick = () => close(inp ? null : false);
-      ov.onmousedown = (e) => { if (e.target === ov) close(inp ? null : false); };
+      /* 打开保护：触发弹窗的同一次点击 / 按键余波（冒泡或长按重复）不得把刚弹出的框立刻关掉。
+         纯信息提示（hideCancel，如 uiAlert）点遮罩也不关闭，只能点「知道了」或按 Esc。 */
+      ov.onmousedown = (e) => {
+        if (opts.hideCancel) return;
+        if (Date.now() - openedAt < 320) return;
+        if (e.target === ov) close(inp ? null : false);
+      };
       ov.onkeydown = (e) => {
+        if (Date.now() - openedAt < 320) return;
         if (e.key === "Escape") { e.preventDefault(); close(inp ? null : false); }
         else if (e.key === "Enter") { e.preventDefault(); close(inp ? inp.value.trim() : true); }
       };
-      (inp || $("umOk")).focus();
-      if (inp) inp.select();
+      setTimeout(() => {
+        if (!ov.classList.contains("show")) return;
+        const focusEl = inp || $("umOk");
+        if (focusEl) focusEl.focus();
+        if (inp) inp.select();
+      }, 0);
     });
   }
   const uiPrompt = (title, value, placeholder) => uiModal({ title, icon: "bi-pencil-square", input: value || "", placeholder: placeholder || "", okText: "确定" });
@@ -912,14 +924,22 @@
       }
       pop.style.left = left + "px";
       pop.style.top = top + "px";
+      const openedAt = Date.now();
       const done = (v) => {
         pop.remove();
         document.removeEventListener("mousedown", onDoc, true);
         document.removeEventListener("keydown", onKey, true);
         resolve(v);
       };
-      const onDoc = (e) => { if (!pop.contains(e.target) && !anchor.contains(e.target)) done(false); };
-      const onKey = (e) => { if (e.key === "Escape") done(false); };
+      // 打开保护：触发它的同一次点击余波不得立刻把刚弹出的确认框关掉
+      const onDoc = (e) => {
+        if (Date.now() - openedAt < 320) return;
+        if (!pop.contains(e.target) && !anchor.contains(e.target)) done(false);
+      };
+      const onKey = (e) => {
+        if (Date.now() - openedAt < 320) return;
+        if (e.key === "Escape") done(false);
+      };
       document.addEventListener("mousedown", onDoc, true);
       document.addEventListener("keydown", onKey, true);
       pop.querySelector(".upc-no").onclick = () => done(false);
@@ -928,6 +948,24 @@
   }
   // 导出给 IIFE 关闭后才加载的模块（48_ 音频 / 49_ 图片查看器）复用同一套二次确认悬浮框
   window.uiConfirmPop = uiConfirmPop;
+  window.uiModal = uiModal;
+  window.uiAlert = uiAlert;
+  window.uiConfirm = uiConfirm;
+  window.uiPrompt = uiPrompt;
+
+  /* 全站接管原生 alert / confirm / prompt：统一改用自定义悬浮框，
+     避免浏览器原生弹窗（带网站标题、系统按钮）破坏 IDE 视觉风格。
+     返回值保持异步 Promise 语义，项目内调用点均已用 await / Promise.resolve 处理。 */
+  window.alert = function (msg) {
+    return uiAlert("提示", String(msg == null ? "" : msg));
+  };
+  window.confirm = function (msg) {
+    return uiModal({ title: "确认操作", icon: "bi-question-circle", msg: String(msg == null ? "" : msg), okText: "确定" });
+  };
+  window.prompt = function (msg, value) {
+    return uiModal({ title: "输入", icon: "bi-pencil-square", msg: String(msg == null ? "" : msg),
+      input: value == null ? "" : String(value), okText: "确定" });
+  };
 
   /* ---------- 菜单栏动作 ---------- */
   function cmCmd(name) {
@@ -954,6 +992,261 @@
     active.cm.setSelection({ line: l, ch: 0 }, { line: l, ch: active.cm.getLine(l).length });
     active.cm.focus();
   }
+
+  /* ---------- 编辑增强：剪贴 / 行注释 / 行操作 / 大小写 / 行整理 ----------
+     全部基于 CodeMirror 5 的 operation + replaceRange 实现，一次操作一次 Ctrl+Z 可撤销。 */
+  function edCm() { return active && active.cm && !active.diff ? active.cm : null; }
+  function edNeedCm() {
+    const cm = edCm();
+    if (!cm) { toast("请先打开一个可编辑的文件", "warn"); return null; }
+    return cm;
+  }
+  // 选区覆盖的整行范围：选区结束正好落在下一行行首时，不计入那一整行
+  function edLineRange(cm) {
+    const a = cm.getCursor("from"), b = cm.getCursor("to");
+    return { from: a.line, to: (b.line > a.line && b.ch === 0) ? b.line - 1 : b.line };
+  }
+  function edReplaceLines(cm, from, to, lines, selFrom, selTo) {
+    cm.operation(() => {
+      // 结束点取「最后一行行尾」而非「下一行行首」，避免吃掉行尾换行、把后续内容粘上来
+      cm.replaceRange(lines.join("\n"),
+        { line: from, ch: 0 },
+        { line: to, ch: cm.getLine(to).length });
+      if (selFrom != null) {
+        const end = Math.min(selTo != null ? selTo : selFrom, cm.lineCount() - 1);
+        cm.setSelection({ line: Math.min(selFrom, cm.lineCount() - 1), ch: 0 },
+                        { line: end, ch: cm.getLine(end).length });
+      }
+    });
+    cm.focus();
+  }
+  function edCut() {
+    const cm = edNeedCm(); if (!cm) return;
+    const r = edLineRange(cm), hadSel = cm.somethingSelected();
+    const txt = hadSel ? cm.getSelection()
+      : Array.from({ length: r.to - r.from + 1 }, (_, i) => cm.getLine(r.from + i)).join("\n");
+    copyText(txt);
+    if (hadSel) { cm.operation(() => { cm.replaceSelection(""); cm.focus(); }); }
+    else edReplaceLines(cm, r.from, r.to, [""]);
+    toast("已剪切" + (hadSel ? "选中内容" : "当前行"), "ok");
+  }
+  function edCopy() {
+    const cm = edNeedCm(); if (!cm) return;
+    const r = edLineRange(cm);
+    const txt = cm.somethingSelected() ? cm.getSelection()
+      : Array.from({ length: r.to - r.from + 1 }, (_, i) => cm.getLine(r.from + i)).join("\n");
+    copyText(txt);
+    toast("已复制" + (cm.somethingSelected() ? "选中内容" : "当前行"), "ok");
+  }
+  function edPaste() { if (edNeedCm()) pasteIntoEditor(active); }
+  // 按文件类型选择注释符号：# / // / <!-- --> / /* */ / -- / REM
+  function edCommentSpec() {
+    const nm = String((active && active.name) || "").toLowerCase();
+    const ext = nm.split(".").pop();
+    if (["py", "sh", "bash", "zsh", "fish", "yml", "yaml", "toml", "ini", "conf",
+         "properties", "rb", "pl", "r", "dockerfile", "makefile"].includes(ext) ||
+        nm === "dockerfile" || nm === "makefile") return { line: "#" };
+    if (["html", "htm", "xml", "svg", "vue", "svelte", "md", "markdown"].includes(ext))
+      return { block: ["<!--", "-->"] };
+    if (["css", "scss", "less", "sass"].includes(ext)) return { block: ["/*", "*/"] };
+    if (["sql", "lua", "hs", "haskell", "ada"].includes(ext)) return { line: "--" };
+    if (["bat", "cmd"].includes(ext)) return { line: "REM" };
+    return { line: "//" };
+  }
+  function editToggleComment() {
+    const cm = edNeedCm(); if (!cm) return;
+    const spec = edCommentSpec(), isLine = !!spec.line, pre = spec.line || spec.block[0];
+    const r = edLineRange(cm), lines = [];
+    for (let i = r.from; i <= r.to; i++) lines.push(cm.getLine(i));
+    const allCommented = lines.every(s => {
+      const t = s.trim();
+      if (!t) return true;
+      if (isLine) return pre === "REM" ? /^rem\b/i.test(t) : t.startsWith(pre);
+      return t.startsWith(spec.block[0]) && t.endsWith(spec.block[1]);
+    });
+    const out = lines.map(s => {
+      if (!s.trim()) return s;
+      const m = s.match(/^(\s*)(.*)$/), indent = m[1], body = m[2];
+      if (allCommented) {
+        if (isLine) {
+          if (pre === "REM" && /^rem\b/i.test(body)) return indent + body.replace(/^rem\s?/i, "");
+          if (body.startsWith(pre)) return indent + body.slice(pre.length).replace(/^ /, "");
+        } else if (body.startsWith(spec.block[0]) && body.endsWith(spec.block[1])) {
+          return indent + body.slice(spec.block[0].length, body.length - spec.block[1].length)
+            .replace(/^ | $/g, "");
+        }
+        return s;
+      }
+      return isLine ? indent + pre + " " + body
+                    : indent + spec.block[0] + " " + body + " " + spec.block[1];
+    });
+    edReplaceLines(cm, r.from, r.to, out, r.from, r.to);
+  }
+  function editMoveLine(dir) {
+    const cm = edNeedCm(); if (!cm) return;
+    const r = edLineRange(cm), last = cm.lineCount() - 1;
+    if ((dir < 0 && r.from === 0) || (dir > 0 && r.to === last)) return;
+    const lines = [];
+    for (let i = r.from; i <= r.to; i++) lines.push(cm.getLine(i));
+    const start = dir < 0 ? r.from - 1 : r.from;
+    const end   = dir < 0 ? r.to : r.to + 1;
+    // 上移 = 把上一行挪到选中块之后；下移 = 把下一行挪到选中块之前
+    const order = dir < 0 ? lines.concat([cm.getLine(start)]) : [cm.getLine(end)].concat(lines);
+    edReplaceLines(cm, start, end, order, start + (dir < 0 ? 0 : 1), end - (dir < 0 ? 1 : 0));
+  }
+  function editDuplicateLine() {
+    const cm = edNeedCm(); if (!cm) return;
+    const r = edLineRange(cm), lines = [];
+    for (let i = r.from; i <= r.to; i++) lines.push(cm.getLine(i));
+    const insertAt = r.to + 1;
+    cm.operation(() => {
+      cm.replaceRange("\n" + lines.join("\n"), { line: r.to, ch: cm.getLine(r.to).length });
+      const last = insertAt + lines.length - 1;
+      cm.setSelection({ line: insertAt, ch: 0 }, { line: last, ch: cm.getLine(last).length });
+    });
+    cm.focus();
+  }
+  function editDeleteLine() {
+    const cm = edNeedCm(); if (!cm) return;
+    const r = edLineRange(cm);
+    cm.operation(() => {
+      if (r.to < cm.lineCount() - 1) {
+        cm.replaceRange("", { line: r.from, ch: 0 }, { line: r.to + 1, ch: 0 });
+      } else if (r.from > 0) {
+        // 删到文末时，从前一行行尾开始删，避免留下多余空行
+        cm.replaceRange("", { line: r.from - 1, ch: cm.getLine(r.from - 1).length },
+                            { line: r.to, ch: cm.getLine(r.to).length });
+      } else {
+        cm.replaceRange("", { line: 0, ch: 0 }, { line: r.to, ch: cm.getLine(r.to).length });
+      }
+      cm.setCursor({ line: Math.min(r.from, cm.lineCount() - 1), ch: 0 });
+    });
+    cm.focus();
+  }
+  function editCase(mode) {
+    const cm = edNeedCm(); if (!cm) return;
+    let from, to;
+    if (cm.somethingSelected()) { from = cm.getCursor("from"); to = cm.getCursor("to"); }
+    else { const w = cm.findWordAt(cm.getCursor()); from = w.anchor; to = w.head; }
+    const s = cm.getRange(from, to);
+    if (!s) { toast("请先选中文本或将光标放在单词上", "info"); return; }
+    let out = s;
+    if (mode === "upper") out = s.toUpperCase();
+    else if (mode === "lower") out = s.toLowerCase();
+    else if (mode === "title") out = s.replace(/[a-zA-Z]+/g, w => w[0].toUpperCase() + w.slice(1).toLowerCase());
+    else if (mode === "camel") out = s.toLowerCase().replace(/[-_\s]+(.)?/g, (_, c) => c ? c.toUpperCase() : "");
+    else if (mode === "snake") out = s.replace(/([a-z0-9])([A-Z])/g, "$1_$2").replace(/[\s-]+/g, "_").toLowerCase();
+    const endCh = from.line === to.line ? from.ch + out.length : (out.split("\n").pop() || "").length;
+    cm.operation(() => {
+      cm.replaceRange(out, from, to);
+      cm.setSelection(from, { line: to.line, ch: endCh });
+    });
+    cm.focus();
+  }
+  function editLineClean(kind) {
+    const cm = edNeedCm(); if (!cm) return;
+    const hasSel = cm.somethingSelected();
+    const r = hasSel ? edLineRange(cm) : { from: 0, to: cm.lineCount() - 1 };
+    const lines = [];
+    for (let i = r.from; i <= r.to; i++) lines.push(cm.getLine(i));
+    let out = lines, msg = "";
+    if (kind === "sort-asc" || kind === "sort-desc") {
+      if (lines.length < 2) { toast("请先选中至少两行再排序", "info"); return; }
+      out = lines.slice().sort((a, b) => a.localeCompare(b, "zh-Hans-CN", { numeric: true, sensitivity: "base" }));
+      if (kind === "sort-desc") out.reverse();
+      msg = kind === "sort-asc" ? "已按升序排序" : "已按降序排序";
+    } else if (kind === "dedup") {
+      const seen = new Set();
+      out = lines.filter(l => { if (seen.has(l)) return false; seen.add(l); return true; });
+      msg = "已去除重复行";
+    } else if (kind === "blank") {
+      out = lines.filter(l => l.trim() !== "");
+      msg = "已删除空行";
+    } else if (kind === "trim") {
+      out = lines.map(l => l.replace(/[ \t]+$/, ""));
+      msg = "已去除行尾空格";
+    }
+    edReplaceLines(cm, r.from, r.to, out, r.from, r.from + out.length - 1);
+    toast(msg + (hasSel ? "" : "（全文）") + "，Ctrl+Z 可撤销", "ok");
+  }
+
+  /* ---------- 选择增强（当前词 / 全部匹配 / 括号配对） ---------- */
+  function edWordAtCursor(cm) {
+    const pos = cm.getCursor(), line = cm.getLine(pos.line);
+    const isWord = c => /[\w$]/.test(c);
+    let i = Math.min(pos.ch, line.length), j = i;
+    while (i > 0 && isWord(line[i - 1])) i--;
+    while (j < line.length && isWord(line[j])) j++;
+    return j > i ? { text: line.slice(i, j), from: { line: pos.line, ch: i }, to: { line: pos.line, ch: j } } : null;
+  }
+  function selWordAtCursor() {
+    const cm = edNeedCm(); if (!cm) return;
+    const w = edWordAtCursor(cm);
+    if (!w) { toast("请将光标放在单词上", "info"); return; }
+    cm.setSelection(w.from, w.to);
+    cm.focus();
+  }
+  function selAllOccurrences() {
+    const cm = edNeedCm(); if (!cm) return;
+    const hadSel = cm.somethingSelected();
+    const kw = hadSel ? cm.getSelection() : (edWordAtCursor(cm) || {}).text;
+    if (!kw) { toast("请先选中文本或将光标放在单词上", "info"); return; }
+    const ranges = [], sc = cm.getSearchCursor(kw, { line: 0, ch: 0 }, false);
+    while (sc.findNext()) {
+      const a = sc.from(), b = sc.to();
+      // 未在编辑器里主动选中内容时，只匹配完整标识符，避免选中子串
+      if (!hadSel) {
+        const la = cm.getLine(a.line), lb = cm.getLine(b.line);
+        if (a.ch > 0 && /[\w$]/.test(la[a.ch - 1])) continue;
+        if (b.ch < lb.length && /[\w$]/.test(lb[b.ch])) continue;
+      }
+      ranges.push({ anchor: a, head: b });
+      if (ranges.length >= 2000) break;
+    }
+    if (!ranges.length) { toast("没有找到相同的匹配项", "info"); return; }
+    cm.setSelections(ranges, 0);
+    cm.focus();
+    toast("已选中 " + ranges.length + " 处相同内容", "ok");
+  }
+  function edMatchingBracket(cm) {
+    const pos = cm.getCursor(), line = cm.getLine(pos.line);
+    const probes = [pos,
+      { line: pos.line, ch: Math.max(0, pos.ch - 1) },
+      { line: pos.line, ch: Math.min(line.length, pos.ch + 1) }];
+    for (const p of probes) {
+      const m = cm.findMatchingBracket(p, false);
+      if (m) return m;
+    }
+    return null;
+  }
+  function selBracketSpan() {
+    const cm = edNeedCm(); if (!cm) return;
+    const m = edMatchingBracket(cm);
+    if (!m) { toast("光标不在成对的括号处", "info"); return; }
+    const a = m.from, b = m.to;
+    const first = (a.line < b.line || (a.line === b.line && a.ch <= b.ch)) ? a : b;
+    const last = first === a ? b : a;
+    cm.setSelection(first, { line: last.line, ch: last.ch + 1 });
+    cm.focus();
+  }
+  function editJumpToBracket() {
+    const cm = edNeedCm(); if (!cm) return;
+    const m = edMatchingBracket(cm);
+    if (!m) { toast("光标不在成对的括号处", "info"); return; }
+    cm.setCursor(m.to);
+    cm.focus();
+  }
+  function edFoldAtCursor() {
+    const cm = edNeedCm(); if (!cm) return;
+    cm.foldCode(cm.getCursor());
+    cm.focus();
+  }
+  function edUnfoldAtCursor() {
+    const cm = edNeedCm(); if (!cm) return;
+    cm.foldCode(cm.getCursor(), null, "unfold");
+    cm.focus();
+  }
+
   async function gotoLine() {
     if (!active || !active.cm) { toast("请先打开一个文件", "warn"); return; }
     const s = await uiPrompt("跳转到行（1 - " + active.cm.lineCount() + "）", "", "输入行号");
@@ -1005,6 +1298,21 @@
         ["Esc", "关闭"], ["Alt+C / Alt+W / Alt+R", "区分大小写 / 全字匹配 / 正则"],
         ["Alt+L", "在选定内容中查找 / 取消限定"], ["替换行内 Enter", "替换当前项"],
       ]},
+      { head: "编辑增强（菜单 · 编辑）", items: [
+        ["Ctrl+Alt+/", "切换行注释（按语言自动选 # / // / <!-- --> / /* */）"],
+        ["Shift+Alt+F", "格式化 JSON 文档（菜单中另有「压缩 JSON」）"],
+        ["Alt+↑ / Alt+↓", "向上 / 向下移动当前行或选中行"],
+        ["Ctrl+Shift+Alt+↓", "复制当前行或选中行"], ["Ctrl+Shift+K", "删除当前行或选中行"],
+        ["菜单 · 编辑", "行操作（排序 / 去重 / 删空行 / 去尾空格）、文本转换（大小写 / 驼峰 / 蛇形）"],
+      ]},
+      { head: "选择与导航（菜单 · 选择 / 查看 / 转到）", items: [
+        ["Ctrl+Shift+L", "选中所有相同匹配（全字匹配）"],
+        ["Ctrl+Shift+\\", "跳转到匹配括号"], ["Ctrl+Home / Ctrl+End", "跳转到文件开头 / 结尾"],
+        ["Ctrl+Alt+] / Ctrl+Alt+[", "折叠 / 展开当前代码块"],
+        ["Ctrl+\\ / Alt+\\", "向右 / 向下拆分编辑器"], ["Ctrl+J", "显示 / 隐藏底部面板"],
+        ["Ctrl+Shift+P", "命令面板"], ["?", "快捷键速查面板"],
+        ["菜单 · 界面布局", "切换侧边栏 / 底部面板 / 分屏 / 深浅主题"],
+      ]},
     ];
     const html = KB.map(g =>
       '<div class="kb-group"><div class="kb-head">【' + esc(g.head) + '】</div><div class="kb-grid">' +
@@ -1039,7 +1347,11 @@
         } },
       { divider: true },
       { label: "保存", sc: "Ctrl+S", icon: "bi-check-lg", act: () => active && saveTab(active) },
+      { label: "保存全部", sc: "Ctrl+K S", icon: "bi-check2-all", act: saveAllTabs },
+      { divider: true },
       { label: "关闭标签", sc: "Ctrl+W", icon: "bi-x-lg", act: () => active && closeTab(active) },
+      { label: "关闭所有标签", sc: "Ctrl+K W", icon: "bi-x-circle", act: () => closeGroupTabs(curGroup) },
+      { label: "关闭已保存标签", sc: "Ctrl+K U", icon: "bi-x-octagon", act: () => closeGroupTabs(curGroup, true) },
       { divider: true },
       { label: "返回文件管理器", icon: "bi-house", act: () => { location.href = "/"; } },
     ],
@@ -1047,15 +1359,51 @@
       { label: "撤销", sc: "Ctrl+Z", icon: "bi-arrow-counterclockwise", act: () => cmCmd("undo") },
       { label: "重做", sc: "Ctrl+Y", icon: "bi-arrow-clockwise", act: () => cmCmd("redo") },
       { divider: true },
+      { label: "剪切", sc: "Ctrl+X", icon: "bi-scissors", act: edCut },
+      { label: "复制", sc: "Ctrl+C", icon: "bi-clipboard", act: edCopy },
+      { label: "粘贴", sc: "Ctrl+V", icon: "bi-clipboard-plus", act: edPaste },
+      { divider: true },
       { label: "查找", sc: "Ctrl+F", icon: "bi-search", act: () => ffOpen(false) },
       { label: "查找下一个", sc: "F3", icon: "bi-arrow-down", act: () => ffNext(1) },
       { label: "查找上一个", sc: "Shift+F3", icon: "bi-arrow-up", act: () => ffNext(-1) },
       { divider: true },
       { label: "替换", sc: "Ctrl+H", icon: "bi-arrow-left-right", act: () => ffOpen(true) },
+      { divider: true },
+      { label: "切换行注释", sc: "Ctrl+Alt+/", icon: "bi-code-slash", act: editToggleComment },
+      { label: "格式化 JSON", sc: "Shift+Alt+F", icon: "bi-braces", act: () => jsonFormatDoc(null, false) },
+      { label: "压缩 JSON", icon: "bi-filetype-json", act: () => jsonFormatDoc(null, true) },
+      { divider: true },
+      { label: "行操作", icon: "bi-list-ul", sub: () => [
+        { label: "向上移动行", sc: "Alt+↑", icon: "bi-arrow-up", act: () => editMoveLine(-1) },
+        { label: "向下移动行", sc: "Alt+↓", icon: "bi-arrow-down", act: () => editMoveLine(1) },
+        { label: "复制行", sc: "Ctrl+Shift+Alt+↓", icon: "bi-files", act: editDuplicateLine },
+        { label: "删除行", sc: "Ctrl+Shift+K", icon: "bi-trash3", act: editDeleteLine },
+        { divider: true },
+        { label: "行排序（升序）", icon: "bi-sort-alpha-down", act: () => editLineClean("sort-asc") },
+        { label: "行排序（降序）", icon: "bi-sort-alpha-up", act: () => editLineClean("sort-desc") },
+        { label: "行去重（保留首次）", icon: "bi-list-check", act: () => editLineClean("dedup") },
+        { label: "删除空行", icon: "bi-text-paragraph", act: () => editLineClean("blank") },
+        { label: "去除行尾空格", icon: "bi-text-left", act: () => editLineClean("trim") },
+      ] },
+      { label: "文本转换", icon: "bi-fonts", sub: () => [
+        { label: "转为大写", icon: "bi-type", act: () => editCase("upper") },
+        { label: "转为小写", icon: "bi-type", act: () => editCase("lower") },
+        { label: "首字母大写", icon: "bi-type", act: () => editCase("title") },
+        { divider: true },
+        { label: "转为驼峰命名", icon: "bi-braces", act: () => editCase("camel") },
+        { label: "转为蛇形命名", icon: "bi-braces", act: () => editCase("snake") },
+      ] },
+      { divider: true },
+      { label: "折叠全部", sc: "Ctrl+Alt+Shift+]", icon: "bi-arrows-collapse", act: () => cmCmd("foldAll") },
+      { label: "展开全部", sc: "Ctrl+Alt+Shift+[", icon: "bi-arrows-expand", act: () => cmCmd("unfoldAll") },
     ],
     sel: [
       { label: "全选", sc: "Ctrl+A", icon: "bi-textarea-t", act: () => cmCmd("selectAll") },
       { label: "选中当前行", icon: "bi-list-ul", act: selCurLine },
+      { label: "选中当前单词", icon: "bi-type", act: selWordAtCursor },
+      { divider: true },
+      { label: "选中所有相同匹配", sc: "Ctrl+Shift+L", icon: "bi-textarea-t", act: selAllOccurrences },
+      { label: "选中括号配对内容", icon: "bi-braces", act: selBracketSpan },
     ],
     view: [
       { label: "放大字体", sc: "Ctrl+=", icon: "bi-zoom-in", act: () => chFont(1) },
@@ -1063,16 +1411,40 @@
       { label: "重置字体", icon: "bi-aspect-ratio", act: () => chFont(0) },
       { divider: true },
       { label: "切换自动换行", sc: "Alt+Z", icon: "bi-text-paragraph", act: toggleWrap },
+      { label: "折叠当前代码块", sc: "Ctrl+Alt+]", icon: "bi-arrows-collapse", act: edFoldAtCursor },
+      { label: "展开当前代码块", sc: "Ctrl+Alt+[", icon: "bi-arrows-expand", act: edUnfoldAtCursor },
       { divider: true },
       { label: "预览：编辑模式", icon: "bi-pencil", act: () => mdSetMode("edit") },
       { label: "预览：分屏（编辑+预览）", sc: "Ctrl+Shift+M", icon: "bi-layout-split", act: () => mdSetMode("split") },
       { label: "预览：预览 / 返回编辑", sc: "Ctrl+Shift+V", icon: "bi-eye", act: mdTogglePreview },
       { divider: true },
-      { label: "切换侧边栏", sc: "Ctrl+B", icon: "bi-layout-sidebar", act: toggleSidebar },
+      { label: "界面布局", icon: "bi-layout-sidebar", sub: () => [
+        { label: "切换侧边栏", sc: "Ctrl+B", icon: "bi-layout-sidebar", act: toggleSidebar },
+        { label: "切换底部面板", sc: "Ctrl+J", icon: "bi-terminal", act: () => toggleBottom() },
+        { divider: true },
+        { label: "向右拆分编辑器", sc: "Ctrl+\\", icon: "bi-layout-split", act: () => splitEditor(null, "right") },
+        { label: "向下拆分编辑器", sc: "Alt+\\", icon: "bi-layout-split", act: () => splitEditor(null, "down") },
+        { divider: true },
+        { label: "切换浅色 / 深色主题", icon: "bi-circle-half", act: () => window.ideToggleTheme && window.ideToggleTheme() },
+      ] },
+      { divider: true },
+      { label: "命令面板", sc: "Ctrl+Shift+P", icon: "bi-command", act: () => window.__cmdkOpen && window.__cmdkOpen() },
+      { label: "快捷键速查", sc: "?", icon: "bi-keyboard", act: () => window.__kbPanelToggle && window.__kbPanelToggle() },
+      { label: "打开设置", sc: "Ctrl+,", icon: "bi-gear", act: openSettingsTab },
     ],
     goto: [
       { label: "跳转到行…", sc: "Ctrl+G", icon: "bi-hash", act: gotoLine },
       { label: "跳转到文件…", sc: "Ctrl+P", icon: "bi-file-earmark", act: openSearch },
+      { divider: true },
+      { label: "跳转到文件开头", sc: "Ctrl+Home", icon: "bi-skip-start", act: () => cmCmd("goDocStart") },
+      { label: "跳转到文件结尾", sc: "Ctrl+End", icon: "bi-skip-end", act: () => cmCmd("goDocEnd") },
+      { label: "跳转到匹配括号", sc: "Ctrl+Shift+\\", icon: "bi-braces", act: editJumpToBracket },
+      { divider: true },
+      { label: "在文件中搜索…", icon: "bi-search", act: openGrepSearch },
+      { label: "查找所有引用", sc: "Shift+Alt+F12", icon: "bi-diagram-3", act: () => active && findReferencesOf(active) },
+      { divider: true },
+      { label: "后退", sc: "Alt+←", icon: "bi-arrow-left", act: () => navGo(-1) },
+      { label: "前进", sc: "Alt+→", icon: "bi-arrow-right", act: () => navGo(1) },
     ],
     run: [
       { label: "运行当前文件", sc: "F5", icon: "bi-play-circle", act: () => runCurrentFile() },
@@ -1100,9 +1472,13 @@
       { label: "关闭当前终端", icon: "bi-x-lg", act: () => { if (curTerm) closeTerm(curTerm); } },
       { label: "关闭终端面板", icon: "bi-box-arrow-down", act: () => toggleBottom(false) },
       { divider: true },
+      { label: "显示 / 隐藏底部面板", sc: "Ctrl+J", icon: "bi-distribute-vertical", act: () => toggleBottom() },
       { label: "命令安全策略…", icon: "bi-shield-check", act: showTermRules },
     ],
     help: [
+      { label: "命令面板", sc: "Ctrl+Shift+P", icon: "bi-command", act: () => window.__cmdkOpen && window.__cmdkOpen() },
+      { label: "快捷键速查面板", sc: "?", icon: "bi-keyboard", act: () => window.__kbPanelToggle && window.__kbPanelToggle() },
+      { divider: true },
       { label: "键盘快捷方式", icon: "bi-keyboard", act: showShortcuts },
       { label: "关于", icon: "bi-info-circle", act: showAbout },
     ],
@@ -1126,6 +1502,15 @@
     "bi-folder-symlink": "env", "bi-file-earmark": "env",
     "bi-file-earmark-plus": "env", "bi-folder2": "env",
     "bi-eraser": "clean",
+    "bi-scissors": "param", "bi-clipboard": "param", "bi-clipboard-plus": "param",
+    "bi-code-slash": "debug", "bi-braces": "debug", "bi-filetype-json": "debug",
+    "bi-files": "task", "bi-trash3": "stop", "bi-fonts": "task", "bi-type": "task",
+    "bi-sort-alpha-down": "task", "bi-sort-alpha-up": "task", "bi-list-check": "run",
+    "bi-arrows-collapse": "muted", "bi-arrows-expand": "muted",
+    "bi-check2-all": "run", "bi-x-circle": "stop", "bi-x-octagon": "muted",
+    "bi-circle-half": "env", "bi-command": "param", "bi-gear": "muted",
+    "bi-distribute-vertical": "bg", "bi-skip-start": "param", "bi-skip-end": "param",
+    "bi-arrow-left": "param", "bi-arrow-right": "param",
     "bi-shield-check": "muted", "bi-box-arrow-down": "muted",
     "bi-dash": "muted", "bi-exclamation-triangle": "stop",
   };
@@ -1158,9 +1543,11 @@
         const sub = document.createElement("div");
         sub.className = "menu-sub";
         subItems.forEach(s => {
+          if (s.divider) { const sd = document.createElement("div"); sd.className = "div"; sub.appendChild(sd); return; }
           const se = document.createElement("div");
           se.className = "mi" + (s.disabled ? " disabled" : "");
-          se.innerHTML = menuIconHtml(s.icon || "bi-folder2") + '<span class="lt-nm">' + esc(s.label) + "</span>";
+          se.innerHTML = menuIconHtml(s.icon || "bi-folder2") + '<span class="lt-nm">' + esc(s.label) + "</span>" +
+            (s.sc ? '<span class="sc">' + s.sc + "</span>" : "");
           if (s.act && !s.disabled) se.onclick = (ev) => { ev.stopPropagation(); closeDrop(); s.act(); };
           sub.appendChild(se);
         });

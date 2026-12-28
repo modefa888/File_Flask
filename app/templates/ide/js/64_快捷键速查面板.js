@@ -6,7 +6,8 @@
     const GROUPS = [
         { name: '文件与标签', test: id => /save|new|close|tab|wrap|font|sel-match/.test(id) },
         { name: '查找与替换', test: id => /find|replace|search/.test(id) },
-        { name: '导航与视图', test: id => /goto|side|bottom|back|fwd|split|output|settings/.test(id) },
+        { name: '编辑增强', test: id => /comment|move-|dup-line|del-line|sel-all-occ/.test(id) },
+        { name: '导航与视图', test: id => /goto|side|bottom|back|fwd|split|output|settings|jump-bracket|doc-start|doc-end/.test(id) },
         { name: '运行与调试', test: id => /run|debug|gen-commit/.test(id) },
         { name: '面板与对话', test: id => /cmd|term|md-|inline-chat/.test(id) },
     ];

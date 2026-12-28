@@ -19,6 +19,12 @@
   #searchPanel.mode-name #grepWord,
   #searchPanel.mode-name #grepRegex,
   #searchPanel.mode-name .s-replace-row { display: none; }
+  /* 搜索 / 替换输入框聚焦：呼吸流光兜底规则（ID 权重，确保一定生效） */
+  #searchPanel input:focus {
+    outline: none; border-color: var(--sp-focus);
+    box-shadow: 0 0 0 2px var(--sp-focus-ring);
+    animation: sp-focus-glow 3s ease-in-out infinite;
+  }
   .s-tools { display: flex; gap: 6px; padding: 8px 2px 0; }
   .s-opt {
     background: #3a3d41; border: 1px solid transparent; color: #b0b0b0; cursor: pointer;

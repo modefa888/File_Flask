@@ -107,8 +107,13 @@
   .tree-children { display: none; }
   .tree-children.open { display: block; }
 
-  /* 侧边搜索/占位面板 */
-  .side-panel { flex: 1; overflow: auto; padding: 10px 12px; display: none; }
+  /* 侧边搜索/占位面板
+     侧栏文本输入框统一聚焦配色 + 呼吸流光动画，浅色主题只需覆盖这两个变量 */
+  .side-panel {
+    flex: 1; overflow: auto; padding: 10px 12px; display: none;
+    --sp-focus: #007fd4;
+    --sp-focus-ring: rgba(0, 127, 212, .22);
+  }
   /* 窄侧栏防护：按钮/标题文字不竖排换行，超出省略 */
   .side-panel button, .side-panel .s-mode, .side-panel .s-opt { white-space: nowrap; }
   .side-panel .g-btn.block, .side-panel .ri-name, .side-panel .run-exe {
@@ -129,6 +134,60 @@
   /* 只作用于文本输入框：否则复选框 / 单选框也会被撑成整行宽 */
   .side-panel input:not([type="checkbox"]):not([type="radio"]) {
     width: 100%; background: #3c3c3c; border: 1px solid #3c3c3c; color: #fff; padding: 5px 8px; border-radius: 3px; font-size: 12px;
+    transition: border-color .12s, box-shadow .12s;
+  }
+  /* 侧栏文本输入框聚焦：细蓝描边 + 呼吸流光，替换浏览器默认粗黑 outline。
+     选择器保持简单（:not 内不放后代组合器），保证各浏览器内核都能解析。 */
+  .side-panel input:not([type="checkbox"]):not([type="radio"]):focus { outline: none; }
+  .side-panel input:not([type="checkbox"]):not([type="radio"])
+    :not(.bad):not(.invalid):not(.api-url-invalid):focus {
+    outline: none; border-color: var(--sp-focus);
+    box-shadow: 0 0 0 2px var(--sp-focus-ring);
+    animation: sp-focus-glow 3s ease-in-out infinite;
+  }
+  /* 关键帧写死色值，避免个别内核在 @keyframes 中不解析 var() 导致动画失效 */
+  @keyframes sp-focus-glow {
+    0%, 100% {
+      border-color: #007fd4;
+      box-shadow: 0 0 0 2px rgba(0, 127, 212, .22);
+    }
+    35% {
+      border-color: #4fc3ff;
+      box-shadow: 0 0 0 3px rgba(79, 195, 255, .34), 0 0 12px 0 rgba(0, 127, 212, .22);
+    }
+    70% {
+      border-color: #7aa2ff;
+      box-shadow: 0 0 0 2px rgba(79, 195, 255, .34), 0 0 8px 0 rgba(0, 127, 212, .22);
+    }
+  }
+  @keyframes sp-focus-glow-light {
+    0%, 100% {
+      border-color: #005fb8;
+      box-shadow: 0 0 0 2px rgba(0, 95, 184, .14);
+    }
+    35% {
+      border-color: #2f8fe0;
+      box-shadow: 0 0 0 3px rgba(47, 143, 224, .24), 0 0 12px 0 rgba(0, 95, 184, .14);
+    }
+    70% {
+      border-color: #5aa7f0;
+      box-shadow: 0 0 0 2px rgba(47, 143, 224, .24), 0 0 8px 0 rgba(0, 95, 184, .14);
+    }
+  }
+  /* 由外层容器 :focus-within 统一描边的无边框输入框：撤销自身光晕，避免双层 */
+  .dlc-search input:focus, .dbc-side-find input:focus, .ev-filter input:focus,
+  .sheetv-findwrap input:focus, .ai-textbox input:focus, .bg-url input:focus,
+  .app-num input:focus {
+    box-shadow: none !important; animation: none !important;
+  }
+  /* 尊重系统「减少动态效果」：只保留静态蓝边与光晕 */
+  @media (prefers-reduced-motion: reduce) {
+    .side-panel input:not([type="checkbox"]):not([type="radio"])
+      :not(.bad):not(.invalid):not(.api-url-invalid):focus {
+      animation: none;
+      border-color: var(--sp-focus);
+      box-shadow: 0 0 0 2px var(--sp-focus-ring);
+    }
   }
   .side-panel .ph { color: #777; font-size: 12px; padding: 14px 0; }
 

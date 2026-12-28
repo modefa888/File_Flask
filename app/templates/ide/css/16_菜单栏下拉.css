@@ -21,6 +21,7 @@
   .ctx-menu .menu-sub .mi { padding: 6px 12px; }
   .ctx-menu .menu-sub .mi .lt-nm {
     font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 11px;
+    flex: 1; min-width: 0;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   /* 子菜单里的 Seti 图标：去掉为行内文件名设计的下沉偏移，避免在 flex 居中行里偏下 */

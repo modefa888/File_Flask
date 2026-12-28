@@ -21,9 +21,35 @@
     { name: '切换浅色 / 深色主题', icon: 'bi-sun', run: () => { const b = $('tbTheme'); if (b) b.click(); } },
     { name: '打开设置', icon: 'bi-gear', run: () => { const b = $('actSettings'); if (b) b.click(); } },
     // refreshTree 在大 IIFE 内，命令面板加载于 16_ 之后拿不到；改为点击资源管理器里的刷新按钮
-    { name: '刷新文件树', icon: 'bi-arrow-clockwise', run: () => { const b = $('sideRefresh'); if (b) b.click(); else alert('请先打开资源管理器'); } },
-    { name: '打开命令面板帮助', icon: 'bi-question-circle', run: () => alert('输入关键字过滤，↑↓ 选择，Enter 执行，Esc 关闭。') },
+    { name: '刷新文件树', icon: 'bi-arrow-clockwise', run: () => {
+      const b = $('sideRefresh');
+      if (b) b.click();
+      else if (typeof window.uiAlert === 'function') window.uiAlert('提示', '请先打开资源管理器');
+      else window.alert('请先打开资源管理器');
+    } },
+    { name: '打开命令面板帮助', icon: 'bi-question-circle', run: () => {
+      const msg = '输入关键字过滤，↑↓ 选择，Enter 执行，Esc 关闭。';
+      if (typeof window.uiAlert === 'function') window.uiAlert('命令面板帮助', msg);
+      else window.alert(msg);
+    } },
   ];
+
+  /* 图标语义配色：与菜单栏 02_ 里的 MENU_ICON_TONE / 16_ 的 mi-ic-* 保持一致 */
+  const ICON_TONE = {
+    'bi-files': 'task', 'bi-folder2-open': 'env', 'bi-search': 'param',
+    'bi-git': 'run', 'bi-bug': 'debug', 'bi-play-btn': 'task',
+    'bi-cpu': 'env', 'bi-send': 'bg', 'bi-alarm': 'clean',
+    'bi-database': 'bg', 'bi-hdd-network': 'param', 'bi-shield-shaded': 'run',
+    'bi-broadcast-pin': 'bg', 'bi-cloud-arrow-down': 'param',
+    'bi-globe2': 'bg', 'bi-puzzle': 'debug',
+    'bi-sun': 'env', 'bi-gear': 'muted', 'bi-arrow-clockwise': 'param',
+    'bi-question-circle': 'muted', 'bi-terminal': 'bg',
+  };
+  function iconHtml(icon) {
+    const name = icon || 'bi-terminal';
+    const tone = ICON_TONE[name];
+    return '<i class="bi ' + esc(name) + (tone ? ' mi-ic-' + tone : '') + '"></i>';
+  }
 
   let items = [], active = 0, mask, input, list;
   function build() {
@@ -63,7 +89,7 @@
     if (active < 0) active = items.length - 1;
     list.innerHTML = items.length ? items.map((x, i) =>
       '<div class="cmdk-item' + (i === active ? ' active' : '') + '" data-idx="' + i + '">' +
-      '<i class="bi ' + esc(x.icon || 'bi-terminal') + '"></i><span>' + esc(x.name) + '</span></div>'
+      iconHtml(x.icon) + '<span>' + esc(x.name) + '</span></div>'
     ).join('') : '<div class="cmdk-empty">没有匹配的命令</div>';
     $('cmdkHint').textContent = '共 ' + items.length + ' 项';
     const cur = list.querySelector('.cmdk-item.active');
@@ -74,13 +100,24 @@
     setTimeout(() => { input.focus(); input.select(); }, 0);
   }
   function close() { if (mask) mask.hidden = true; }
-  function run(i) { const x = items[i]; close(); if (x && typeof x.run === 'function') { try { x.run(); } catch (e) { console.error(e); } } }
+  window.__cmdkOpen = open;     // 供「查看 / 帮助」菜单直接调起
+  function run(i) {
+    const x = items[i];
+    if (x && typeof x.run === 'function') { try { x.run(); } catch (e) { console.error(e); } }
+    // 命令若弹出了自定义悬浮框（如「打开命令面板帮助」/ 提示），保留命令面板不自动关闭；
+    // 只有执行的是打开面板、切主题等无需继续停留在命令面板的命令时才收起它。
+    const ov = $('modalOverlay');
+    if (!(ov && ov.classList.contains('show'))) close();
+  }
 
   document.addEventListener('keydown', e => {
     if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'p') {
       e.preventDefault(); open(); return;
     }
     if (!mask || mask.hidden) return;
+    // 自定义悬浮框打开时让它独占 Esc / Enter / ↑↓，避免同时操作命令面板
+    const ov = $('modalOverlay');
+    if (ov && ov.classList.contains('show')) return;
     if (e.key === 'Escape') { e.preventDefault(); close(); }
     else if (e.key === 'ArrowDown') { e.preventDefault(); active++; render(); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); active--; render(); }

@@ -81,6 +81,7 @@ def create_app(test_config=None) -> Flask:
     _init_index_engine()
     _init_cron_engine(app)
     _init_v2ray_traffic(app)
+    _init_tgbot_engine(app)
     _sync_api_registry(app)
     warmup_templates(app)
 
@@ -137,6 +138,7 @@ def _register_blueprints(app: Flask) -> None:
     from .routes.ide.traecn import bp as traecn_bp
     from .routes.ide.codearts import bp as codearts_bp
     from .routes.ide.tunnel import bp as tunnel_bp
+    from .routes.ide.tgbot import bp as tgbot_bp
     from .routes.adm.admin import bp as adm_bp
     from .routes.adm.update import bp as update_bp
     from .routes.adm.datasource import bp as datasource_bp
@@ -148,7 +150,7 @@ def _register_blueprints(app: Flask) -> None:
                agent_bp, chat_history_bp, pip_bp, npm_bp,
                plugins_bp, dbconn_bp, httpreq_bp, cron_bp, sshconn_bp, sshfile_bp, hints_bp, collab_bp,
                v2ray_bp, iptv_bp, downloads_bp, scraper_bp, wallpaper_bp, workbuddy_bp, traecn_bp,
-               codearts_bp, tunnel_bp,
+               codearts_bp, tunnel_bp, tgbot_bp,
                adm_bp, update_bp, datasource_bp):
         app.register_blueprint(bp)
 
@@ -436,6 +438,18 @@ def _init_v2ray_traffic(app=None) -> None:
         v2raymgr.ensure_speedtest_thread()      # 定时测速线程（关闭状态时空转等待）
     except Exception as e:                      # noqa: BLE001
         _log.warning("流量统计采样线程启动失败，继续启动: %s", e)
+
+
+def _init_tgbot_engine(app=None) -> None:
+    """唤醒所有已启用 TG Bot 的 getUpdates 轮询线程（幂等；debug reloader 父进程跳过）。"""
+    import os as _os
+    if app is not None and getattr(app, "debug", False) and _os.environ.get("WERKZEUG_RUN_MAIN") != "true":
+        return
+    try:
+        from .services.ide import tgbot
+        tgbot.start_all()
+    except Exception as e:                      # noqa: BLE001
+        _log.warning("TG Bot 轮询启动失败，继续启动: %s", e)
 
 
 def _init_index_engine() -> None:

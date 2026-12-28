@@ -178,7 +178,7 @@
 const ACT_SHORT = { explorer: "资源管理器", search: "搜索", git: "源代码管理", run: "运行和调试",
   ext: "扩展", runner: "后台任务", cron: "定时任务", env: "运行环境", api: "API 调试",
   scraper: "数据采集", dbconn: "数据库", sshconn: "SSH 连接", v2ray: "V2Ray 代理",
-  tunnel: "内网穿透", fm: "文件夹管理器", downloads: "下载中心", tools: "联网搜索" };
+  tunnel: "内网穿透", tgbot: "TG Bot 机器人", fm: "文件夹管理器", downloads: "下载中心", tools: "联网搜索" };
 // 默认顺序（与 partials/body.html 的书写顺序一致）：按五类分组
 // ① 编辑器核心 → ② 任务与自动化 → ③ 开发辅助工具 → ④ 连接与网络 → ⑤ 文件与资源
 // 「恢复默认顺序」即回到这里，而不是回到「当前看到的顺序」
@@ -186,12 +186,12 @@ const ACT_DEFAULT_ORDER = [
   "explorer", "search", "git", "run", "ext",           // ① 编辑器核心
   "runner", "cron",                                    // ② 任务与自动化
   "env", "api", "scraper",                             // ③ 开发辅助工具
-  "dbconn", "sshconn", "v2ray", "tunnel",              // ④ 连接与网络
+  "dbconn", "sshconn", "v2ray", "tunnel", "tgbot",     // ④ 连接与网络（含 TG Bot 机器人）
   "fm", "downloads", "tools"                           // ⑤ 文件与资源（含联网搜索）
 ];
 // 默认顺序方案版本：升级分类排序后，旧版用户已保存的 actOrder 不再适用，
 // 需要忽略它、改用新的 ACT_DEFAULT_ORDER；用户之后重新拖动排序会写入当前版本号。
-const ACT_ORDER_VER = "v3-tools";
+const ACT_ORDER_VER = "v4-tgbot";
 function actOrderVer() { return ideSettingGet("actOrderVer", ""); }
 function actOrderSaved() {
   const v = ideSettingGet("actOrder", []);

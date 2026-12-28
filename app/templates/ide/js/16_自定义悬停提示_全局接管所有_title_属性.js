@@ -59,7 +59,8 @@
     // 记录指针位置：显示中跟着走，避免气泡停在原地、离鼠标很远
     document.addEventListener("mousemove", (e) => {
       mx = e.clientX; my = e.clientY; hasMouse = true;
-      if (cur && tip.classList.contains("show")) place(cur);
+      if (cur && !cur.isConnected) hide();     // 目标被 DOM 重建移除时立刻收起，不做无效跟随/重排
+      else if (cur && tip.classList.contains("show")) place(cur);
     }, true);
     document.addEventListener("mouseover", (e) => {
       const el = e.target && e.target.closest ? e.target.closest("[title]") : null;
@@ -80,6 +81,7 @@
     // 目标元素被移除（树刷新/标签重建等）时浏览器不会派发 mouseout，气泡会残留；
     // 定期检查，元素已不在文档中就收起
     setInterval(() => { if (cur && !cur.isConnected) hide(); }, 300);
+    window.hideIdeTip = hide;   // 供动态重建 DOM 的模块主动收起提示
   })();
 
   /* 启动顺序优化：文件树不等「最近目录 / 文件说明」两个接口。

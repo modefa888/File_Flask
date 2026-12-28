@@ -1,17 +1,77 @@
 (function () {
   "use strict";
+  /* ---------- 统一中文错误文案 ----------
+     浏览器原生 fetch 异常、HTTP 状态码、Python 异常等英文技术信息一律转换为
+     自定义中文提示；已是中文的后端自定义错误原样保留。 */
+  (function () {
+    if (window.__ideErrZhInstalled) return;
+    window.__ideErrZhInstalled = true;
+    const HTTP_ZH = {
+      400: "请求参数有误，请检查填写内容后重试",
+      401: "登录状态已失效或没有访问权限，请重新登录",
+      403: "没有访问权限，请联系管理员",
+      404: "找不到对应的资源或接口，请稍后重试",
+      405: "当前操作不被服务支持",
+      408: "请求超时，请稍后重试",
+      413: "内容过大，请精简后重试",
+      429: "请求过于频繁，请稍后再试",
+      500: "服务处理出错，请稍后重试",
+      502: "服务暂时不可用，请稍后重试",
+      503: "服务正在维护或繁忙，请稍后重试",
+      504: "服务响应超时，请稍后重试"
+    };
+    function ideHttpErr(status, fallback) {
+      return HTTP_ZH[Number(status)] || fallback || "服务请求失败，请稍后重试";
+    }
+    function ideErrText(raw, fallback) {
+      const dft = fallback || "操作失败，请稍后重试";
+      let s = "";
+      try { s = String(raw == null ? "" : (raw.message || raw.error || raw)); }
+      catch (_) { s = ""; }
+      s = String(s || "").trim();
+      if (!s) return dft;
+      const enErr = /Failed to fetch|NetworkError|Load failed|Connection refused|ECONN|ERR_|TypeError|ReferenceError|SyntaxError|AbortError|Unexpected|Internal Server Error|Bad Gateway/i;
+      // 后端已给出的自定义中文错误直接展示
+      if (/[\u4e00-\u9fa5]/.test(s) && !enErr.test(s)) return s;
+      if (/Failed to fetch|NetworkError|Load failed|Connection refused|ECONN|ERR_CONNECTION|ERR_NAME_NOT_RESOLVED|ERR_NETWORK|ERR_PROXY|ERR_EMPTY_RESPONSE/i.test(s)) {
+        return "无法连接到服务，请检查网络或确认服务已启动后重试";
+      }
+      if (/AbortError|aborted/i.test(s)) return "操作已取消";
+      if (/timed?\s*out|Timeout/i.test(s)) return "请求超时，请稍后重试";
+      if (/SSL|certificate|CERT_/i.test(s)) return "安全证书校验失败，请检查代理或网络设置";
+      if (/Unexpected token|JSON|SyntaxError|parse error/i.test(s)) return "服务返回的数据格式异常，请稍后重试";
+      const m = s.match(/\b(4\d{2}|5\d{2})\b/);
+      if (m && HTTP_ZH[m[1]]) return HTTP_ZH[m[1]];
+      return dft;
+    }
+    window.ideHttpErr = ideHttpErr;
+    window.ideErrText = ideErrText;
+  })();
+
   /* 单设备登录：账号在其它设备登录后，本页后续接口会返回 401 + kicked，
-     统一跳回登录页并说明原因（IDE 各模块的轮询请求很多，不接管就会满屏 401）。 */
+     统一跳回登录页并说明原因（IDE 各模块的轮询请求很多，不接管就会满屏 401）。
+     同时把所有 /api/ 请求的网络层英文异常统一替换为自定义中文提示。 */
   (function () {
     if (window.__kickedGuardInstalled || typeof window.fetch !== "function") return;
     window.__kickedGuardInstalled = true;
     const _fetch = window.fetch;
     window.fetch = function (input, init) {
-      const p = _fetch.apply(this, arguments);
+      let p = _fetch.apply(this, arguments);
+      let isApi = false;
       try {
         const url = typeof input === "string" ? input : ((input && input.url) || "");
-        if (url.indexOf("/api/") < 0) return p;
+        isApi = url.indexOf("/api/") >= 0;
       } catch (e) { return p; }
+      if (!isApi) return p;
+      p = p.catch(function (e) {
+        if (e && (e.name === "AbortError" || /abort/i.test(String(e.message || "")))) throw e;
+        try {
+          if (e && typeof e === "object" && "message" in e) {
+            e.message = window.ideErrText(e, "无法连接到服务，请检查网络或确认服务已启动后重试");
+          }
+        } catch (_) {}
+        throw e;
+      });
       p.then(res => {
         if (!res || res.status !== 401) return;
         res.clone().json().then(d => {
@@ -585,6 +645,11 @@
         // 数据采集工作台（虚拟路径 \u0000scraper）：直接重开；选择器草稿由模块自己的 localStorage 恢复
         if (t.path === "\u0000scraper") {
           try { if (typeof window.openScraperWorkbench === "function") window.openScraperWorkbench(); } catch (e) {}
+          continue;
+        }
+        // TG Bot 可视化编排工作台（虚拟路径 \u0000tgbot）：直接重开；上次选中的 Bot 由模块自己恢复
+        if (t.path === "\u0000tgbot") {
+          try { if (typeof window.openTgBotWorkbench === "function") window.openTgBotWorkbench(); } catch (e) {}
           continue;
         }
         // 内网穿透网页面板（虚拟路径 \u0000tunnel:web）：按快照里的网址重开

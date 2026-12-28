@@ -36,6 +36,7 @@
   --ide-c-tunnel: #fb7185;    --ide-h-tunnel: #ffa3ad;      /* 内网穿透：玫瑰红 */
   --ide-c-ext: #e879f9;       --ide-h-ext: #f5a8ff;        /* 扩展 / 插件视图：品红 */
   --ide-c-tools: #4cc9f0;     --ide-h-tools: #8bdbf7;      /* 联网搜索（地球）：海蓝 */
+  --ide-c-tgbot: #52b6ff;     --ide-h-tgbot: #9ad8ff;      /* TG Bot 机器人：Telegram 蓝 */
   --ide-c-proc: #7ee787;      --ide-h-proc: #b3ffbe;       /* 进程资源管理器：薄荷绿 */
   --ide-c-settings: #a9b4c2;  --ide-h-settings: #cfd8e3;   /* 设置：钢灰 */
 }
@@ -59,6 +60,7 @@ html.theme-light {
   --ide-c-tunnel: #be123c;    --ide-h-tunnel: #9f1239;
   --ide-c-ext: #a21caf;       --ide-h-ext: #86198f;
   --ide-c-tools: #0369a1;     --ide-h-tools: #075985;      /* 联网搜索（地球）：海蓝 */
+  --ide-c-tgbot: #0b7fd4;     --ide-h-tgbot: #075fa3;      /* TG Bot 机器人：Telegram 蓝 */
   --ide-c-proc: #16a34a;      --ide-h-proc: #15803d;
   --ide-c-settings: #5b6672;  --ide-h-settings: #383f47;
 }
@@ -86,6 +88,7 @@ html.theme-light {
 .activitybar .act[data-panel="tunnel"]    { --act-c: var(--ide-c-tunnel);    --act-h: var(--ide-h-tunnel); }
 .activitybar .act[data-panel="ext"]       { --act-c: var(--ide-c-ext);       --act-h: var(--ide-h-ext); }
 .activitybar .act[data-panel="tools"]     { --act-c: var(--ide-c-tools);     --act-h: var(--ide-h-tools); }
+.activitybar .act[data-panel="tgbot"]     { --act-c: var(--ide-c-tgbot);    --act-h: var(--ide-h-tgbot); }
 /* 底部两个图标没有 data-panel（不参与排序 / 启停），用 id 定位 */
 .activitybar #actProc     { --act-c: var(--ide-c-proc);     --act-h: var(--ide-h-proc); }
 .activitybar #actSettings { --act-c: var(--ide-c-settings); --act-h: var(--ide-h-settings); }

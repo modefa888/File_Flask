@@ -961,6 +961,55 @@ CREATE TABLE IF NOT EXISTS video_traffic_stats (
     updated_at  REAL NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_video_traffic_last ON video_traffic_stats(last_at DESC);
+-- TG Bot 模块：一个 bot 一条记录，token 落库前用 secret.encrypt 加密，graph 存可视化节点/连线 JSON。
+-- bot_type: command / keyboard / echo / ai / notify / flow；update_offset 用于 getUpdates 断点续拉。
+CREATE TABLE IF NOT EXISTS tgbot_bots (
+    id            TEXT PRIMARY KEY,
+    name          TEXT NOT NULL DEFAULT '',
+    bot_type      TEXT NOT NULL DEFAULT 'flow',
+    token         TEXT NOT NULL DEFAULT '',
+    api_base      TEXT NOT NULL DEFAULT 'https://api.telegram.org',
+    proxy         TEXT NOT NULL DEFAULT '',
+    description   TEXT NOT NULL DEFAULT '',
+    enabled       INTEGER NOT NULL DEFAULT 0,
+    graph         TEXT NOT NULL DEFAULT '{"nodes":[],"edges":[]}',
+    update_offset INTEGER NOT NULL DEFAULT 0,
+    status        TEXT NOT NULL DEFAULT '',
+    last_error    TEXT NOT NULL DEFAULT '',
+    msg_count     INTEGER NOT NULL DEFAULT 0,
+    created_at    REAL NOT NULL DEFAULT 0,
+    updated_at    REAL NOT NULL DEFAULT 0,
+    last_run_at   REAL NOT NULL DEFAULT 0
+);
+-- TG Bot 运行日志： inbound / outbound / error / webhook 等，保留每 bot 最近若干条。
+CREATE TABLE IF NOT EXISTS tgbot_logs (
+    id         TEXT PRIMARY KEY,
+    bot_id     TEXT NOT NULL,
+    bot_name   TEXT NOT NULL DEFAULT '',
+    direction  TEXT NOT NULL DEFAULT 'info',
+    chat_id    TEXT NOT NULL DEFAULT '',
+    text       TEXT NOT NULL DEFAULT '',
+    detail     TEXT NOT NULL DEFAULT '',
+    created_at REAL NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_tgbot_logs_bot_time ON tgbot_logs(bot_id, created_at DESC);
+-- TG Bot 节点「保存」类卡片落库记录：保存用户消息 / 自定义信息 / 写入数据库的结果留痕。
+-- kind: user_message / custom / database；extra 存媒体、命令、字段映射等 JSON 元数据。
+CREATE TABLE IF NOT EXISTS tgbot_saved (
+    id         TEXT PRIMARY KEY,
+    bot_id     TEXT NOT NULL DEFAULT '',
+    bot_name   TEXT NOT NULL DEFAULT '',
+    kind       TEXT NOT NULL DEFAULT 'custom',
+    tag        TEXT NOT NULL DEFAULT '',
+    chat_id    TEXT NOT NULL DEFAULT '',
+    first_name TEXT NOT NULL DEFAULT '',
+    username   TEXT NOT NULL DEFAULT '',
+    content    TEXT NOT NULL DEFAULT '',
+    extra      TEXT NOT NULL DEFAULT '',
+    target     TEXT NOT NULL DEFAULT '',
+    created_at REAL NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_tgbot_saved_bot_time ON tgbot_saved(bot_id, created_at DESC);
 """
 
 

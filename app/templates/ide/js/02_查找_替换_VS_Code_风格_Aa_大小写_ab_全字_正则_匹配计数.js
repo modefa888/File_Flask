@@ -1942,6 +1942,7 @@
     if (name === "fm" && typeof fmLoadRemoteList === "function") fmLoadRemoteList();
     if (name === "v2ray" && typeof window.v2rayLoad === "function") window.v2rayLoad();
     if (name === "tools" && typeof window.toolsLoad === "function") window.toolsLoad();
+    if (name === "tgbot" && typeof window.tgbSideRefresh === "function") window.tgbSideRefresh();
   }
   // 导出给 IIFE 关闭后才加载的模块（65_ 全局命令面板）复用，避免重复维护一份面板注册表
   window.showPanel = showPanel;

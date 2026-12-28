@@ -88,6 +88,18 @@ _LOCK = threading.RLock()
 _RUNS = {}                   # run_id -> run dict
 _CURRENT = {"id": ""}
 
+# 自动检查更新（页面打开时触发）：结果缓存一段时间，避免每次打开页面都请求 GitHub。
+_AUTO_TTL = 1800             # 检测结果有效时间（秒）：30 分钟内复用缓存，最多 30 分钟检测一次
+_AUTO_MIN_GAP = 45           # 两次检测之间的最短间隔（秒，防止失败时频繁重试）
+_AUTO_LOCK = threading.Lock()
+_AUTO = {
+    "result": None,          # 精简后的检测结果
+    "checked_at": 0.0,       # 最近一次检测完成时间
+    "last_attempt": 0.0,     # 最近一次发起检测的时间
+    "checking": False,       # 后台检测线程是否在运行
+    "gen": 0,                # 失效代次：配置变更 / 更新完成后丢弃旧检测线程的结果
+}
+
 
 # ============================================================================ 配置
 def _raw_config():
@@ -171,6 +183,7 @@ def save_config(patch):
     _log.info("在线更新配置已保存：repo=%s branch=%s method=%s restart=%s",
               cfg["repo"] or "(跟随 origin)", cfg["branch"] or "(当前分支)",
               cfg["method"], cfg["restart_mode"])
+    invalidate_auto_check()
     return ""
 
 
@@ -747,6 +760,8 @@ def _finish(run, status, message="", error=""):
         if status == "done":
             run["progress"] = 100
     _save_last(run)
+    if status in ("done", "error"):
+        invalidate_auto_check()
 
 
 def _save_last(run):
@@ -1932,6 +1947,137 @@ def probe(patch=None):
     if rc != 0:
         out["git"]["error"] = (stderr or stdout).strip()[:300] or "未知错误"
     return out
+
+
+# ============================================================================ 自动检查更新
+def invalidate_auto_check():
+    """让缓存的自动检测结果失效：下次页面打开时立即重新检测。"""
+    with _AUTO_LOCK:
+        _AUTO["result"] = None
+        _AUTO["checked_at"] = 0.0
+        _AUTO["last_attempt"] = 0.0
+        _AUTO["gen"] = int(_AUTO.get("gen") or 0) + 1
+
+
+def _compact_auto_result(res):
+    """裁剪 check_update 的返回，只保留弹窗展示需要的字段（不含配置 / 令牌）。"""
+    res = res if isinstance(res, dict) else {}
+    local = res.get("local") or {}
+    remote = res.get("remote") or {}
+    commits = []
+    for item in (res.get("commits") or [])[:30]:
+        if not isinstance(item, dict):
+            continue
+        commits.append({
+            "sha": item.get("sha") or "",
+            "short": item.get("short") or (item.get("sha") or "")[:7],
+            "author": item.get("author") or "",
+            "date": item.get("date") or "",
+            "message": item.get("message") or "",
+            "url": item.get("url") or "",
+        })
+    remote_sha = res.get("remote_sha") or ""
+    return {
+        "ok": bool(res.get("ok")),
+        "checked_at": res.get("checked_at") or _now(),
+        "repo": res.get("repo") or "",
+        "repo_web": res.get("repo_web") or "",
+        "branch": res.get("branch") or "",
+        "local_sha": local.get("sha") or "",
+        "local_short": local.get("short") or "",
+        "local_branch": local.get("branch") or "",
+        "dirty": bool(local.get("dirty")),
+        "dirty_files": (local.get("dirty_files") or [])[:10],
+        "remote_sha": remote_sha,
+        "remote_short": remote.get("short") or remote_sha[:7],
+        "remote_message": remote.get("message") or "",
+        "update_available": bool(res.get("update_available")),
+        "ahead": int(res.get("ahead") or 0),
+        "behind": int(res.get("behind") or 0),
+        "status": res.get("status") or "",
+        "commits": commits,
+        "method": res.get("method") or "",
+        "hint": res.get("hint") or "",
+        "error": res.get("error") or "",
+    }
+
+
+def _auto_check_worker(gen=0):
+    try:
+        data = _compact_auto_result(check_update())
+        checked_at = data.get("checked_at") or _now()
+        with _AUTO_LOCK:
+            if int(_AUTO.get("gen") or 0) == gen:
+                _AUTO["result"] = data
+                _AUTO["checked_at"] = checked_at
+    except Exception as e:
+        _log.warning("自动检查更新失败: %s", e)
+        with _AUTO_LOCK:
+            if int(_AUTO.get("gen") or 0) == gen:
+                _AUTO["result"] = {
+                    "ok": False,
+                    "checked_at": _now(),
+                    "update_available": False,
+                    "ahead": 0,
+                    "behind": 0,
+                    "status": "",
+                    "commits": [],
+                    "hint": "",
+                    "error": "自动检查更新失败：%s" % e,
+                }
+                _AUTO["checked_at"] = _now()
+    finally:
+        with _AUTO_LOCK:
+            _AUTO["checking"] = False
+
+
+def auto_status(trigger=True, force=False):
+    """自动检测更新的状态查询：过期时在后台线程触发一次检测，立即返回缓存结果。
+
+    - 页面每次打开都会调用，结果缓存 `_AUTO_TTL`（1800 秒 = 30 分钟）；
+      即 30 分钟内无论打开多少次页面都复用同一份检测结果，超过 30 分钟后才重新检测。
+    - 检测中不会阻塞请求，前端通过 `checking` 字段继续轮询；
+    - 正在执行更新 / 重启 / 备份等任务时跳过检测，避免与任务争抢 git 工作区。
+    """
+    now = _now()
+    start = False
+    with _AUTO_LOCK:
+        result = dict(_AUTO["result"]) if isinstance(_AUTO["result"], dict) else None
+        checking = bool(_AUTO["checking"])
+        checked_at = float(_AUTO["checked_at"] or 0.0)
+        stale = result is None or (now - checked_at) >= _AUTO_TTL
+        gap_ok = force or (now - float(_AUTO["last_attempt"] or 0.0)) >= _AUTO_MIN_GAP
+        gen = int(_AUTO.get("gen") or 0)
+        if trigger and not checking and (force or stale) and gap_ok:
+            _AUTO["checking"] = True
+            _AUTO["last_attempt"] = now
+            checking = True
+            start = True
+        checked_at = float(_AUTO["checked_at"] or 0.0)
+
+    busy = has_running()
+    if start:
+        if busy:
+            with _AUTO_LOCK:
+                _AUTO["checking"] = False
+                _AUTO["last_attempt"] = 0.0
+            checking = False
+        else:
+            t = threading.Thread(target=_auto_check_worker, args=(gen,),
+                                 name="update-auto-check", daemon=True)
+            t.start()
+
+    cfg = _raw_config()
+    return {
+        "ok": True,
+        "checking": checking,
+        "checked_at": checked_at,
+        "can_update": True,
+        "hard_reset": bool(cfg.get("hard_reset")),
+        "has_running": busy,
+        "restart_mode": cfg.get("restart_mode") or "none",
+        "result": result,
+    }
 
 
 def state():

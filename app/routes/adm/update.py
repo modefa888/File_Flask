@@ -7,6 +7,7 @@ GET  /admin/update                 旧地址：重定向到后台管理的「在
 接口
 ----
 GET  /api/adm/update               页面初始化：配置（token 脱敏）+ 本地版本 + 上次结果 + 当前任务
+GET  /api/adm/update/auto          自动检测更新：任意后台页面打开时调用，过期时后台触发检测
 GET  /api/adm/update/history       更新历史（最新在前，?limit= 可限制条数）
 POST /api/adm/update/history/clear 清空更新历史
 POST /api/adm/update/check         检查远端是否有更新（?method=api|git 可临时覆盖配置）
@@ -73,6 +74,24 @@ def api_state():
     except Exception as e:
         _log.error("读取在线更新状态失败: %s", e)
         return _fail("读取更新状态失败：%s" % e, 500)
+
+
+@bp.route("/api/adm/update/auto")
+def api_auto():
+    """自动检测更新（页面打开时调用）：返回缓存结果，结果过期时在后台线程触发一次检测。
+
+    不阻塞页面加载：前端拿到的 `checking=true` 时继续轮询本接口，检测完成后即可拿到
+    `result`（含是否有更新、提交列表等）。仅管理员可用（与其他更新接口一致）。
+    """
+    try:
+        force = (request.args.get("force") or "") in ("1", "true", "yes")
+        data = updater.auto_status(trigger=True, force=force)
+        resp = jsonify(data)
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+    except Exception as e:
+        _log.error("自动检测更新失败: %s", e)
+        return _fail("自动检测更新失败：%s" % e, 500)
 
 
 @bp.route("/api/adm/update/history")

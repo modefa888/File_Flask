@@ -410,6 +410,9 @@ try { if (localStorage.getItem('ide.sidebar.collapsed') === '1') document.docume
 </script>
 {# 自定义下拉框：把 IDE 里剩下的原生 <select> 统一升级成自绘下拉（各模块自带的 *-sel-native 会跳过） #}
 <script src="/static/js/custom-select.js"></script>
+{# 任意后台页面打开时自动检测 GitHub 更新，有新版本弹出居中更新悬浮框 #}
+<link rel="stylesheet" href="/static/css/update-notify.css?v=1">
+<script src="/static/js/update-notify.js?v=1"></script>
 </body>
 </html>
 

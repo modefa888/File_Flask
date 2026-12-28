@@ -75,13 +75,13 @@
         return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
     }
 
+    /* 升级信息保存在数据库，每次打开网站都依据库里的结果弹出提示，不再按 SHA 屏蔽 */
     function getDismissed() {
-        try { return sessionStorage.getItem(DISMISS_KEY) || ''; } catch (e) { return ''; }
+        return '';
     }
 
     function setDismissed(sha) {
-        if (!sha) return;
-        try { sessionStorage.setItem(DISMISS_KEY, sha); } catch (e) { /* ignore */ }
+        /* 保留空实现：关闭弹窗时不再记住 SHA，下次请求仍会提示 */
     }
 
     function reqJson(url, opts) {
@@ -144,10 +144,23 @@
         }, ms);
     }
 
+    function showIfUpdate(data) {
+        var res = data && data.result;
+        if (!res || !res.ok || !res.update_available) return false;
+        var target = res.remote_sha || res.remote_short || '';
+        if (target && getDismissed() === target) return false;
+        showUpdate(res, data);
+        return true;
+    }
+
     function fetchAutoStatus() {
         if (S.modal || S.busy) return;
         reqJson(AUTO_URL + '?ts=' + Date.now()).then(function (data) {
             if (S.modal || S.busy) return;
+            /* 自动检查更新被关闭：不弹窗、不轮询，仍可在「在线更新」页手动检查 */
+            if (data && data.auto_enabled === false) return;
+            /* 数据库里已有「有更新」结果时，即使后台正在重新检测也立即弹窗，无需等待 */
+            if (showIfUpdate(data)) return;
             if (data && data.checking) {
                 S.autoTries++;
                 if (S.autoTries < MAX_AUTO_POLLS) scheduleAuto(2500);
@@ -158,17 +171,10 @@
                 if (S.autoTries < MAX_AUTO_POLLS) scheduleAuto(5000);
                 return;
             }
-            var res = data && data.result;
-            if (!res) {
+            if (!(data && data.result)) {
                 /* 后端因任务占用跳过了检测：稍后再试几次 */
                 S.autoTries++;
                 if (S.autoTries < 12) scheduleAuto(5000);
-                return;
-            }
-            if (res.ok && res.update_available) {
-                var target = res.remote_sha || res.remote_short || '';
-                if (target && getDismissed() === target) return;
-                showUpdate(res, data);
             }
         }).catch(function () {
             /* 未登录 / 无权限 / 网络失败：静默忽略，不影响页面本身 */

@@ -5,6 +5,24 @@
     /* ---------------- 所有模块：把每个后台功能作为独立卡片集中展示 ----------------
      * 分组与侧栏一致（复用下方 GROUPS）；点卡片即 ADM.render 跳转。
      * 注册在最前，导航与「功能搜索」会自动收录它。 */
+
+    /* 模块卡片图标语义配色：按功能指定色调，未列出的模块回退到所属分组色调 */
+    var AM_TONE = {
+        overview: 'blue', videoplay: 'rose', allmodules: 'indigo', logs: 'slate', history: 'violet',
+        users: 'green', register: 'teal', permissions: 'green', tokens: 'amber',
+        shares: 'indigo', hints: 'sky', pages: 'indigo', collablogs: 'teal',
+        cron: 'amber', runner: 'orange', notify: 'rose', webhooks: 'amber',
+        db: 'teal', ssh: 'slate', v2ray: 'green', downloads: 'sky',
+        aiusage: 'rose', aimodels: 'violet', websearch: 'cyan',
+        workbuddy: 'orange', traecn: 'amber', codearts: 'sky',
+        http: 'cyan', apis: 'violet', icons: 'indigo',
+        plugins: 'violet', datasource: 'cyan', config: 'slate', update: 'green'
+    };
+    var AM_GROUP_TONE = {
+        g_overview: 'blue', g_access: 'green', g_content: 'indigo', g_task: 'amber',
+        g_conn: 'teal', g_ai: 'rose', g_points: 'orange', g_dev: 'violet', g_sys: 'slate'
+    };
+
     ADM.modules.push({
         id: 'allmodules',
         name: '所有模块',
@@ -29,15 +47,16 @@
                         var hay = (m.name + ' ' + (m.subtitle || '') + ' ' + m.id).toLowerCase();
                         if (kw && hay.indexOf(kw) === -1) return;
                         count++; total++;
+                        var tone = AM_TONE[m.id] || AM_GROUP_TONE[g.id] || 'blue';
                         cards += '<div class="am-card" data-id="' + ADM.esc(m.id) + '" role="button" tabindex="0">' +
-                            '<div class="am-ic"><i class="bi ' + ADM.esc(m.icon || 'bi-grid') + '"></i></div>' +
+                            '<div class="am-ic am-t-' + tone + '"><i class="bi ' + ADM.esc(m.icon || 'bi-grid') + '"></i></div>' +
                             '<div class="am-body"><div class="am-name">' + ADM.esc(m.name) + '</div>' +
                             '<div class="am-sub">' + ADM.esc(m.subtitle || '') + '</div></div>' +
                             '<i class="bi bi-arrow-right am-go"></i></div>';
                     });
                     if (!count) return;
                     html += '<div class="am-group">' +
-                        '<div class="am-group-head"><i class="bi ' + ADM.esc(g.icon) + '"></i>' +
+                        '<div class="am-group-head am-t-' + (AM_GROUP_TONE[g.id] || 'blue') + '"><i class="bi ' + ADM.esc(g.icon) + '"></i>' +
                         '<span>' + ADM.esc(g.name) + '</span>' +
                         '<span class="am-group-count">' + count + ' 项</span></div>' +
                         '<div class="am-grid">' + cards + '</div></div>';

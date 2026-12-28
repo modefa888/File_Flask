@@ -64,6 +64,7 @@ _log = get_logger()
 _CFG_KEY = "update_cfg"
 _LAST_KEY = "update_last"
 _HIST_KEY = "update_history"
+_AUTO_KEY = "update_auto"       # 自动检测更新结果持久化（store.db，服务重启后仍可弹升级提示）
 _HIST_MAX = 80
 
 _DEFAULT_CFG = {
@@ -79,6 +80,7 @@ _DEFAULT_CFG = {
     "restart_mode": "exec",  # exec / exit / command / none
     "restart_cmd": "",       # restart_mode=command 时执行
     "hard_reset": False,     # 是否允许「强制覆盖本地改动」
+    "auto_check": True,      # 是否启用自动检查更新（关闭后不自动检测、不弹升级提示）
 }
 
 _MAX_RUNS = 10
@@ -99,6 +101,7 @@ _AUTO = {
     "checking": False,       # 后台检测线程是否在运行
     "gen": 0,                # 失效代次：配置变更 / 更新完成后丢弃旧检测线程的结果
 }
+_AUTO_LOADED = False          # 是否已从 store.db 恢复过自动检测结果
 
 
 # ============================================================================ 配置
@@ -166,6 +169,8 @@ def save_config(patch):
         cfg["backup_before_update"] = bool(patch.get("backup_before_update"))
     if "hard_reset" in patch:
         cfg["hard_reset"] = bool(patch.get("hard_reset"))
+    if "auto_check" in patch:
+        cfg["auto_check"] = bool(patch.get("auto_check"))
 
     if "token" in patch:
         token = str(patch.get("token") or "").strip()
@@ -1950,6 +1955,46 @@ def probe(patch=None):
 
 
 # ============================================================================ 自动检查更新
+def _load_auto_from_db():
+    """进程首次使用时从 store.db 恢复最近一次自动检测结果。
+
+    这样服务重启后无需等待新一轮检测，打开页面即可依据库里的结果弹出升级提示。
+    """
+    global _AUTO_LOADED
+    if _AUTO_LOADED:
+        return
+    _AUTO_LOADED = True
+    try:
+        raw = get_meta(_AUTO_KEY)
+        if not raw:
+            # 进程升级前已有内存结果但库里还没记录：补写一次，避免等待下一轮检测
+            with _AUTO_LOCK:
+                cached = _AUTO["result"]
+            if isinstance(cached, dict) and cached.get("checked_at"):
+                _save_auto_to_db(cached)
+            return
+        data = json.loads(raw)
+        if not isinstance(data, dict) or not data.get("checked_at"):
+            return
+        with _AUTO_LOCK:
+            if _AUTO["result"] is None:
+                _AUTO["result"] = data
+                try:
+                    _AUTO["checked_at"] = float(data.get("checked_at") or 0.0)
+                except (TypeError, ValueError):
+                    _AUTO["checked_at"] = 0.0
+    except Exception as e:
+        _log.warning("读取数据库中的自动检测结果失败: %s", e)
+
+
+def _save_auto_to_db(data):
+    """把精简后的自动检测结果写入 store.db，供服务重启后继续展示升级提示。"""
+    try:
+        set_meta(_AUTO_KEY, json.dumps(data, ensure_ascii=False))
+    except Exception as e:
+        _log.warning("保存自动检测结果到数据库失败: %s", e)
+
+
 def invalidate_auto_check():
     """让缓存的自动检测结果失效：下次页面打开时立即重新检测。"""
     with _AUTO_LOCK:
@@ -1957,6 +2002,10 @@ def invalidate_auto_check():
         _AUTO["checked_at"] = 0.0
         _AUTO["last_attempt"] = 0.0
         _AUTO["gen"] = int(_AUTO.get("gen") or 0) + 1
+    try:
+        set_meta(_AUTO_KEY, "")   # 同步清空库里的旧结果，避免重启后弹出已过期提示
+    except Exception as e:
+        _log.warning("清空数据库中的自动检测结果失败: %s", e)
 
 
 def _compact_auto_result(res):
@@ -2007,9 +2056,12 @@ def _auto_check_worker(gen=0):
         data = _compact_auto_result(check_update())
         checked_at = data.get("checked_at") or _now()
         with _AUTO_LOCK:
-            if int(_AUTO.get("gen") or 0) == gen:
+            fresh = int(_AUTO.get("gen") or 0) == gen
+            if fresh:
                 _AUTO["result"] = data
                 _AUTO["checked_at"] = checked_at
+        if fresh:
+            _save_auto_to_db(data)
     except Exception as e:
         _log.warning("自动检查更新失败: %s", e)
         with _AUTO_LOCK:
@@ -2034,11 +2086,15 @@ def _auto_check_worker(gen=0):
 def auto_status(trigger=True, force=False):
     """自动检测更新的状态查询：过期时在后台线程触发一次检测，立即返回缓存结果。
 
-    - 页面每次打开都会调用，结果缓存 `_AUTO_TTL`（1800 秒 = 30 分钟）；
-      即 30 分钟内无论打开多少次页面都复用同一份检测结果，超过 30 分钟后才重新检测。
+    - 页面每次打开都会调用，结果缓存 `_AUTO_TTL`（1800 秒 = 30 分钟）并持久化到
+      store.db；进程重启后先从数据库恢复上次结果，打开页面即可弹出升级提示，
+      超过 30 分钟后才重新检测。
     - 检测中不会阻塞请求，前端通过 `checking` 字段继续轮询；
     - 正在执行更新 / 重启 / 备份等任务时跳过检测，避免与任务争抢 git 工作区。
     """
+    cfg = _raw_config()
+    auto_enabled = bool(cfg.get("auto_check", True))
+    _load_auto_from_db()
     now = _now()
     start = False
     with _AUTO_LOCK:
@@ -2048,7 +2104,7 @@ def auto_status(trigger=True, force=False):
         stale = result is None or (now - checked_at) >= _AUTO_TTL
         gap_ok = force or (now - float(_AUTO["last_attempt"] or 0.0)) >= _AUTO_MIN_GAP
         gen = int(_AUTO.get("gen") or 0)
-        if trigger and not checking and (force or stale) and gap_ok:
+        if auto_enabled and trigger and not checking and (force or stale) and gap_ok:
             _AUTO["checking"] = True
             _AUTO["last_attempt"] = now
             checking = True
@@ -2067,16 +2123,16 @@ def auto_status(trigger=True, force=False):
                                  name="update-auto-check", daemon=True)
             t.start()
 
-    cfg = _raw_config()
     return {
         "ok": True,
+        "auto_enabled": auto_enabled,
         "checking": checking,
         "checked_at": checked_at,
         "can_update": True,
         "hard_reset": bool(cfg.get("hard_reset")),
         "has_running": busy,
         "restart_mode": cfg.get("restart_mode") or "none",
-        "result": result,
+        "result": result if auto_enabled else None,
     }
 
 

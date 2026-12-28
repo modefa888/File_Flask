@@ -118,6 +118,47 @@
     width: 100%;
 }
 
+/* 「自动检查更新」开关：启用为绿色，停用为灰色 */
+.adm-btn.auto-on {
+    background: rgba(52, 211, 153, .14);
+    border-color: rgba(52, 211, 153, .42);
+    color: #6ee7b7;
+}
+
+.adm-btn.auto-on:hover {
+    background: rgba(52, 211, 153, .24);
+    border-color: rgba(52, 211, 153, .65);
+}
+
+.adm-btn.auto-off {
+    background: rgba(148, 163, 184, .10);
+    border-color: rgba(148, 163, 184, .28);
+    color: var(--adm-text-mute);
+}
+
+.adm-btn.auto-off:hover {
+    background: rgba(148, 163, 184, .20);
+    border-color: rgba(148, 163, 184, .45);
+    color: var(--adm-text);
+}
+
+html[data-theme="light"] .adm-btn.auto-on {
+    background: rgba(5, 150, 105, .10);
+    border-color: rgba(5, 150, 105, .35);
+    color: #047857;
+}
+
+html[data-theme="light"] .adm-btn.auto-on:hover {
+    background: rgba(5, 150, 105, .18);
+    border-color: rgba(5, 150, 105, .55);
+}
+
+html[data-theme="light"] .adm-btn.auto-off {
+    background: rgba(100, 116, 139, .08);
+    border-color: rgba(100, 116, 139, .25);
+    color: #64748b;
+}
+
 /* 「初始化 Git 仓库」：只在检测到非 Git 仓库时出现，用青色区分于其它动作 */
 .adm-btn.git {
     background: rgba(34, 211, 238, .14);

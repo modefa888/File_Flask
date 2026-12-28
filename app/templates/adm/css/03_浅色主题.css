@@ -228,3 +228,17 @@ html[data-theme="light"] .adm-pre {
 html[data-theme="light"] .adm-rule-group {
     background: #f7f9fd;
 }
+
+/* ---------------- 所有模块：图标语义配色（浅色主题用更深的色值保证对比度） ---------------- */
+html[data-theme="light"] .am-ic { background: rgba(var(--am-ic-rgb, 91, 140, 255), 0.11); }
+html[data-theme="light"] .am-t-blue   { --am-ic-fg: #3b6fe0; }
+html[data-theme="light"] .am-t-cyan   { --am-ic-fg: #0891b2; }
+html[data-theme="light"] .am-t-green  { --am-ic-fg: #059669; }
+html[data-theme="light"] .am-t-violet { --am-ic-fg: #7c3aed; }
+html[data-theme="light"] .am-t-amber  { --am-ic-fg: #b45309; }
+html[data-theme="light"] .am-t-rose   { --am-ic-fg: #e11d48; }
+html[data-theme="light"] .am-t-teal   { --am-ic-fg: #0d9488; }
+html[data-theme="light"] .am-t-orange { --am-ic-fg: #c2410c; }
+html[data-theme="light"] .am-t-indigo { --am-ic-fg: #4f46e5; }
+html[data-theme="light"] .am-t-sky    { --am-ic-fg: #0284c7; }
+html[data-theme="light"] .am-t-slate  { --am-ic-fg: #475569; }

@@ -116,6 +116,9 @@ ADM.modules.push({
             <button class="adm-btn git" id="uBtnInit" type="button" style="display:none">
                 <i class="bi bi-git"></i> 初始化 Git 仓库
             </button>
+            <button class="adm-btn ghost auto-on" id="uBtnAuto" type="button">
+                <i class="bi bi-broadcast"></i> 自动检查：已启用
+            </button>
             <button class="adm-btn ghost" id="uBtnCfg" type="button">
                 <i class="bi bi-sliders"></i> 更新配置
             </button>
@@ -862,6 +865,7 @@ ADM.modules.push({
         function setBusy(busy) {
             S.busy = !!busy;
             q('uBtnInit').disabled = S.busy;
+            q('uBtnAuto').disabled = S.busy;
             q('uBtnCheck').disabled = S.busy;
             q('uBtnRestart').disabled = S.busy;
             q('uBtnBackup').disabled = S.busy;
@@ -938,6 +942,39 @@ ADM.modules.push({
             return q('uCfgCard').classList.contains('is-open');
         }
 
+        /* 自动检查更新开关的显示与切换 */
+        function syncAutoBtn() {
+            var btn = q('uBtnAuto');
+            if (!btn) return;
+            var on = !S.cfg || S.cfg.auto_check !== false;
+            btn.classList.toggle('auto-on', on);
+            btn.classList.toggle('auto-off', !on);
+            btn.innerHTML = on
+                ? '<i class="bi bi-broadcast"></i> 自动检查：已启用'
+                : '<i class="bi bi-broadcast-pin"></i> 启用自动检查更新';
+            btn.title = on
+                ? '打开任意页面会自动检查更新并弹出升级提示，点击停用'
+                : '点击启用自动检查更新（结果入库，打开网站时弹出升级提示）';
+        }
+
+        async function toggleAutoCheck() {
+            var on = !S.cfg || S.cfg.auto_check !== false;
+            var next = !on;
+            try {
+                var res = await ADM.api('/api/adm/update/config', {
+                    method: 'POST',
+                    body: { auto_check: next }
+                });
+                if (!alive()) return;
+                S.cfg = res.config || S.cfg;
+                syncAutoBtn();
+                toast(next ? '已启用自动检查更新' : '已停用自动检查更新', 'ok');
+            } catch (e) {
+                if (!alive()) return;
+                toast((e && e.message) || String(e), 'err');
+            }
+        }
+
         /* ------------------------------------------------------------ 动作 */
         async function saveConfig(silent) {
             var res = await ADM.api('/api/adm/update/config', {
@@ -945,6 +982,7 @@ ADM.modules.push({
                 body: collectConfig()
             });
             S.cfg = res.config || S.cfg;
+            syncAutoBtn();
             if (!silent) {
                 q('uSaveHint').textContent = '已保存 ' + new Date().toLocaleTimeString();
                 toast('配置已保存', 'ok');
@@ -984,6 +1022,7 @@ ADM.modules.push({
             S.cfg = st.config;
             S.local = st.local;
             S.env = st.env;
+            syncAutoBtn();
             renderLocal(st.local);
             renderEnv(st.env);
             return st;
@@ -1669,6 +1708,7 @@ ADM.modules.push({
                 S.cfg = st.config;
                 S.local = st.local;
                 S.env = st.env;
+                syncAutoBtn();
                 fillConfig(st.config);
                 renderLocal(st.local);
                 renderEnv(st.env);
@@ -1744,6 +1784,7 @@ ADM.modules.push({
             q('uBtnZip').disabled = !f || S.busy;
         });
         q('uBtnZip').addEventListener('click', zipUpdate);
+        q('uBtnAuto').addEventListener('click', toggleAutoCheck);
         q('uBtnCfg').addEventListener('click', openCfg);
         q('uBtnProbe').addEventListener('click', probeConn);
         q('uCfgClose').addEventListener('click', closeCfg);

@@ -2330,7 +2330,7 @@ html[data-theme="light"] .adm-search-mask { background: rgba(15, 23, 42, 0.32); 
     padding: 0 2px 9px;
     font-size: 12.5px; font-weight: 600; color: var(--adm-text-dim);
 }
-.am-group-head > i:first-child { color: var(--adm-brand); font-size: 15px; }
+.am-group-head > i:first-child { color: var(--am-ic-fg, var(--adm-brand)); font-size: 15px; }
 .am-group-count {
     margin-left: auto; font-size: 11px; font-weight: 400;
     color: var(--adm-text-mute);
@@ -2362,9 +2362,22 @@ html[data-theme="light"] .adm-search-mask { background: rgba(15, 23, 42, 0.32); 
     width: 38px; height: 38px; flex: none;
     display: inline-flex; align-items: center; justify-content: center;
     font-size: 18px; border-radius: 9px;
-    background: rgba(91, 140, 255, 0.13);
-    color: var(--adm-brand);
+    background: rgba(var(--am-ic-rgb, 91, 140, 255), 0.14);
+    color: var(--am-ic-fg, var(--adm-brand));
+    transition: background .15s, color .15s;
 }
+/* 模块图标语义配色（深色主题），浅色主题在 03_ 中覆盖 --am-ic-fg */
+.am-t-blue   { --am-ic-rgb: 91, 140, 255;  --am-ic-fg: #7aa4ff; }
+.am-t-cyan   { --am-ic-rgb: 34, 211, 238;  --am-ic-fg: #4fdcf2; }
+.am-t-green  { --am-ic-rgb: 52, 211, 153;  --am-ic-fg: #5ee0b0; }
+.am-t-violet { --am-ic-rgb: 167, 139, 250; --am-ic-fg: #bca5ff; }
+.am-t-amber  { --am-ic-rgb: 251, 191, 36;  --am-ic-fg: #fbcf5c; }
+.am-t-rose   { --am-ic-rgb: 251, 113, 133; --am-ic-fg: #fc94a3; }
+.am-t-teal   { --am-ic-rgb: 45, 212, 191;  --am-ic-fg: #5ae0ce; }
+.am-t-orange { --am-ic-rgb: 251, 146, 60;  --am-ic-fg: #fca965; }
+.am-t-indigo { --am-ic-rgb: 129, 140, 248; --am-ic-fg: #9fa9ff; }
+.am-t-sky    { --am-ic-rgb: 56, 189, 248;  --am-ic-fg: #6ccdfb; }
+.am-t-slate  { --am-ic-rgb: 148, 163, 184; --am-ic-fg: #b0bfd4; }
 .am-body { min-width: 0; flex: 1; }
 .am-name { font-size: 13.5px; font-weight: 600; }
 .am-sub {

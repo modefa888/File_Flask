@@ -59,6 +59,8 @@ def create_app(test_config=None) -> Flask:
         DEBUG=config.DEBUG,
         JSON_AS_ASCII=False,
         MAX_CONTENT_LENGTH=32 * 1024 * 1024,   # 32MB 请求体上限
+        # 静态资源（vendor / 字体 / 自定义脚本）交给浏览器缓存，页面 HTML 仍 no-store
+        SEND_FILE_MAX_AGE_DEFAULT=config.STATIC_CACHE_SECONDS,
         # 后台 / IDE 的页面把 CSS / JS 都内联进模板：模板一改就要能立刻生效，
         # 否则进程不重启时会一直渲染启动时缓存的旧模板（表现为「改了前端没变化」）。
         TEMPLATES_AUTO_RELOAD=True,
@@ -69,6 +71,7 @@ def create_app(test_config=None) -> Flask:
 
     _register_blueprints(app)
     _init_collab_ws(app)
+    _install_gzip(app)
     _install_request_logging(app)
     _install_error_handlers(app)
     _init_chat_engine()
@@ -153,6 +156,84 @@ def _sync_api_registry(app: Flask) -> None:
             api_registry.ensure_synced(force=True)
     except Exception as e:                      # 同步失败不应阻断服务启动
         _log.warning("接口登记表同步失败，继续启动: %s", e)
+
+
+def _install_gzip(app: Flask) -> None:
+    """对文本类响应启用 gzip 压缩。
+
+    页面把业务 JS / CSS 全部内联进 HTML（IDE 页约 4.9MB），开启 gzip 后
+    传输量可降约 70%~79%。只压缩文本类、非流式、非 Range 的响应，
+    避免影响视频流 / SSE / 已压缩的图片字体与文件下载。
+    """
+    import gzip
+    from flask import request
+
+    _MIN_SIZE = 1024
+    _MAX_SIZE = 8 * 1024 * 1024
+    _LEVEL = 6
+    _MIMETYPES = frozenset({
+        "text/html", "text/css", "text/plain", "text/javascript",
+        "application/javascript", "application/json", "application/xml",
+        "text/xml", "image/svg+xml", "application/manifest+json",
+    })
+
+    def _read_body(response):
+        """取响应完整字节；无法安全读取（生成器流式 / 超大文件）时返回 None。"""
+        if response.content_length is not None and response.content_length > _MAX_SIZE:
+            return None
+        if response.is_streamed or response.direct_passthrough:
+            # send_file / send_static_file 用 FileWrapper + direct_passthrough，
+            # 这里直接读底层文件并关闭包装器，避免替换响应后文件句柄泄漏
+            wrapper = getattr(response, "response", None)
+            fileobj = getattr(wrapper, "file", None)
+            if fileobj is None or not hasattr(fileobj, "seek"):
+                return None
+            try:
+                pos = fileobj.tell()
+                fileobj.seek(0)
+                data = fileobj.read()
+                fileobj.seek(pos)
+                return data
+            finally:
+                try:
+                    wrapper.close()
+                except Exception:
+                    pass
+        return response.get_data()
+
+    @app.after_request
+    def _gzip_response(response):
+        try:
+            if request.method == "HEAD" or response.status_code == 204:
+                return response
+            if response.headers.get("Content-Encoding"):
+                return response
+            if "gzip" not in request.headers.get("Accept-Encoding", "").lower():
+                return response
+            if response.status_code == 206 or "Range" in request.headers:
+                return response
+            disposition = response.headers.get("Content-Disposition", "").lower()
+            if disposition.startswith("attachment"):
+                return response
+            mimetype = (response.mimetype or "").lower()
+            if mimetype not in _MIMETYPES and not mimetype.startswith("text/"):
+                return response
+            data = _read_body(response)
+            if data is None or len(data) < _MIN_SIZE:
+                return response
+            compressed = gzip.compress(data, compresslevel=_LEVEL)
+            if len(compressed) >= len(data):
+                return response
+            response.set_data(compressed)
+            response.headers["Content-Encoding"] = "gzip"
+            # 压缩后的实体与未压缩版本的 ETag 不同，移除以免缓存误判
+            response.headers.pop("ETag", None)
+            vary = response.headers.get("Vary", "")
+            if "accept-encoding" not in vary.lower():
+                response.headers["Vary"] = (vary + ", Accept-Encoding").lstrip(", ") if vary else "Accept-Encoding"
+        except Exception:
+            pass                                  # 压缩失败时返回原始响应，不影响功能
+        return response
 
 
 def _install_request_logging(app: Flask) -> None:

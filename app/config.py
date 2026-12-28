@@ -45,6 +45,9 @@ SECRET_KEY = _env_str("SECRET_KEY", "change-me-in-production")
 DEBUG = _env_bool("DEBUG", False)
 HOST = _env_str("HOST", "0.0.0.0")
 PORT = _env_int("PORT", 5001)
+# /static/（第三方库、字体、自定义脚本）浏览器缓存时长，默认 7 天；
+# 页面 HTML 仍保持 no-store，模板改动即时生效，两者互不干扰。
+STATIC_CACHE_SECONDS = _env_int("STATIC_CACHE_SECONDS", 604800)
 
 # 应用版本号：IDE 的「帮助 → 关于」等处展示。
 # 发版时改这里，或用环境变量 APP_VERSION 覆盖（不想动代码时用 .env 更省事）。

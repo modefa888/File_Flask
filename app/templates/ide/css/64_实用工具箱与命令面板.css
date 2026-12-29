@@ -6,7 +6,7 @@
 /* 高度链：#toolsPanel → #tbBody → .ws-wrap → .ws-scroll，每层都要可收缩。
    把面板改成「固定头部 + 独立滚动的结果区」两栏结构：搜索框/状态行不再随
    结果滚动，也不会被结果卡片顶到上方遮挡；覆盖 .side-panel 默认 overflow/padding。 */
-#toolsPanel {
+#toolsPanel.active {
   display: flex; flex-direction: column; overflow: hidden; padding: 0;
 }
 #tbBody { display: flex; flex-direction: column; flex: 1; min-height: 0; }

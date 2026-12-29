@@ -6,6 +6,8 @@
 <title>在线项目 IDE</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💻</text></svg>">
 <link rel="stylesheet" href="/static/vendor/bootstrap-icons/bootstrap-icons.css">
+{# TG Bot 模拟聊天窗口：开源媒体播放器 Plyr（MIT）皮肤 #}
+<link rel="stylesheet" href="/static/vendor/plyr/plyr.min.css">
 <link rel="stylesheet" href="/static/css/custom-select.css">
 <link rel="stylesheet" href="/api/icons/ui.css">
 <style>
@@ -284,6 +286,8 @@ try {
 try { if (localStorage.getItem('ide.sidebar.collapsed') === '1') document.documentElement.classList.add('sb-pre'); } catch (e) {}
 </script>
 {% include 'ide/partials/body.html' %}
+{# 开源媒体播放器 Plyr（MIT，本地 vendor）：用于 TG Bot 模拟聊天窗口的视频 / 音频消息 #}
+<script src="{{ vendor_bundle_url('ide_vendor_plyr', '/static/vendor/plyr/plyr.min.js') }}"></script>
 {# CodeMirror 核心 + addon 合并为一个带版本号的静态包（顺序不变，dialog 必须在 search 前） #}
 <script src="{{ vendor_bundle_url('ide_vendor_codemirror',
   '/static/vendor/codemirror/codemirror.min.js',

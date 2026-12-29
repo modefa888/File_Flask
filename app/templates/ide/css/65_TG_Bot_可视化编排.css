@@ -4,7 +4,8 @@
    ================================================================ */
 
 /* ---------- 侧栏面板 ---------- */
-#tgbotPanel { display: flex; flex-direction: column; gap: 8px; padding: 10px; }
+/* 选择器必须带 .active：ID 权重高于 .side-panel{display:none}，否则未激活也会一直显示在其它面板下方 */
+#tgbotPanel.active { display: flex; flex-direction: column; gap: 8px; padding: 10px; }
 .tgb-side-top { display: flex; flex-direction: column; gap: 6px; }
 .tgb-side-filter { display: flex; align-items: center; gap: 6px; }
 .tgb-side-filter input {
@@ -808,14 +809,14 @@ html.theme-light .tgb-sim-resize:hover, html.theme-light .tgb-sim-resize.tgb-sim
   object-fit: contain; border-radius: 8px; display: block; cursor: zoom-in;
   background: rgba(0, 0, 0, .18);
 }
-/* 视频：真实播放器（支持进度拖动，后端支持 Range） */
-.tgb-sim-video-wrap { width: 224px; max-width: 100%; }
+/* 视频：真实播放器（Plyr 开源播放器，支持进度拖动，后端支持 Range） */
+.tgb-sim-video-wrap { width: 236px; max-width: 100%; }
 .tgb-sim-video {
   display: block; width: 100%; max-height: 230px; border-radius: 8px;
   background: #000; outline: none;
 }
 /* 音频：Telegram 风格音频卡片 + 播放器 */
-.tgb-sim-audio-wrap { width: 228px; max-width: 100%; }
+.tgb-sim-audio-wrap { width: 236px; max-width: 100%; }
 .tgb-sim-audio-hd { display: flex; align-items: center; gap: 8px; margin-bottom: 5px; min-width: 0; }
 .tgb-sim-audio-ico {
   width: 34px; height: 34px; flex: none; border-radius: 50%;
@@ -825,7 +826,60 @@ html.theme-light .tgb-sim-resize:hover, html.theme-light .tgb-sim-resize.tgb-sim
 .tgb-sim-audio-tx { display: flex; flex-direction: column; min-width: 0; line-height: 1.35; }
 .tgb-sim-audio-tx b { font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tgb-sim-audio-tx em { font-style: normal; font-size: 10.5px; color: #8aa0b4; }
-.tgb-sim-audio { display: block; width: 100%; height: 32px; border-radius: 8px; }
+.tgb-sim-audio { display: block; width: 100%; border-radius: 8px; }
+/* ---------- Plyr 开源播放器皮肤（模拟窗口内，深/浅主题统一） ---------- */
+.tgb-sim .plyr {
+  --plyr-color-main: #3390ec;
+  --plyr-video-background: #000;
+  --plyr-video-control-color: #ffffff;
+  --plyr-video-control-color-hover: #ffffff;
+  --plyr-video-control-background-hover: rgba(51, 144, 236, .92);
+  --plyr-video-controls-background: linear-gradient(rgba(0, 0, 0, 0), rgba(0, 0, 0, .74));
+  --plyr-video-progress-buffered-background: rgba(255, 255, 255, .26);
+  --plyr-audio-controls-background: transparent;
+  --plyr-audio-control-color: #dbe8f4;
+  --plyr-audio-control-color-hover: #ffffff;
+  --plyr-audio-control-background-hover: rgba(51, 144, 236, .9);
+  --plyr-audio-progress-buffered-background: rgba(255, 255, 255, .22);
+  --plyr-range-fill-background: #3390ec;
+  --plyr-range-track-height: 4px;
+  --plyr-range-thumb-height: 11px;
+  --plyr-control-icon-size: 15px;
+  --plyr-control-spacing: 5px;
+  --plyr-control-radius: 6px;
+  --plyr-font-size-base: 11px;
+  --plyr-font-size-time: 10.5px;
+  --plyr-font-weight-regular: 500;
+  min-width: 0;
+  font-family: inherit;
+}
+.tgb-sim-video-wrap .plyr { width: 100%; border-radius: 9px; overflow: hidden; }
+.tgb-sim-video-wrap .plyr__video-wrapper { background: #000; }
+.tgb-sim-video-wrap .plyr__video-wrapper video { max-height: 230px; object-fit: contain; }
+.tgb-sim-video-wrap .plyr__control--overlaid { padding: 10px; }
+.tgb-sim-video-wrap .plyr--video .plyr__controls {
+  padding: 4px 5px 3px;
+  padding-top: 14px;
+  background: linear-gradient(rgba(0, 0, 0, 0), rgba(0, 0, 0, .86));
+}
+.tgb-sim-video-wrap .plyr--video .plyr__time {
+  padding: 0 3px;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .85);
+}
+.tgb-sim-video-wrap .plyr--video .plyr__control svg { filter: drop-shadow(0 1px 1px rgba(0, 0, 0, .45)); }
+.tgb-sim-audio-wrap .plyr--audio {
+  width: 100%; border-radius: 9px; overflow: hidden;
+  background: rgba(0, 0, 0, .2);
+}
+.tgb-sim-audio-wrap .plyr--audio .plyr__controls {
+  background: transparent; padding: 4px 6px 4px 4px;
+  color: var(--plyr-audio-control-color);
+}
+.tgb-sim-audio-wrap .plyr--audio .plyr__control { padding: 5px; border-radius: 50%; }
+.tgb-sim-audio-wrap .plyr--audio .plyr__time { padding: 0 2px; }
+.tgb-sim-audio-wrap .plyr--audio .plyr__time + .plyr__time::before { margin-left: 2px; margin-right: 3px; }
+.tgb-sim-audio-wrap .plyr--audio .plyr__progress__container { padding-left: 2px; padding-right: 2px; }
+.tgb-sim-audio-wrap .plyr--audio .plyr__progress input[type=range] { margin: 0; }
 /* 文件卡片：图标 + 文件名 + 大小，点击打开 / 下载 */
 .tgb-sim-doc {
   display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 9px;
@@ -848,8 +902,10 @@ html.theme-light .tgb-sim-resize:hover, html.theme-light .tgb-sim-resize.tgb-sim
 .tgb-sim-audio-wrap > .tgb-sim-mfile { display: none; }
 .tgb-sim-photo-wrap.is-err > a,
 .tgb-sim-video-wrap.is-err > video,
+.tgb-sim-video-wrap.is-err > .plyr,
 .tgb-sim-audio-wrap.is-err > .tgb-sim-audio-hd,
 .tgb-sim-audio-wrap.is-err > audio,
+.tgb-sim-audio-wrap.is-err > .plyr,
 .tgb-sim-media.is-album .tgb-sim-photo-wrap.is-err > a { display: none; }
 .tgb-sim-photo-wrap.is-err > .tgb-sim-mfile,
 .tgb-sim-video-wrap.is-err > .tgb-sim-mfile,
@@ -984,6 +1040,16 @@ html.theme-light .tgb-sim-doc-tx em,
 html.theme-light .tgb-sim-mfile-tx em,
 html.theme-light .tgb-sim-audio-tx em { color: #6e7781; }
 html.theme-light .tgb-sim-photo { background: #eef3f8; }
+/* 浅色主题：音频播放条改浅色底 + 深色图标/文字；视频控件保持白字（视频画面本身较暗） */
+html.theme-light .tgb-sim .plyr {
+  --plyr-audio-control-color: #3a4654;
+  --plyr-audio-control-color-hover: #ffffff;
+  --plyr-audio-progress-buffered-background: rgba(31, 35, 40, .18);
+  --plyr-audio-range-track-background: rgba(31, 35, 40, .16);
+  --plyr-range-fill-background: #1f8fd6;
+}
+html.theme-light .tgb-sim-audio-wrap .plyr--audio { background: #eef3f8; }
+html.theme-light .tgb-sim-audio-wrap .plyr--audio .plyr__controls { color: #3a4654; }
 html.theme-light .tgb-sim-sys {
   color: #b4233b; background: #fff4f6; border-color: #f4c6cf;
   box-shadow: 0 1px 2px rgba(31, 35, 40, .08);

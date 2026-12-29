@@ -48,6 +48,7 @@ const TGB = {
   simMsgs: [],             // 模拟聊天记录 { who:'user'|'bot'|'sys', text, time, kind, media, markup }
   simBusy: false,          // 模拟发送中（避免连点）
   simTimers: [],           // 模拟逐条回复的定时器
+  simPlayers: [],          // 当前模拟窗口里的 Plyr 播放器实例（重绘前销毁）
 };
 const TGB_VAR_DESC = {
   text: "消息正文", chat_id: "聊天 ID", first_name: "用户昵称", username: "用户名",
@@ -578,10 +579,12 @@ function tgbBindResizer() {
   }, true);
 }
 
-function tgbOpenWorkbench(botId) {
-  // 打开编排工作台时同步切到 TG Bot 侧栏（并展开被收起的侧栏），
-  // 这样侧栏与工作台两个状态一起被 IDE 会话持久化，刷新后一并自动恢复
-  if (typeof showPanel === "function" && panels && panels.tgbot) {
+function tgbOpenWorkbench(botId, opts) {
+  // 用户主动打开编排工作台时同步切到 TG Bot 侧栏（并展开被收起的侧栏）。
+  // 会话恢复标签时传 { keepPanel: true }：保留刷新前用户所在的面板，
+  // 否则刷新后侧栏会被强制抢到 TG Bot 面板（比如原先停在源代码管理）。
+  const keepPanel = !!(opts && opts.keepPanel);
+  if (!keepPanel && typeof showPanel === "function" && panels && panels.tgbot) {
     const sb = $("sidebar");
     if (sb && sb.classList.contains("collapsed") && typeof toggleSidebar === "function") toggleSidebar();
     showPanel("tgbot");
@@ -2443,6 +2446,46 @@ function tgbSimFmtText(txt) {
   out += tgbEsc(s.slice(last));
   return out.replace(/\n/g, "<br>");
 }
+/* 模拟窗口的音视频消息使用开源播放器 Plyr（本地 vendor）：统一深/浅主题皮肤，
+   重绘消息列表前先销毁旧实例，避免残留控制的 DOM/事件 */
+function tgbSimDestroyPlayers() {
+  (TGB.simPlayers || []).forEach(function (p) {
+    try { if (p && typeof p.destroy === "function") p.destroy(); } catch (_) {}
+  });
+  TGB.simPlayers = [];
+}
+function tgbSimInitPlayers(root) {
+  tgbSimDestroyPlayers();
+  if (!root || typeof window.Plyr !== "function") return;
+  const list = root.querySelectorAll("video.tgb-sim-video, audio.tgb-sim-audio");
+  Array.prototype.forEach.call(list, function (el) {
+    const isAudio = el.tagName.toLowerCase() === "audio";
+    try {
+      const p = new window.Plyr(el, {
+        // 本地同源图标文件：href 会拼成 plyr.svg#plyr-play（iconPrefix 不要带结尾的 -）
+        iconUrl: "/static/vendor/plyr/plyr.svg",
+        // 音频：紧凑播放条；视频：悬浮大播放键 + 进度 / 时间 / 静音 / 全屏
+        controls: isAudio
+          ? ["play", "progress", "current-time", "duration", "mute"]
+          : ["play-large", "play", "progress", "current-time", "mute", "fullscreen"],
+        settings: [],
+        tooltips: { controls: false, seek: false },
+        hideControls: !isAudio,
+        invertTime: false,
+        clickToPlay: true,
+        keyboard: { focused: true, global: false },
+        storage: { enabled: false },
+        i18n: {
+          play: "播放", pause: "暂停", mute: "静音", unmute: "取消静音",
+          enterFullscreen: "全屏", exitFullscreen: "退出全屏",
+          played: "已播放", buffered: "缓冲", currentTime: "当前时间", duration: "总时长",
+          volume: "音量", noFullscreen: "无法全屏", noAudio: "没有音频轨道",
+        },
+      });
+      TGB.simPlayers.push(p);
+    } catch (_) {}
+  });
+}
 function tgbSimRender() {
   const d = TGB.draft;
   const nm = $("tgbSimName"), sub = $("tgbSimSub"), av = $("tgbSimAvatar");
@@ -2469,6 +2512,7 @@ function tgbSimRender() {
   }
   const box = $("tgbSimBody");
   if (!box) return;
+  tgbSimDestroyPlayers();
   const datePill = '<div class="tgb-sim-date">今天</div>';
   box.innerHTML = TGB.simMsgs.length ? (datePill + TGB.simMsgs.map(function (m, idx) {
     if (m.who === "sys") {
@@ -2495,6 +2539,7 @@ function tgbSimRender() {
     '<span class="tgb-sim-wav-av">' + tgbSimAvatarHtml(d) + "</span>" +
     '<b>' + tgbEsc((d && d.name) || "Telegram Bot") + "</b>" +
     '<span>这是一个 Bot。发送消息或点击下方命令，按当前画布流程实时测试（仅本地推演，不会真正发送到 Telegram）。</span></div>';
+  tgbSimInitPlayers(box);
   box.scrollTop = box.scrollHeight;
   tgbSimRenderMenu();
 }

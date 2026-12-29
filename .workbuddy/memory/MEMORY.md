@@ -5,6 +5,7 @@
 - IDE 的 js/css 由 app/assets.py 按源文件 mtime+size 签名自动重建 dist bundle（含 .gz/.br），改完源码无需手动构建，浏览器刷新即可；后端改动需重启 5001。
 - 5001 有单设备登录（同账号顶号前有 kick 确认页，不点确认不会踢掉用户）。测试用 Playwright 登录可注册临时账号并在 store_db 的 users 表提权 admin，用完删除，绝不点击「退出另一处并登录」。
 - TG Bot 可视化编排：文件头注明须放在 16_（关闭大 IIFE）之前；新增事件绑定时每个函数各自定义局部 `const on = function(id,ev,fn){...}`（参考 tgbBindWorkbench / tgbBindSidebar / tgbBindSim）。
+- 模拟窗口音视频用本地 Plyr（`app/static/vendor/plyr/`），`iconPrefix` 保持默认 `plyr`（写成 `plyr-` 会拼出 `plyr--play` 导致图标空白）；重绘消息前先 `destroy` 旧 Plyr 实例。
 
 ## 用户习惯
 - 用户通过局域网 192.168.31.107:5001 访问，中文交流，反馈常配截图红框标注。

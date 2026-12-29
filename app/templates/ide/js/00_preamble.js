@@ -647,9 +647,10 @@
           try { if (typeof window.openScraperWorkbench === "function") window.openScraperWorkbench(); } catch (e) {}
           continue;
         }
-        // TG Bot 可视化编排工作台（虚拟路径 \u0000tgbot）：直接重开；上次选中的 Bot 由模块自己恢复
+        // TG Bot 可视化编排工作台（虚拟路径 \u0000tgbot）：直接重开；上次选中的 Bot 由模块自己恢复。
+        // keepPanel：恢复标签时不要抢侧栏面板，保留刷新前用户停在的面板（如源代码管理 / 资源管理器）。
         if (t.path === "\u0000tgbot") {
-          try { if (typeof window.openTgBotWorkbench === "function") window.openTgBotWorkbench(); } catch (e) {}
+          try { if (typeof window.openTgBotWorkbench === "function") window.openTgBotWorkbench(undefined, { keepPanel: true }); } catch (e) {}
           continue;
         }
         // 内网穿透网页面板（虚拟路径 \u0000tunnel:web）：按快照里的网址重开

@@ -21,11 +21,15 @@ const TGB = {
   draft: null,             // { id, name, bot_type, token, api_base, proxy, graph, enabled }
   selectedId: "",
   selectedEdge: "",
+  lastVerifyErr: "",       // 最近一次 Token 验证失败的完整中文错误
   scale: 1, panX: 0, panY: 0,
   bottomTab: "test",
   testMode: "message",     // message / callback / webhook（由测试区下拉框切换）
   testExtra: {},           // 触发入口附加字段：media_type / member_names / type 等
   logs: [],
+  msgDirection: "",      // 消息列表方向筛选："" 全部 / in 收到 / out 发出
+  msgQuery: "",          // 消息列表关键词筛选
+  msgUnread: 0,          // 「消息列表」未读数量（底部标签右上角徽标）
   dirty: false,
   linkFrom: null,          // { id, branch } 正在拉线
   tmpWire: null,
@@ -33,6 +37,24 @@ const TGB = {
   panStart: null,
   pointerDown: false,        // 鼠标是否正按下（避免在拖拽过程中重建 DOM 造成浏览器原生拖放锁死）
   pendingSideRefresh: false,
+  undoStack: [],             // 画布编辑快照栈（撤销）
+  redoStack: [],             // 重做快照栈
+  undoBase: "",              // 当前已入栈的基线 JSON
+  undoMergeKey: "",          // 连续同类编辑合并键（如同一输入框连续打字）
+  undoMergeAt: 0,
+  flow: { nodes: {}, edges: {}, timers: [] },  // 测试执行路径高亮 + 连线传输特效
+  varHint: null,           // 输入框 {{ 模板变量自动提示状态
+  simOpen: true,           // 模拟 Telegram 聊天窗口是否显示
+  simMsgs: [],             // 模拟聊天记录 { who:'user'|'bot'|'sys', text, time, kind, media, markup }
+  simBusy: false,          // 模拟发送中（避免连点）
+  simTimers: [],           // 模拟逐条回复的定时器
+};
+const TGB_VAR_DESC = {
+  text: "消息正文", chat_id: "聊天 ID", first_name: "用户昵称", username: "用户名",
+  command: "命令", args: "命令参数", callback: "按钮回调数据", media_type: "媒体类型",
+  file_id: "文件 ID", file_name: "文件名", caption: "媒体说明", member_names: "入群成员",
+  message_id: "消息 ID", bot_name: "Bot 名称", update: "完整 Update JSON",
+  http_response: "HTTP 请求返回", "vars.<名称>": "自定义变量",
 };
 
 function tgbEsc(s) { return esc(s == null ? "" : s).replace(/"/g, "&quot;"); }
@@ -89,14 +111,56 @@ function tgbLoadMeta() {
     return d;
   });
 }
-function tgbLoadBots(silent) {
+function tgbLoadBots(silent, opts) {
+  const statusOnly = !!(opts && opts.statusOnly);
   return tgbApi("/api/tgbot/bots").then(function (d) {
     if (!d || !d.ok) { if (!silent) toast(tgbErr(d && d.error, "加载 Bot 列表失败"), "err"); return d; }
     TGB.bots = d.bots || [];
     tgbBadge(d.workers);
-    tgbRenderSide();
-    tgbSyncSelect();
+    if (statusOnly) tgbPatchSideStatus();
+    else tgbRenderSide();
+    if (!statusOnly) tgbSyncSelect();
+    tgbSyncTopToggle();
     return d;
+  });
+}
+/* 右上角「启用 / 已启用 / 连接异常」按钮：始终以服务端最新状态为准 */
+function tgbSyncTopToggle() {
+  const btn = $("tgbToggle"), d = TGB.draft;
+  if (!btn || !d) return;
+  const bot = d.id ? tgbBotById(d.id) : null;
+  // enabled 为服务端即时生效字段，即使存在未保存草稿也以列表最新值为准，避免异步竞态滞后
+  if (bot && !!bot.enabled !== !!d.enabled) d.enabled = !!bot.enabled;
+  const on = !!d.enabled;
+  const bad = on && bot && bot.last_error;
+  btn.classList.toggle("on", on && !bad);
+  btn.classList.toggle("err", !!bad);
+  btn.innerHTML = '<i class="bi bi-power"></i> ' + (bad ? "连接异常" : on ? "已启用" : "启用");
+  btn.title = bad ? ("后台轮询异常：" + bot.last_error + "，点击停用") :
+    on ? "后台轮询运行中，点击停用" : "点击启用后台轮询";
+}
+/* 定时刷新状态：只改文本与 class，不重建侧栏 DOM，避免打断点击/拖动 */
+function tgbPatchSideStatus() {
+  const box = $("tgbBotList");
+  if (!box || TGB.pointerDown) return;
+  const byId = {};
+  TGB.bots.forEach(function (b) { byId[b.id] = b; });
+  Array.prototype.forEach.call(box.querySelectorAll(".tgb-card"), function (card) {
+    const b = byId[card.dataset.id];
+    if (!b) return;
+    const sub = card.querySelector(".tgb-card-sub");
+    if (sub) {
+      const dot = sub.querySelector(".tgb-dot");
+      const stateEl = sub.children[1];
+      if (dot) dot.className = "tgb-dot " + (b.enabled ? (b.last_error ? "err" : "on") : "");
+      if (stateEl) stateEl.textContent = b.enabled ? (b.last_error ? "连接异常" : "运行中") : "已停用";
+    }
+    const op = card.querySelector('[data-op="toggle"]');
+    if (op) {
+      op.classList.toggle("on", !!b.enabled);
+      op.textContent = b.enabled ? "停用" : "启用";
+      op.title = b.enabled ? "停用轮询" : "启用轮询";
+    }
   });
 }
 function tgbBadge(workers) {
@@ -151,6 +215,7 @@ function tgbRenderSide() {
       '<button data-op="toggle" class="' + (b.enabled ? "on" : "") + '" title="' +
         (b.enabled ? "停用轮询" : "启用轮询") + '">' + (b.enabled ? "停用" : "启用") + "</button>" +
       '<button data-op="copy" title="复制 Bot">复制</button>' +
+      '<button data-op="export" title="导出 Bot（JSON / Python 独立运行包）">导出</button>' +
       '<button data-op="del" class="danger" title="删除 Bot">删除</button>' +
       "</div></div>";
   }).join("");
@@ -221,6 +286,82 @@ function tgbWizard() {
   setTimeout(function () { const i = $("tgbWizName"); if (i) i.focus(); }, 0);
 }
 
+/* ---------------- 导出 Bot（选择性导出 / Python 独立运行包） ---------------- */
+function tgbDownload(url, body, fallbackName) {
+  toast("正在生成导出文件…", "ok");
+  fetch(url, { method: "POST", credentials: "same-origin",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) })
+    .then(function (r) {
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      const cd = r.headers.get("Content-Disposition") || "";
+      const m = cd.match(/filename="?([^";]+)"?/);
+      return r.blob().then(function (b) { return [b, m ? m[1] : fallbackName]; });
+    })
+    .then(function (t) {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(t[0]);
+      a.download = t[1];
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 800);
+      toast("已生成并开始下载：" + t[1], "ok");
+    })
+    .catch(function (e) {
+      toast(tgbErr(e && e.message, "导出失败，请稍后重试"), "err");
+    });
+}
+function tgbExportModal(bot) {
+  const ov = $("modalOverlay");
+  if (!ov) return;
+  ov.innerHTML = '<div class="ide-modal tgb-export">' +
+    '<div class="m-title"><i class="bi bi-box-arrow-up"></i><span>导出 Bot · ' + tgbEsc(bot.name) + "</span></div>" +
+    '<div class="m-body">' +
+    '<div class="tgb-exp-tip">勾选要导出的内容。「Python 独立运行包」会打包通用引擎 + 节点图，' +
+    "解压后在任何装有 Python 3.8+ 的机器上运行 <b>python bot.py</b> 即可独立运行同一画布逻辑。</div>" +
+    '<label class="tgb-exp-item"><input type="checkbox" id="tgbExpBase" checked>' +
+    "<span>基础信息</span><small>名称 / 类型 / 描述 / API 地址 / 代理</small></label>" +
+    '<label class="tgb-exp-item"><input type="checkbox" id="tgbExpGraph" checked>' +
+    "<span>节点图</span><small>画布上的全部节点与连线</small></label>" +
+    '<label class="tgb-exp-item"><input type="checkbox" id="tgbExpData">' +
+    "<span>运行数据</span><small>消息 / 日志 / 保存记录 / 用户列表（仅 JSON 导出）</small></label>" +
+    '<label class="tgb-exp-item warn"><input type="checkbox" id="tgbExpToken">' +
+    "<span>包含 Bot Token（明文）</span><small>勾选后导出文件可直接运行 / 完整迁移，请妥善保管，勿外传</small></label>" +
+    "</div>" +
+    '<div class="m-foot tgb-exp-foot">' +
+    '<button class="m-cancel" id="tgbExpCancel">取消</button>' +
+    '<span style="flex:1"></span>' +
+    '<button class="tgb-btn" id="tgbExpJson"><i class="bi bi-filetype-json"></i> 导出 JSON 配置</button>' +
+    '<button class="m-ok" id="tgbExpPy"><i class="bi bi-filetype-py"></i> 导出 Python 独立运行包</button>' +
+    "</div></div>";
+  ov.classList.add("show");
+  const openedAt = Date.now();
+  const close = function () { ov.classList.remove("show"); ov.innerHTML = ""; };
+  $("tgbExpCancel").onclick = close;
+  const partsOf = function () {
+    const p = [];
+    if ($("tgbExpBase").checked) p.push("base");
+    if ($("tgbExpGraph").checked) p.push("graph");
+    if ($("tgbExpData").checked) p.push("data");
+    if ($("tgbExpToken").checked) p.push("token");
+    return p;
+  };
+  $("tgbExpJson").onclick = function () {
+    const p = partsOf();
+    if (!p.length) { toast("请至少勾选一项导出内容", "err"); return; }
+    close();
+    tgbDownload("/api/tgbot/bots/" + encodeURIComponent(bot.id) + "/export",
+      { parts: p }, "tgbot-export.json");
+  };
+  $("tgbExpPy").onclick = function () {
+    const inc = $("tgbExpToken").checked;
+    close();
+    tgbDownload("/api/tgbot/bots/" + encodeURIComponent(bot.id) + "/export_py",
+      { include_token: inc }, "tgbot-standalone.zip");
+  };
+  ov.onmousedown = function (e) { if (Date.now() - openedAt > 320 && e.target === ov) close(); };
+  ov.onkeydown = function (e) { if (Date.now() - openedAt > 320 && e.key === "Escape") close(); };
+}
+
 /* ---------------- 工作台标签页 ---------------- */
 function tgbBuildApp() {
   const host = document.createElement("div");
@@ -248,13 +389,47 @@ function tgbBuildApp() {
     '<div class="tgb-nodes" id="tgbNodes"></div>' +
     "</div>" +
     '<div class="tgb-stage-tools">' +
+    '<button id="tgbUndo" title="撤销（Ctrl+Z）"><i class="bi bi-arrow-counterclockwise"></i></button>' +
+    '<button id="tgbRedo" title="重做（Ctrl+Y）"><i class="bi bi-arrow-clockwise"></i></button>' +
     '<button id="tgbZoomIn" title="放大"><i class="bi bi-plus-lg"></i></button>' +
     '<button id="tgbZoomOut" title="缩小"><i class="bi bi-dash-lg"></i></button>' +
     '<button id="tgbZoomFit" title="复位视图"><i class="bi bi-arrows-fullscreen"></i></button>' +
     '<button id="tgbAutoLayout" title="按流程自动整理节点位置"><i class="bi bi-layout-three-columns"></i></button>' +
     '<button id="tgbClear" title="清空画布节点"><i class="bi bi-trash"></i></button>' +
+    '<button id="tgbSimToggle" title="显示 / 隐藏模拟 Telegram 聊天窗口"><i class="bi bi-telegram"></i></button>' +
     "</div>" +
     '<div class="tgb-zoom" id="tgbZoom">100%</div>' +
+    '<div class="tgb-sim" id="tgbTgSim">' +
+    '<div class="tgb-sim-hd">' +
+    '<span class="tgb-sim-grip" title="按住标题栏拖动窗口"><i class="bi bi-grip-vertical"></i></span>' +
+    '<span class="tgb-sim-avatar" id="tgbSimAvatar"></span>' +
+    '<span class="tgb-sim-title"><span class="tgb-sim-nm"><b id="tgbSimName">Bot</b><span class="tgb-sim-badge">bot</span></span>' +
+    '<small id="tgbSimSub"><i class="tgb-sim-online"></i> 在线 · 模拟实时推演</small></span>' +
+    '<button class="tgb-sim-ico" id="tgbSimClear" title="清空聊天记录"><i class="bi bi-trash3"></i></button>' +
+    '<button class="tgb-sim-ico" id="tgbSimClose" title="收起模拟窗口"><i class="bi bi-x-lg"></i></button>' +
+    "</div>" +
+    '<div class="tgb-sim-chips-wrap">' +
+    '<button type="button" class="tgb-sim-chips-arrow left" id="tgbSimChipsL" title="向左滚动"><i class="bi bi-chevron-left"></i></button>' +
+    '<div class="tgb-sim-chips scroll-thin" id="tgbSimChips"></div>' +
+    '<button type="button" class="tgb-sim-chips-arrow right" id="tgbSimChipsR" title="向右滚动"><i class="bi bi-chevron-right"></i></button>' +
+    '</div>' +
+    '<div class="tgb-sim-body scroll-thin" id="tgbSimBody"></div>' +
+    '<div class="tgb-sim-menu-pop" id="tgbSimMenuPop" style="display:none"></div>' +
+    '<div class="tgb-sim-typing" id="tgbSimTyping" style="display:none"><i class="bi bi-three-dots"></i> Bot 正在输入…</div>' +
+    '<div class="tgb-sim-attach" id="tgbSimAttach" style="display:none">' +
+    '<button data-m="photo"><i class="bi bi-image"></i> 发送图片</button>' +
+    '<button data-m="video"><i class="bi bi-camera-video"></i> 发送视频</button>' +
+    '<button data-m="audio"><i class="bi bi-music-note"></i> 发送音频</button>' +
+    '<button data-m="document"><i class="bi bi-file-earmark"></i> 发送文件</button>' +
+    "</div>" +
+    '<div class="tgb-sim-foot">' +
+    '<button class="tgb-sim-menu-btn" id="tgbSimMenuBtn" title="查看 Bot 命令菜单" style="display:none">菜单</button>' +
+    '<button class="tgb-sim-ico" id="tgbSimAttachBtn" title="模拟发送媒体文件"><i class="bi bi-paperclip"></i></button>' +
+    '<input id="tgbSimInput" type="text" placeholder="给 Bot 发消息，如 /start…" autocomplete="off">' +
+    '<button class="tgb-sim-send" id="tgbSimSendBtn" title="发送"><i class="bi bi-send-fill"></i></button>' +
+    "</div>" +
+    '<div class="tgb-sim-resize" id="tgbSimResize" title="上下拖动调整窗口高度（双击恢复默认）"><i class="bi bi-grip-horizontal"></i></div>' +
+    "</div>" +
     "</div>" +
     '<div class="tgb-inspector" id="tgbInspector"></div>' +
     "</div>" +
@@ -262,8 +437,11 @@ function tgbBuildApp() {
     '<div class="tgb-bottom" id="tgbBottom">' +
     '<div class="tgb-bottom-hd">' +
     '<button class="tgb-hd-btn tab-active" data-b="test" id="tgbTabTest">流程测试</button>' +
+    '<button class="tgb-hd-btn" data-b="msgs" id="tgbTabMsgs">消息列表<span class="tgb-tab-badge" id="tgbMsgBadge" style="display:none" title="未查看的新消息"></span></button>' +
     '<button class="tgb-hd-btn" data-b="logs" id="tgbTabLogs">运行日志</button>' +
     '<button class="tgb-hd-btn" data-b="saved" id="tgbTabSaved">保存记录</button>' +
+    '<button class="tgb-hd-btn" data-b="users" id="tgbTabUsers">用户列表</button>' +
+    '<button class="tgb-hd-btn" data-b="db" id="tgbTabDb"><i class="bi bi-database"></i> 数据库管理</button>' +
     '<span class="sp"></span>' +
     '<button class="tgb-hd-btn" id="tgbBottomFold" title="折叠 / 展开"><i class="bi bi-chevron-down"></i></button>' +
     "</div>" +
@@ -278,8 +456,11 @@ function tgbBuildApp() {
     "</div>" +
     '<div class="tgb-out scroll-thin" id="tgbOut"><span style="color:#838e9c">点击「推演」查看节点流转，或点「真实发送」验证 Telegram 连通性。</span></div>' +
     "</div>" +
+    '<div class="tgb-out scroll-thin" id="tgbMsgsPane" style="display:none"></div>' +
     '<div class="tgb-out scroll-thin" id="tgbLogsPane" style="display:none"></div>' +
     '<div class="tgb-out scroll-thin" id="tgbSavedPane" style="display:none"></div>' +
+    '<div class="tgb-out scroll-thin" id="tgbUsersPane" style="display:none"></div>' +
+    '<div class="tgb-db" id="tgbDbPane" style="display:none"></div>' +
     "</div></div>";
   const dw = (typeof currentWrap === "function") ? currentWrap() : null;
   (dw || edGroups).appendChild(host);
@@ -315,10 +496,13 @@ function tgbOpenSettings() {
       '<input id="tgbApiBase" type="text" placeholder="https://api.telegram.org"></div>' +
       '<div class="tgb-cfg-row"><label for="tgbProxy">代理（可选）</label>' +
       '<input id="tgbProxy" type="text" placeholder="http:// / socks5://"></div>' +
+      '<div class="tgb-cfg-row"><label for="tgbAvatar">Bot 头像链接（可选）</label>' +
+      '<input id="tgbAvatar" type="text" placeholder="留空则自动获取 Telegram 真实头像"></div>' +
       '<div class="tgb-cfg-foot">' +
       '<button class="tgb-btn" id="tgbVerify" title="调用 getMe 验证 Token"><i class="bi bi-patch-check"></i> 验证 Token</button>' +
       '<span class="tgb-status" id="tgbCfgStatus"></span></div>' +
-      '<div class="tgb-cfg-tip">Token 加密落库，留空或掩码表示不修改；API 地址与代理可按需自定义（如自建反代）。</div>' +
+      '<div class="tgb-cfg-err" id="tgbCfgErr" style="display:none"></div>' +
+      '<div class="tgb-cfg-tip">API 地址须为 Telegram Bot API 入口（默认 https://api.telegram.org，或自建反代），不要填本系统网站地址；需科学上网时把本地代理填到「代理」栏。头像链接留空时会自动拉取 Telegram 上该 Bot 的真实头像。Token 加密落库，留空或掩码表示不修改。</div>' +
       "</div>",
   });
   const set = function (id, val) { const e = $(id); if (e) e.value = val || ""; };
@@ -326,12 +510,15 @@ function tgbOpenSettings() {
     set("tgbToken", d.token);
     set("tgbApiBase", d.api_base || "https://api.telegram.org");
     set("tgbProxy", d.proxy);
+    set("tgbAvatar", d.avatar || "");
   }
   const topSt = $("tgbStatus"), cfgSt = $("tgbCfgStatus");
   if (topSt && cfgSt) {
     cfgSt.className = "tgb-status" + (topSt.classList.contains("ok") ? " ok" : topSt.classList.contains("err") ? " err" : "");
     cfgSt.textContent = topSt.textContent;
+    cfgSt.title = topSt.textContent || "";
   }
+  if (TGB.lastVerifyErr) tgbCfgErrSet("验证失败（完整信息）：" + TGB.lastVerifyErr);
   setTimeout(function () { const t = $("tgbToken"); if (t) t.focus(); }, 0);
 }
 
@@ -415,6 +602,7 @@ function tgbOpenWorkbench(botId) {
     tgbRenderTypeOptions();
   }
   activate(tab);
+  tgbSimPosApply();
   tgbApplyBottomHeight();
   tgbLoadMeta().then(function () {
     return tgbLoadBots(true);
@@ -429,17 +617,21 @@ function tgbOpenWorkbench(botId) {
   return tab;
 }
 
-function tgbSelectBot(id) {
+function tgbSelectBot(id, keepUndo) {
   TGB.currentId = id || "";
   try { localStorage.setItem("ide.tgbot.currentBot", TGB.currentId); } catch (_) {}
   TGB.selectedId = "";
   TGB.selectedEdge = "";
+  TGB.lastVerifyErr = "";
+  tgbFlowClear();
+  tgbSimClearTimers();
+  TGB.simMsgs = [];
   const bot = tgbBotById(id);
   if (bot) {
     TGB.draft = {
       id: bot.id, name: bot.name, bot_type: bot.bot_type, token: bot.token || "",
       api_base: bot.api_base || "https://api.telegram.org", proxy: bot.proxy || "",
-      enabled: !!bot.enabled,
+      avatar: bot.avatar || "", enabled: !!bot.enabled,
       graph: JSON.parse(JSON.stringify(bot.graph || { nodes: [], edges: [] })),
     };
   } else {
@@ -448,11 +640,17 @@ function tgbSelectBot(id) {
       graph: { nodes: [], edges: [] } };
   }
   TGB.dirty = false;
+  if (keepUndo) { TGB.undoBase = tgbGraphSnap(); TGB.undoMergeKey = ""; tgbSyncUndoButtons(); }
+  else tgbUndoReset();
   tgbRenderSide();
   tgbSyncSelect();
   tgbRenderApp();
   if (id && $("tgbLogsPane")) tgbLoadLogs(id);
+  if (id && TGB.bottomTab === "msgs") tgbLoadMsgs(id);
   if (id && TGB.bottomTab === "saved") tgbLoadSaved(id);
+  if (id && TGB.bottomTab === "users") tgbLoadUsers(id);
+  if (id && TGB.bottomTab === "db") tgbLoadDb(id);
+  tgbRefreshMsgBadge();
 }
 
 function tgbSyncSelect() {
@@ -491,10 +689,11 @@ function tgbRenderPalette() {
     if (!items.length) return "";
     return '<div class="tgb-pal-title">' + g[1] + "（" + items.length + "）</div>" + items.map(function (n) {
       return '<div class="tgb-pal-item" data-type="' + tgbEsc(n.type) +
-        '" title="' + tgbEsc(n.desc) + '" style="--tgb-color:' + tgbEsc(n.color) + '">' +
+        '" title="' + tgbEsc(n.desc) + " · 拖到画布或直接单击添加" +
+        '" style="--tgb-color:' + tgbEsc(n.color) + '">' +
         '<span class="tgb-pal-ic"><i class="bi ' + tgbEsc(n.icon) + '"></i></span>' +
         '<span class="tgb-pal-tx"><b>' + tgbEsc(n.name) + "</b><small>" +
-        tgbEsc(n.desc.slice(0, 16)) + "</small></span></div>";
+        tgbEsc(n.desc) + "</small></span></div>";
     }).join("");
   }).join("");
 }
@@ -506,13 +705,10 @@ function tgbRenderApp() {
   set("tgbToken", d.token);
   set("tgbApiBase", d.api_base);
   set("tgbProxy", d.proxy);
+  set("tgbAvatar", d.avatar);
   const sel = $("tgbType"); if (sel) sel.value = d.bot_type;
   const bs = $("tgbBotSelect"); if (bs && tgbBotById(d.id)) bs.value = d.id;
-  const btn = $("tgbToggle");
-  if (btn) {
-    btn.classList.toggle("on", !!d.enabled);
-    btn.innerHTML = '<i class="bi bi-power"></i> ' + (d.enabled ? "已启用" : "启用");
-  }
+  tgbSyncTopToggle();
   const st = $("tgbStatus");
   if (st) {
     st.className = "tgb-status" + (TGB.dirty ? " err" : "");
@@ -520,7 +716,44 @@ function tgbRenderApp() {
   }
   tgbRenderCanvas();
   tgbRenderInspector();
+  tgbSyncUndoButtons();
+  tgbSimRender();
 }
+
+/* ---------------- 撤销 / 重做（画布快照栈） ---------------- */
+const TGB_UNDO_MAX = 80;
+function tgbGraphSnap() { return JSON.stringify(tgbGraph()); }
+function tgbSyncUndoButtons() {
+  const u = $("tgbUndo"), r = $("tgbRedo");
+  if (u) {
+    u.disabled = !TGB.undoStack.length;
+    u.title = TGB.undoStack.length ? ("撤销上一步（Ctrl+Z，可撤销 " + TGB.undoStack.length + " 步）") : "暂无可撤销的操作";
+  }
+  if (r) {
+    r.disabled = !TGB.redoStack.length;
+    r.title = TGB.redoStack.length ? ("重做（Ctrl+Y，可重做 " + TGB.redoStack.length + " 步）") : "暂无可重做的操作";
+  }
+}
+function tgbUndoReset() {
+  TGB.undoStack = []; TGB.redoStack = [];
+  TGB.undoBase = tgbGraphSnap();
+  TGB.undoMergeKey = ""; TGB.undoMergeAt = 0;
+  tgbSyncUndoButtons();
+}
+function tgbUndoStep(stack, other, tip) {
+  if (!stack.length) return;
+  const cur = tgbGraphSnap();
+  const prev = stack.pop();
+  other.push(cur);
+  TGB.draft.graph = JSON.parse(prev);
+  TGB.selectedId = ""; TGB.selectedEdge = "";
+  TGB.dirty = true;
+  TGB.undoBase = prev; TGB.undoMergeKey = "";
+  tgbRenderApp();
+  toast(tip, "ok");
+}
+function tgbUndo() { tgbUndoStep(TGB.undoStack, TGB.redoStack, "已撤销上一步操作"); }
+function tgbRedo() { tgbUndoStep(TGB.redoStack, TGB.undoStack, "已重做操作"); }
 
 /* ---------------- 画布：节点 / 连线渲染 ---------------- */
 function tgbGraph() {
@@ -596,7 +829,9 @@ function tgbTestOptions() {
           const t = cell.trim(), i = t.indexOf(":");
           if (i < 1) return;
           const label = t.slice(0, i).trim(), cb = t.slice(i + 1).trim();
-          if (label && cb) addBtn(cb.charAt(0) === "/" ? "text" : "callback", cb, label);
+          if (!label || !cb) return;
+          if (tgbButtonUrl(cb)) return;   // 跳转链接按钮不发回调，不列入回调测试选项
+          addBtn(cb.charAt(0) === "/" ? "text" : "callback", cb, label);
         });
       });
     });
@@ -624,6 +859,7 @@ function tgbRefreshTestOptions() {
   if (keepBtn !== "" && Number(keepBtn) < opts.btns.length) btnSel.value = keepBtn;
   cmdSel.title = opts.cmds.length ? ("已配置 " + opts.cmds.length + " 个触发入口") : "当前画布暂无触发节点";
   btnSel.title = opts.btns.length ? ("已配置 " + opts.btns.length + " 个按钮功能") : "当前画布暂无按钮定义";
+  if (typeof tgbSimRender === "function") tgbSimRender();
 }
 function tgbAddNode(type, x, y) {
   const spec = tgbNodeSpec(type);
@@ -648,7 +884,13 @@ function tgbNodeSummary(n) {
 function tgbNodeHtml(n) {
   const spec = tgbNodeSpec(n.type);
   const isCond = n.type === "logic.condition";
-  return '<div class="tgb-node' + (TGB.selectedId === n.id ? " sel" : "") +
+  const edges = tgbGraph().edges || [];
+  const linkCls =
+    (edges.some(function (e) { return e.to === n.id; }) ? " has-in" : "") +
+    (edges.some(function (e) { return e.from === n.id && !(e.branch || ""); }) ? " has-out" : "") +
+    (edges.some(function (e) { return e.from === n.id && e.branch === "yes"; }) ? " has-yes" : "") +
+    (edges.some(function (e) { return e.from === n.id && e.branch === "no"; }) ? " has-no" : "");
+  return '<div class="tgb-node' + (TGB.selectedId === n.id ? " sel" : "") + linkCls +
     '" data-id="' + tgbEsc(n.id) + '" style="left:' + n.x + "px;top:" + n.y +
     "px;--tgb-color:" + tgbEsc(spec.color) + '">' +
     '<span class="tgb-port in" data-port="in" title="输入：从输出圆点拖线到这里"></span>' +
@@ -676,6 +918,13 @@ function tgbApplyTransform() {
   const c = $("tgbCanvas");
   if (c) c.style.transform = "translate(" + TGB.panX + "px," + TGB.panY +
     "px) scale(" + TGB.scale + ")";
+  // 无限点阵：stage 背景随平移/缩放同步（transform-origin 0 0，画布原点映射到 pan 偏移）
+  const st = $("tgbStage");
+  if (st) {
+    const g = 20 * TGB.scale;
+    st.style.backgroundSize = g + "px " + g + "px";
+    st.style.backgroundPosition = TGB.panX + "px " + TGB.panY + "px";
+  }
   const z = $("tgbZoom");
   if (z) z.textContent = Math.round(TGB.scale * 100) + "%";
 }
@@ -695,12 +944,22 @@ function tgbDrawWiresOnly() {
     if (!from || !to || !to.in) return "";
     const p = from[e.branch || "out"] || from.out;
     if (!p) return "";
+    const sel = TGB.selectedEdge === e.id;
     const cls = "tgb-wire" + (e.branch === "yes" ? " yes" : e.branch === "no" ? " no" : "") +
-      (TGB.selectedEdge === e.id ? " sel" : "");
+      (sel ? " sel" : "");
     const d = tgbWireD(p, to.in);
-    return '<path class="' + cls + '" d="' + d + '"></path>' +
-      '<path class="tgb-wire-hit" data-edge="' + tgbEsc(e.id) + '" d="' + d + '"></path>';
+    const mx = ((p.x + to.in.x) / 2).toFixed(1), my = ((p.y + to.in.y) / 2).toFixed(1);
+    return '<g class="tgb-edge' + (sel ? " sel" : "") + '" data-edge="' + tgbEsc(e.id) + '">' +
+      '<path class="' + cls + '" d="' + d + '"></path>' +
+      '<path class="tgb-wire-hit" data-edge="' + tgbEsc(e.id) + '" d="' + d + '"></path>' +
+      '<g class="tgb-wire-del" data-del-edge="' + tgbEsc(e.id) + '" title="删除连线">' +
+      '<circle class="tgb-del-bg" cx="' + mx + '" cy="' + my + '" r="9"></circle>' +
+      '<path class="tgb-del-x" d="M ' + (Number(mx) - 3) + " " + (Number(my) - 3) +
+        " L " + (Number(mx) + 3) + " " + (Number(my) + 3) + " M " + (Number(mx) + 3) + " " +
+        (Number(my) - 3) + " L " + (Number(mx) - 3) + " " + (Number(my) + 3) + '"></path>' +
+      "</g></g>";
   }).join("") + (TGB.tmpWire ? '<path class="tgb-tmp-wire" d="' + TGB.tmpWire + '"></path>' : "");
+  tgbFlowApply();
 }
 function tgbRenderCanvas() {
   const nbox = $("tgbNodes");
@@ -709,32 +968,233 @@ function tgbRenderCanvas() {
   tgbDrawWiresOnly();
   tgbApplyTransform();
   tgbRefreshTestOptions();
+  tgbFlowApply();
+}
+
+/* ---------------- 测试执行路径高亮 + 连线传输特效 ---------------- */
+function tgbFlowAddEdgeFx(svg, edgeId, status) {
+  const grp = svg.querySelector('.tgb-edge[data-edge="' + edgeId + '"]');
+  if (!grp || grp.querySelector(".tgb-wire-flow")) return;
+  const wire = grp.querySelector(".tgb-wire");
+  if (!wire) return;
+  const d = wire.getAttribute("d");
+  const ns = "http://www.w3.org/2000/svg";
+  const err = status === "err";
+  const line = document.createElementNS(ns, "path");
+  line.setAttribute("class", "tgb-wire-flow" + (err ? " err" : ""));
+  line.setAttribute("d", d);
+  const dot = document.createElementNS(ns, "circle");
+  dot.setAttribute("r", "4.5");
+  dot.setAttribute("class", "tgb-flow-packet" + (err ? " err" : ""));
+  const motion = document.createElementNS(ns, "animateMotion");
+  motion.setAttribute("dur", "0.85s");
+  motion.setAttribute("repeatCount", "indefinite");
+  motion.setAttribute("path", d);
+  dot.appendChild(motion);
+  const del = grp.querySelector(".tgb-wire-del");
+  if (del) { grp.insertBefore(line, del); grp.insertBefore(dot, del); }
+  else { grp.appendChild(line); grp.appendChild(dot); }
+}
+function tgbFlowApply() {
+  const nbox = $("tgbNodes"), svg = $("tgbWires");
+  if (!nbox || !svg) return;
+  const f = TGB.flow || (TGB.flow = { nodes: {}, edges: {}, timers: [] });
+  Object.keys(f.nodes).forEach(function (id) {
+    const el = nbox.querySelector('.tgb-node[data-id="' + id + '"]');
+    if (el) el.classList.add(f.nodes[id] === "err" ? "tgb-flow-err" : "tgb-flow-ok");
+  });
+  Object.keys(f.edges).forEach(function (eid) { tgbFlowAddEdgeFx(svg, eid, f.edges[eid]); });
+}
+function tgbFlowPulseNode(nodeId, status) {
+  const nbox = $("tgbNodes");
+  if (!nodeId || !nbox) return;
+  const el = nbox.querySelector('.tgb-node[data-id="' + nodeId + '"]');
+  if (!el) return;
+  const hitCls = status === "err" ? "tgb-flow-hit-err" : "tgb-flow-hit";
+  el.classList.remove("tgb-flow-hit", "tgb-flow-hit-err");
+  // 强制重排，保证同一节点连续被触发时弹跳动画能重放
+  void el.offsetWidth;
+  el.classList.add(hitCls);
+  const tid = setTimeout(function () { el.classList.remove(hitCls); }, 720);
+  if (TGB.flow) TGB.flow.timers.push(tid);
+}
+function tgbFlowClear() {
+  const f = TGB.flow || (TGB.flow = { nodes: {}, edges: {}, timers: [] });
+  (f.timers || []).forEach(clearTimeout);
+  TGB.flow = { nodes: {}, edges: {}, timers: [] };
+  const nbox = $("tgbNodes"), svg = $("tgbWires");
+  if (nbox) nbox.querySelectorAll(".tgb-flow-ok, .tgb-flow-err, .tgb-flow-hit, .tgb-flow-hit-err")
+    .forEach(function (el) { el.classList.remove("tgb-flow-ok", "tgb-flow-err", "tgb-flow-hit", "tgb-flow-hit-err"); });
+  if (svg) svg.querySelectorAll(".tgb-wire-flow, .tgb-flow-packet")
+    .forEach(function (el) { el.remove(); });
+}
+function tgbFlowPlay(steps) {
+  tgbFlowClear();
+  if (!steps || !steps.length) return;
+  const edges = tgbGraph().edges || [];
+  const executed = [];
+  const stepMs = Math.max(220, Math.min(460, Math.round(2200 / Math.max(1, steps.length))));
+  steps.forEach(function (s, i) {
+    let edgeId = "";
+    if (s.id) {
+      for (let k = executed.length - 1; k >= 0 && !edgeId; k--) {
+        const hit = edges.find(function (e) { return e.to === s.id && e.from === executed[k]; });
+        if (hit) edgeId = hit.id;
+      }
+      executed.push(s.id);
+    }
+    const st = s.status === "err" ? "err" : "ok";
+    const nodeId = s.id, delay = i * stepMs;
+    TGB.flow.timers.push(setTimeout(function () {
+      if (nodeId) TGB.flow.nodes[nodeId] = st;
+      if (edgeId) TGB.flow.edges[edgeId] = st;
+      const nbox = $("tgbNodes"), svg = $("tgbWires");
+      if (nodeId && nbox) {
+        const el = nbox.querySelector('.tgb-node[data-id="' + nodeId + '"]');
+        if (el) el.classList.add(st === "err" ? "tgb-flow-err" : "tgb-flow-ok");
+      }
+      if (edgeId && svg) tgbFlowAddEdgeFx(svg, edgeId, st);
+    }, delay));
+    // 触发节点立即弹跳；后续节点等连线光点跑到输入端时再弹跳，形成「传连线→节点动」的接力
+    if (nodeId) {
+      TGB.flow.timers.push(setTimeout(function () {
+        tgbFlowPulseNode(nodeId, st);
+      }, delay + (edgeId ? 560 : 40)));
+    }
+  });
 }
 function tgbStagePoint(e) {
   const rect = $("tgbStage").getBoundingClientRect();
   return { x: (e.clientX - rect.left - TGB.panX) / TGB.scale,
            y: (e.clientY - rect.top - TGB.panY) / TGB.scale };
 }
-function tgbMarkDirty() {
+function tgbMarkDirty(mergeKey) {
+  const snap = tgbGraphSnap();
+  if (snap !== TGB.undoBase) {
+    const now = Date.now();
+    const merge = mergeKey && TGB.undoMergeKey === mergeKey && (now - TGB.undoMergeAt) < 800;
+    if (!merge) {
+      TGB.undoStack.push(TGB.undoBase);
+      if (TGB.undoStack.length > TGB_UNDO_MAX) TGB.undoStack.shift();
+    }
+    TGB.redoStack = [];
+    TGB.undoBase = snap;
+    TGB.undoMergeKey = mergeKey || "";
+    TGB.undoMergeAt = now;
+  }
   TGB.dirty = true;
   const st = $("tgbStatus");
   if (st) { st.className = "tgb-status err"; st.textContent = "有未保存更改"; }
+  tgbSyncUndoButtons();
 }
 
 /* ---------------- 属性面板 ---------------- */
+/* 按钮值 → 跳转链接（与后端 _button_url 保持一致）：网址 / t.me 群频道 / @用户名 / tg:// / mailto: */
+function tgbButtonUrl(v) {
+  let s = String(v == null ? "" : v).trim();
+  if (!s) return "";
+  let low = s.toLowerCase();
+  const pres = ["url:", "url=", "link:", "link=", "链接:", "链接=", "网址:", "网址="];
+  for (let i = 0; i < pres.length; i++) {
+    if (low.indexOf(pres[i]) === 0) { s = s.slice(pres[i].length).trim(); low = s.toLowerCase(); break; }
+  }
+  if (!s) return "";
+  if (low.charAt(0) === "@") {
+    const name = s.slice(1).trim();
+    return /^[A-Za-z0-9_]{3,64}$/.test(name) ? "https://t.me/" + name : "";
+  }
+  if (/^(https?:\/\/|tg:\/\/|mailto:)/i.test(s)) return s.slice(0, 256);
+  if (/^(t\.me\/|telegram\.me\/|telegram\.dog\/)/i.test(s)) return ("https://" + s).slice(0, 256);
+  return "";
+}
+/* 按钮解析与实时预览：与后端 _parse_keyboard 保持一致（多按钮 + 多布局 + 跳转链接） */
+function tgbParseKeyboard(raw, layout) {
+  const rows = [];
+  String(raw == null ? "" : raw).replace(/\|/g, "\n").replace(/;/g, "\n").replace(/；/g, "\n")
+    .split(/\r?\n/).forEach(function (line) {
+      line = line.trim();
+      if (!line) return;
+      const row = [];
+      line.split(/[,，]/).forEach(function (item) {
+        item = item.trim();
+        if (!item) return;
+        let label, cb;
+        const ci = item.search(/[:：]/);
+        if (ci >= 0) { label = item.slice(0, ci); cb = item.slice(ci + 1); }
+        else { label = item; cb = item; }
+        label = label.trim().slice(0, 60);
+        if (!label) return;
+        const url = tgbButtonUrl(cb);
+        row.push({ label: label, cb: cb.trim().slice(0, 60), url: url });
+      });
+      if (row.length) rows.push(row);
+    });
+  if (!rows.length) return [];
+  const lay = String(layout || "").trim();
+  if (lay.indexOf("全部") === 0 || lay.toLowerCase() === "row" || lay.toLowerCase() === "single") {
+    return [[].concat.apply([], rows)];
+  }
+  const m = /\d+/.exec(lay);
+  const n = m ? parseInt(m[0], 10) : 0;
+  if (n > 0 && lay.toLowerCase() !== "auto") {
+    const flat = [].concat.apply([], rows), out = [];
+    for (let i = 0; i < flat.length; i += n) out.push(flat.slice(i, i + n));
+    return out;
+  }
+  return rows;
+}
+function tgbKbPreviewHtml(raw, layout) {
+  const rows = tgbParseKeyboard(raw, layout);
+  if (!rows.length) return '<div class="tgb-kb-prev-empty">暂无按钮（填写上方按钮后在此预览排列效果）</div>';
+  return rows.map(function (row) {
+    return '<div class="tgb-kb-prev-row">' + row.map(function (b) {
+      const tip = b.url ? ("跳转链接：" + b.url) : ("回调：" + b.cb);
+      return '<span class="tgb-kb-prev-btn' + (b.url ? " is-url" : "") + '" title="' + tgbEsc(tip) + '">' +
+        tgbEsc(b.label) + (b.url ? '<span class="tgb-kb-prev-arr">↗</span>' : "") + "</span>";
+    }).join("") + "</div>";
+  }).join("");
+}
+function tgbKbPreviewRefresh() {
+  const box = $("tgbKbPrev");
+  if (!box) return;
+  const ins = $("tgbInspector");
+  if (!ins) return;
+  const rawEl = ins.querySelector('textarea[data-k="keyboard"], textarea[data-k="buttons"]');
+  const layEl = ins.querySelector('select[data-k="layout"]');
+  const n = tgbGraph().nodes.find(function (x) { return x.id === TGB.selectedId; });
+  const raw = rawEl ? rawEl.value : ((n && n.params && (n.params.keyboard || n.params.buttons)) || "");
+  const lay = layEl ? layEl.value : ((n && n.params && n.params.layout) || "");
+  box.innerHTML = tgbKbPreviewHtml(raw, lay);
+}
 function tgbRenderInspector() {
   const box = $("tgbInspector");
   if (!box) return;
   const d = TGB.draft || { graph: { nodes: [] } };
   const n = (tgbGraph().nodes || []).find(function (x) { return x.id === TGB.selectedId; });
+  const selEdge = (tgbGraph().edges || []).find(function (x) { return x.id === TGB.selectedEdge; });
+  if (!n && selEdge) {
+    const gn = tgbGraph().nodes || [];
+    const from = gn.find(function (x) { return x.id === selEdge.from; });
+    const to = gn.find(function (x) { return x.id === selEdge.to; });
+    const bt = selEdge.branch === "yes" ? "（是）" : selEdge.branch === "no" ? "（否）" : "";
+    box.innerHTML = '<div class="tgb-ins-hd" style="color:#ffd166"><i class="bi bi-link-45deg"></i> 连线属性</div>' +
+      '<div class="tgb-ins-desc">连接：' + tgbEsc(from ? (from.label || from.type) : selEdge.from) + bt +
+      " → " + tgbEsc(to ? (to.label || to.type) : selEdge.to) + "</div>" +
+      '<div class="tgb-ins-desc">也可将鼠标移到连线上，点击中部的红色 × 直接删除。</div>' +
+      '<button class="tgb-btn danger" id="tgbDelEdge" style="margin-top:6px"><i class="bi bi-trash"></i> 删除该连线</button>';
+    return;
+  }
   if (!n) {
     box.innerHTML = '<div class="tgb-ins-hd"><i class="bi bi-diagram-3"></i> 节点属性</div>' +
       '<div class="tgb-ins-desc">点击画布节点编辑参数；从左侧拖入节点、从右侧圆点拖到左侧圆点即可连线；选中后按 Delete 删除。</div>' +
       '<div class="tgb-help-card"><b>当前流程</b><br>' +
       tgbGraph().nodes.length + " 个节点 · " + tgbGraph().edges.length + " 条连线<br><br>" +
       "<b>可用模板变量</b><br>" + (TGB.meta.variables || []).map(function (v) {
-        return '<span class="tgb-var">{{' + tgbEsc(v) + "}}</span>";
-      }).join("") + "<br><br><b>小贴士</b><br>条件节点有「是 / 否」两个输出端口；" +
+        const desc = TGB_VAR_DESC[v] || "模板变量";
+        return '<div class="tgb-var-row"><span class="tgb-var" title="' + tgbEsc(desc) + '">{{' +
+          tgbEsc(v) + "}}</span>" + '<span class="tgb-var-desc">' + tgbEsc(desc) + "</span></div>";
+      }).join("") + "<br><b>小贴士</b><br>在消息内容等输入框输入 <code>{{</code> 会自动弹出模板变量提示，可按关键字筛选、↑↓ 选择、Enter 插入；" +
+      "条件节点有「是 / 否」两个输出端口；" +
       "AI 节点未填 API Key 时会直接把提示词作为回复，方便先跑通流程。" +
       "<br><br>Webhook 端点：<code>/api/tgbot/hook/" + tgbEsc(d.id || "<bot_id>") + "</code>" +
       "</div>";
@@ -770,6 +1230,11 @@ function tgbRenderInspector() {
     }
     return '<div class="tgb-field"><label>' + tgbEsc(f.label) + "</label>" + ctl + "</div>";
   }).join("");
+  const kbPrev = (n.type === "action.reply" || n.type === "action.keyboard")
+    ? '<div class="tgb-field"><label>按钮预览（实时）</label>' +
+      '<div class="tgb-ins-desc" style="margin:0 0 6px">每行一组、组内按钮并排显示；可用「按钮布局」统一改成每行 1~4 个或全部一行。跳转按钮写法：<code>标签:https://...</code>、<code>标签:@频道或群</code>、<code>标签:t.me/xxx</code>（显示 ↗，点击打开链接/群/频道，不触发回调）。</div>' +
+      '<div id="tgbKbPrev" class="tgb-kb-prev"></div></div>'
+    : "";
   const hookTip = n.type === "trigger.webhook"
     ? '<div class="tgb-field"><label>Webhook 触发地址</label>' +
       '<div style="display:flex;gap:6px;align-items:center">' +
@@ -786,12 +1251,19 @@ function tgbRenderInspector() {
       '<button class="tgb-btn" id="tgbDbPreview"><i class="bi bi-table"></i> 查看自动匹配字段</button>' +
       '<div id="tgbDbPreviewOut" style="margin-top:6px"></div></div>'
     : "";
+  const setMenuTip = n.type === "action.setmenu"
+    ? '<div class="tgb-field"><label>底部命令菜单</label>' +
+      '<div class="tgb-ins-desc" style="margin:0 0 6px">每行一条「/命令 说明」（支持空格、冒号或竖线分隔，可按 <code>{{变量}}</code> 动态生成）。配置后模拟窗口左下会出现蓝色「菜单」按钮，点击即可按列表测试命令；点下方按钮可立即把菜单注册到真实 Telegram Bot（setMyCommands），或连线后由触发节点执行时自动注册。</div>' +
+      '<button class="tgb-btn" id="tgbMenuReg"><i class="bi bi-list-task"></i> 注册菜单到 Telegram</button>' +
+      '<div id="tgbMenuRegOut" style="margin-top:6px"></div></div>'
+    : "";
   box.innerHTML = '<div class="tgb-ins-hd" style="color:' + tgbEsc(spec.color) + '">' +
     '<i class="bi ' + tgbEsc(spec.icon) + '"></i>' + tgbEsc(spec.name) + "</div>" +
     '<div class="tgb-ins-desc">' + tgbEsc(spec.desc) + "</div>" +
     '<div class="tgb-field"><label>节点标题</label><input id="tgbNodeLabel" value="' +
-      tgbEsc(n.label || spec.name) + '"></div>' + fields + hookTip + saveDbTip +
+      tgbEsc(n.label || spec.name) + '"></div>' + fields + kbPrev + hookTip + saveDbTip + setMenuTip +
     '<button class="tgb-btn danger" id="tgbDelNode" style="margin-top:6px"><i class="bi bi-trash"></i> 删除该节点</button>';
+  tgbKbPreviewRefresh();
   if (n.type === "trigger.webhook") {
     const copyBtn = $("tgbCopyHook");
     if (copyBtn) copyBtn.onclick = function () {
@@ -855,6 +1327,105 @@ function tgbRenderInspector() {
       });
     };
   }
+  if (n.type === "action.setmenu") {
+    const regBtn = $("tgbMenuReg");
+    if (regBtn) regBtn.onclick = function () {
+      const out = $("tgbMenuRegOut");
+      const ins = $("tgbInspector");
+      const cmdEl = ins && ins.querySelector('textarea[data-k="commands"]');
+      const scopeEl = ins && ins.querySelector('select[data-k="scope"]');
+      const commands = (cmdEl && cmdEl.value) || "";
+      const scope = (scopeEl && scopeEl.value) || "";
+      if (!TGB.draft || !TGB.draft.id) {
+        if (out) out.innerHTML = '<span style="color:#fbbf24">请先保存 Bot 并配置 Token 后再注册菜单。</span>';
+        return;
+      }
+      if (out) out.innerHTML = '<span style="color:#8bc6f5">正在注册到 Telegram…</span>';
+      (TGB.dirty ? tgbSave() : Promise.resolve(TGB.draft)).then(function (saved) {
+        if (!saved || !saved.id) throw new Error("请先保存 Bot 配置后再注册菜单");
+        return tgbApi("/api/tgbot/bots/" + encodeURIComponent(saved.id) + "/menu",
+                      { commands: commands, scope: scope }, "POST");
+      }).then(function (r) {
+        if (!out) return;
+        if (!r || !r.ok) {
+          out.innerHTML = '<span style="color:#fb7185">' + tgbEsc(tgbErr(r && r.error, "注册菜单失败")) + "</span>";
+          return;
+        }
+        const cs = r.commands || [];
+        out.innerHTML = '<span style="color:#7ee0c0">已注册 ' + cs.length + ' 条命令到 Telegram 底部菜单</span>' +
+          '<div style="font-size:10.5px;color:#8bc6f5;margin-top:3px">' +
+          tgbEsc(cs.map(function (c) { return "/" + c.command; }).join("、")) + "</div>";
+        tgbSimRender();
+        if (TGB.currentId) tgbLoadLogs(TGB.currentId);
+      }).catch(function (e) {
+        if (out) out.innerHTML = '<span style="color:#fb7185">' + tgbEsc(tgbErr(e, "注册菜单失败")) + "</span>";
+      });
+    };
+  }
+}
+
+/* ---------------- 属性面板 {{ 模板变量关键字自动提示 ---------------- */
+function tgbVarPopup() {
+  let p = $("tgbVarPopup");
+  if (!p) {
+    p = document.createElement("div");
+    p.id = "tgbVarPopup";
+    p.className = "tgb-var-pop";
+    p.style.display = "none";
+    (document.body || document.documentElement).appendChild(p);
+  }
+  return p;
+}
+function tgbVarHintClose() {
+  const p = $("tgbVarPopup");
+  if (p) p.style.display = "none";
+  TGB.varHint = null;
+}
+function tgbVarHintCheck(el) {
+  if (!el || (el.tagName !== "TEXTAREA" && el.tagName !== "INPUT")) { tgbVarHintClose(); return; }
+  if (el.dataset.k == null && el.id !== "tgbNodeLabel") { tgbVarHintClose(); return; }
+  const pos = typeof el.selectionStart === "number" ? el.selectionStart : -1;
+  if (pos < 0) { tgbVarHintClose(); return; }
+  const before = el.value.slice(0, pos);
+  const m = before.match(/\{\{([^{}\n]*)$/);
+  if (!m) { tgbVarHintClose(); return; }
+  const kw = (m[1] || "").trim().toLowerCase();
+  const vars = (TGB.meta && TGB.meta.variables) || [];
+  const items = vars.filter(function (v) { return !kw || String(v).toLowerCase().indexOf(kw) >= 0; });
+  if (!items.length) { tgbVarHintClose(); return; }
+  TGB.varHint = { el: el, start: pos - m[0].length, kw: kw, items: items, active: 0 };
+  const p = tgbVarPopup();
+  p.innerHTML = '<div class="tgb-var-pop-hd"><i class="bi bi-braces"></i> 模板变量' +
+    (kw ? " · 匹配「" + tgbEsc(m[1]) + "」" : "") +
+    '<span class="tip">↑↓ 选择 · Enter 插入 · Esc 关闭</span></div>' +
+    '<div class="tgb-var-pop-list">' + items.map(function (v, i) {
+      return '<div class="tgb-var-pop-item' + (i === 0 ? " active" : "") + '" data-i="' + i + '">' +
+        '<span class="v">{{' + tgbEsc(v) + "}}</span>" +
+        '<span class="desc">' + tgbEsc(TGB_VAR_DESC[v] || "模板变量") + "</span></div>";
+    }).join("") + "</div>";
+  const r = el.getBoundingClientRect();
+  p.style.display = "block";
+  const popH = p.offsetHeight || 180;
+  const left = Math.max(8, Math.min(r.left, window.innerWidth - 300));
+  const top = (r.bottom + popH + 6 > window.innerHeight && r.top - popH - 6 > 0)
+    ? (r.top - popH - 6) : (r.bottom + 4);
+  p.style.left = left + "px";
+  p.style.top = top + "px";
+  p.style.minWidth = Math.min(Math.max(r.width, 220), 340) + "px";
+}
+function tgbVarHintAccept(idx) {
+  const h = TGB.varHint;
+  if (!h || !h.items[idx]) return;
+  const el = h.el, v = h.items[idx];
+  const pos = typeof el.selectionStart === "number" ? el.selectionStart : el.value.length;
+  const ins = "{{" + v + "}}";
+  el.value = el.value.slice(0, h.start) + ins + el.value.slice(pos);
+  const caret = h.start + ins.length;
+  try { el.setSelectionRange(caret, caret); } catch (_) {}
+  tgbVarHintClose();
+  el.focus();
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+  el.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
 /* ---------------- 画布交互绑定 ---------------- */
@@ -892,6 +1463,8 @@ function tgbBindWorkbench() {
   on("tgbZoomOut", "click", function () { TGB.scale = Math.max(.35, TGB.scale / 1.15); tgbApplyTransform(); });
   on("tgbZoomFit", "click", function () { TGB.scale = 1; TGB.panX = 0; TGB.panY = 0; tgbApplyTransform(); });
   on("tgbAutoLayout", "click", tgbAutoLayout);
+  on("tgbUndo", "click", tgbUndo);
+  on("tgbRedo", "click", tgbRedo);
   on("tgbClear", "click", function () {
     tgbGraph().nodes = []; tgbGraph().edges = [];
     TGB.selectedId = ""; TGB.selectedEdge = ""; tgbMarkDirty();
@@ -940,25 +1513,37 @@ function tgbBindWorkbench() {
   });
   on("tgbTestDry", "click", function () { tgbTest(true); });
   on("tgbTestReal", "click", function () { tgbTest(false); });
+  tgbBindSim();
   on("tgbBottomFold", "click", function () {
     const collapsed = $("tgbBottom").classList.toggle("collapsed");
     const rz = $("tgbResizer");
     if (rz) rz.classList.toggle("hidden", collapsed);
   });
-  [["tgbTabTest", "test"], ["tgbTabLogs", "logs"], ["tgbTabSaved", "saved"]].forEach(function (x) {
+  [["tgbTabTest", "test"], ["tgbTabMsgs", "msgs"],
+   ["tgbTabLogs", "logs"], ["tgbTabSaved", "saved"],
+   ["tgbTabUsers", "users"], ["tgbTabDb", "db"]].forEach(function (x) {
     on(x[0], "click", function () {
       TGB.bottomTab = x[1];
       $("tgbBottom").classList.remove("collapsed");
       const rz = $("tgbResizer");
       if (rz) rz.classList.remove("hidden");
       $("tgbTestPane").style.display = x[1] === "test" ? "" : "none";
+      $("tgbMsgsPane").style.display = x[1] === "msgs" ? "" : "none";
       $("tgbLogsPane").style.display = x[1] === "logs" ? "" : "none";
       $("tgbSavedPane").style.display = x[1] === "saved" ? "" : "none";
+      $("tgbUsersPane").style.display = x[1] === "users" ? "" : "none";
+      $("tgbDbPane").style.display = x[1] === "db" ? "" : "none";
       $("tgbTabTest").classList.toggle("tab-active", x[1] === "test");
+      $("tgbTabMsgs").classList.toggle("tab-active", x[1] === "msgs");
       $("tgbTabLogs").classList.toggle("tab-active", x[1] === "logs");
       $("tgbTabSaved").classList.toggle("tab-active", x[1] === "saved");
+      $("tgbTabUsers").classList.toggle("tab-active", x[1] === "users");
+      $("tgbTabDb").classList.toggle("tab-active", x[1] === "db");
+      if (x[1] === "msgs" && TGB.currentId) tgbLoadMsgs(TGB.currentId);
       if (x[1] === "logs" && TGB.currentId) tgbLoadLogs(TGB.currentId);
       if (x[1] === "saved" && TGB.currentId) tgbLoadSaved(TGB.currentId);
+      if (x[1] === "users" && TGB.currentId) tgbLoadUsers(TGB.currentId);
+      if (x[1] === "db" && TGB.currentId) tgbLoadDb(TGB.currentId);
     });
   });
 
@@ -980,6 +1565,7 @@ function tgbBindWorkbench() {
   if (stage && stage.dataset.bound !== "1") {
     stage.dataset.bound = "1";
     stage.addEventListener("wheel", function (e) {
+      if (e.target.closest(".tgb-sim")) return;
       e.preventDefault();
       const before = tgbStagePoint(e);
       const rect = stage.getBoundingClientRect();
@@ -990,11 +1576,14 @@ function tgbBindWorkbench() {
     }, { passive: false });
     // 空白处按下：平移画布 / 取消选中
     stage.addEventListener("mousedown", function (e) {
-      if (e.target.closest(".tgb-node") || e.target.closest(".tgb-stage-tools")) return;
+      if (e.target.closest(".tgb-node") || e.target.closest(".tgb-stage-tools") ||
+          e.target.closest(".tgb-edge") || e.target.closest(".tgb-sim")) return;
       if (e.button !== 0 && e.button !== 1) return;
       TGB.panStart = { x: e.clientX, y: e.clientY, px: TGB.panX, py: TGB.panY, moved: false };
       TGB.selectedId = ""; TGB.selectedEdge = "";
-      tgbRenderCanvas(); tgbRenderInspector();
+      const nbox0 = $("tgbNodes");
+      if (nbox0) nbox0.querySelectorAll(".tgb-node.sel").forEach(function (el) { el.classList.remove("sel"); });
+      tgbDrawWiresOnly(); tgbRenderInspector();
     });
   }
 
@@ -1011,22 +1600,34 @@ function tgbBindWorkbench() {
       const port = e.target.closest(".tgb-port");
       if (port) {
         e.stopPropagation(); e.preventDefault();
+        // 输入端口只作为落点，不能作为连线起点
+        if (port.dataset.port === "in") return;
         const nodeEl = port.closest(".tgb-node");
         TGB.linkFrom = { id: nodeEl.dataset.id, branch: port.dataset.port === "out" ? "" : port.dataset.port };
         const p = tgbPortPos(nodeEl, tgbGraph().nodes.find(function (x) { return x.id === nodeEl.dataset.id; }),
           port.dataset.port);
         TGB.tmpWire = p ? tgbWireD(p, tgbStagePoint(e)) : null;
-        tgbRenderCanvas();
+        // 不在 mousedown 中重建节点 DOM（会销毁按下的端口导致拉线丢失/卡住），只重画连线
+        tgbDrawWiresOnly();
+        tgbSetLinking(true);
         return;
       }
+      // 点卡片任意位置（标题栏或正文摘要）都可选中并在右侧修改参数、拖动位置
       const nodeEl = e.target.closest(".tgb-node");
-      if (!nodeEl || !e.target.closest(".tgb-n-head")) return;
+      if (!nodeEl) return;
       const n = tgbGraph().nodes.find(function (x) { return x.id === nodeEl.dataset.id; });
       if (!n) return;
       e.preventDefault();
       TGB.selectedId = n.id; TGB.selectedEdge = "";
+      // 只切选中 class，不重建 #tgbNodes.innerHTML：保住 mousedown 目标节点，
+      // 否则浏览器会在按下瞬间失去事件目标，出现「拖不动 / 改不了 / 卡住」
+      Array.prototype.forEach.call(nbox.querySelectorAll(".tgb-node.sel"), function (el) {
+        el.classList.remove("sel");
+      });
+      nodeEl.classList.add("sel");
       TGB.dragNode = { id: n.id, sx: e.clientX, sy: e.clientY, x: Number(n.x || 0), y: Number(n.y || 0), moved: false };
-      tgbRenderCanvas(); tgbRenderInspector();
+      nodeEl.classList.add("tgb-drag");
+      tgbRenderInspector();
     });
   }
 
@@ -1034,8 +1635,10 @@ function tgbBindWorkbench() {
   if (svg && svg.dataset.bound !== "1") {
     svg.dataset.bound = "1";
     svg.addEventListener("click", function (e) {
-      const hit = e.target.closest(".tgb-wire-hit");
-      TGB.selectedEdge = hit ? hit.dataset.edge : "";
+      const del = e.target.closest(".tgb-wire-del");
+      if (del) { e.stopPropagation(); tgbDeleteEdge(del.dataset.delEdge); return; }
+      const hit = e.target.closest(".tgb-edge");
+      TGB.selectedEdge = hit ? (hit.dataset.edge || "") : "";
       TGB.selectedId = "";
       tgbRenderCanvas(); tgbRenderInspector();
     });
@@ -1049,26 +1652,65 @@ function tgbBindWorkbench() {
       if (!n) return;
       if (e.target.id === "tgbNodeLabel") {
         n.label = e.target.value;
-        tgbRenderCanvas(); tgbMarkDirty();
+        tgbRenderCanvas(); tgbMarkDirty("label:" + n.id);
         return;
       }
       const k = e.target.dataset.k;
       if (!k) return;
       n.params = n.params || {};
       n.params[k] = e.target.value;
-      tgbMarkDirty();
+      tgbMarkDirty("field:" + n.id + ":" + k);
       if (k === (tgbNodeSpec(n.type).fields[0] || {}).key) tgbRenderCanvas();
+      if (k === "keyboard" || k === "buttons" || k === "layout") tgbKbPreviewRefresh();
+      tgbVarHintCheck(e.target);
     });
+    ins.addEventListener("keyup", function (e) {
+      if (e.key === "Escape") { tgbVarHintClose(); return; }
+      if (["ArrowDown", "ArrowUp", "Enter", "Tab"].indexOf(e.key) >= 0 && TGB.varHint) return;
+      tgbVarHintCheck(e.target);
+    });
+    ins.addEventListener("click", function (e) {
+      if (!TGB.varHint || e.target !== TGB.varHint.el) tgbVarHintCheck(e.target);
+    });
+    ins.addEventListener("keydown", function (e) {
+      const h = TGB.varHint;
+      if (!h || h.el !== e.target) return;
+      if (e.key === "Escape") { e.preventDefault(); tgbVarHintClose(); }
+      else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        const d = e.key === "ArrowDown" ? 1 : -1;
+        h.active = (h.active + d + h.items.length) % h.items.length;
+        const pop = $("tgbVarPopup");
+        if (pop) pop.querySelectorAll(".tgb-var-pop-item").forEach(function (it, i) {
+          it.classList.toggle("active", i === h.active);
+        });
+      } else if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        tgbVarHintAccept(h.active);
+      }
+    });
+    const pop = tgbVarPopup();
+    pop.addEventListener("mousedown", function (e) { e.preventDefault(); });
+    pop.addEventListener("click", function (e) {
+      const it = e.target.closest(".tgb-var-pop-item");
+      if (it) tgbVarHintAccept(Number(it.dataset.i));
+    });
+    document.addEventListener("mousedown", function (e) {
+      if (TGB.varHint && !e.target.closest("#tgbVarPopup") && e.target !== TGB.varHint.el) tgbVarHintClose();
+    });
+    ins.addEventListener("scroll", function () { if (TGB.varHint) tgbVarHintCheck(TGB.varHint.el); }, true);
     ins.addEventListener("change", function (e) {
       const n = tgbGraph().nodes.find(function (x) { return x.id === TGB.selectedId; });
       if (n && e.target.dataset.k) {
         n.params = n.params || {};
         n.params[e.target.dataset.k] = e.target.value;
+        if (e.target.dataset.k === "keyboard" || e.target.dataset.k === "buttons" || e.target.dataset.k === "layout") tgbKbPreviewRefresh();
         tgbRenderCanvas(); tgbMarkDirty();
       }
     });
     ins.addEventListener("click", function (e) {
       if (e.target.closest("#tgbDelNode")) tgbDeleteNode(TGB.selectedId);
+      else if (e.target.closest("#tgbDelEdge")) tgbDeleteEdge(TGB.selectedEdge);
     });
   }
 }
@@ -1103,9 +1745,40 @@ function tgbPalGhostShow(d, e) {
   }
 }
 
+function tgbSetLinking(on) {
+  const st = $("tgbStage");
+  if (st) st.classList.toggle("linking", !!on);
+  const nbox = $("tgbNodes");
+  if (!nbox) return;
+  nbox.querySelectorAll(".tgb-port.linkable, .tgb-port.link-src")
+    .forEach(function (p) { p.classList.remove("linkable", "link-src"); });
+  if (!on || !TGB.linkFrom) return;
+  const from = TGB.linkFrom;
+  const srcPort = from.branch === "yes" ? "yes" : from.branch === "no" ? "no" : "out";
+  const srcEl = nbox.querySelector('.tgb-node[data-id="' + from.id + '"] .tgb-port.' + srcPort);
+  if (srcEl) srcEl.classList.add("link-src");
+  // 仅标记可接入的目标：非自身、且该分支尚未连到此节点
+  const g = tgbGraph();
+  const used = {};
+  (g.edges || []).forEach(function (e) {
+    if (e.from === from.id && (e.branch || "") === (from.branch || "")) used[e.to] = 1;
+  });
+  (g.nodes || []).forEach(function (n) {
+    if (n.id === from.id || used[n.id]) return;
+    const el = nbox.querySelector('.tgb-node[data-id="' + n.id + '"] .tgb-port.in');
+    if (el) el.classList.add("linkable");
+  });
+}
+function tgbDragNodeClean() {
+  const nbox = $("tgbNodes");
+  if (nbox) nbox.querySelectorAll(".tgb-drag")
+    .forEach(function (el) { el.classList.remove("tgb-drag"); });
+}
 function tgbDragStateClean() {
   tgbPalDragClean();
+  tgbDragNodeClean();
   TGB.dragNode = null; TGB.linkFrom = null; TGB.tmpWire = null; TGB.panStart = null;
+  tgbSetLinking(false);
 }
 
 /* 全局拖动 / 拉线 / 键盘删除（只绑定一次） */
@@ -1129,6 +1802,9 @@ if (!window.__tgbGlobalBound) {
     if (e.target.id === "tgbToken") { TGB.draft.token = e.target.value; tgbMarkDirty(); }
     else if (e.target.id === "tgbApiBase") { TGB.draft.api_base = e.target.value; tgbMarkDirty(); }
     else if (e.target.id === "tgbProxy") { TGB.draft.proxy = e.target.value; tgbMarkDirty(); }
+    else if (e.target.id === "tgbAvatar") {
+      TGB.draft.avatar = e.target.value; tgbMarkDirty(); tgbSimRender();
+    }
   });
   document.addEventListener("click", function (e) {
     if (e.target.closest && e.target.closest("#tgbVerify")) tgbVerify();
@@ -1190,8 +1866,13 @@ if (!window.__tgbGlobalBound) {
       const d = TGB.palDrag;
       const st = $("tgbStage");
       if (d.started) {
+        // 用画布矩形判定落点，避免跟随幽灵 / 工具提示 / 模拟窗口等浮层遮挡
+        // elementFromPoint 导致「拖到画布松手却没生成节点」
+        const r = st ? st.getBoundingClientRect() : null;
         const hit = document.elementFromPoint(e.clientX, e.clientY);
-        if (st && hit && hit.closest && hit.closest("#tgbStage")) {
+        const inSim = hit && hit.closest && hit.closest(".tgb-sim");
+        if (r && !inSim && e.clientX >= r.left && e.clientX <= r.right &&
+            e.clientY >= r.top && e.clientY <= r.bottom) {
           const p = tgbStagePoint(e);
           tgbAddNode(d.type, p.x - 100, p.y - 20);
         }
@@ -1208,6 +1889,7 @@ if (!window.__tgbGlobalBound) {
     if (TGB.dragNode) {
       if (TGB.dragNode.moved) tgbMarkDirty();
       TGB.dragNode = null;
+      tgbDragNodeClean();
     }
     if (TGB.linkFrom) {
       const from = TGB.linkFrom;
@@ -1226,21 +1908,28 @@ if (!window.__tgbGlobalBound) {
         }
       }
       TGB.linkFrom = null; TGB.tmpWire = null;
+      tgbSetLinking(false);
       tgbRenderCanvas(); tgbRenderInspector();
     }
     if (TGB.panStart) TGB.panStart = null;
   });
   document.addEventListener("keydown", function (e) {
     if (!findTab(TGB_VIEW_PATH) || !active || active.path !== TGB_VIEW_PATH) return;
-    if (e.key !== "Delete" && e.key !== "Backspace") return;
     const tag = (e.target && e.target.tagName || "").toLowerCase();
     if (tag === "input" || tag === "textarea" || tag === "select") return;
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && (e.key === "z" || e.key === "Z")) {
+      e.preventDefault();
+      if (e.shiftKey) tgbRedo(); else tgbUndo();
+      return;
+    }
+    if (mod && (e.key === "y" || e.key === "Y")) {
+      e.preventDefault(); tgbRedo(); return;
+    }
+    if (e.key !== "Delete" && e.key !== "Backspace") return;
     if (TGB.selectedId) { e.preventDefault(); tgbDeleteNode(TGB.selectedId); }
     else if (TGB.selectedEdge) {
-      e.preventDefault();
-      const g = tgbGraph();
-      g.edges = g.edges.filter(function (x) { return x.id !== TGB.selectedEdge; });
-      TGB.selectedEdge = ""; tgbMarkDirty(); tgbRenderCanvas(); tgbRenderInspector();
+      e.preventDefault(); tgbDeleteEdge(TGB.selectedEdge);
     }
   });
   window.addEventListener("blur", function () {
@@ -1250,6 +1939,12 @@ if (!window.__tgbGlobalBound) {
   });
 }
 
+function tgbDeleteEdge(id) {
+  const g = tgbGraph();
+  g.edges = (g.edges || []).filter(function (x) { return x.id !== id; });
+  if (TGB.selectedEdge === id) TGB.selectedEdge = "";
+  tgbMarkDirty(); tgbRenderCanvas(); tgbRenderInspector();
+}
 function tgbDeleteNode(id) {
   const g = tgbGraph();
   g.nodes = g.nodes.filter(function (x) { return x.id !== id; });
@@ -1296,7 +1991,7 @@ function tgbSave() {
   const name = (d.name || "").trim();
   if (!name) { toast("请填写 Bot 名称", "err"); return Promise.resolve(null); }
   const body = { name: name, bot_type: d.bot_type, token: d.token,
-    api_base: d.api_base, proxy: d.proxy, graph: tgbGraph() };
+    api_base: d.api_base, proxy: d.proxy, avatar: d.avatar || "", graph: tgbGraph() };
   const p = d.id ? tgbApi("/api/tgbot/bots/" + encodeURIComponent(d.id), body, "PUT")
                  : tgbApi("/api/tgbot/bots", body, "POST");
   return p.then(function (res) {
@@ -1304,38 +1999,71 @@ function tgbSave() {
     TGB.currentId = res.bot.id;
     TGB.dirty = false;
     toast("已保存「" + name + "」", "ok");
-    return tgbLoadBots(true).then(function () { tgbSelectBot(TGB.currentId); return res.bot; });
+    return tgbLoadBots(true).then(function () { tgbSelectBot(TGB.currentId, true); return res.bot; });
   });
 }
 function tgbToggle() {
   const d = TGB.draft;
   if (!d || !d.id) { toast("请先保存 Bot 再启用", "err"); return; }
+  const want = !d.enabled;
   tgbApi("/api/tgbot/bots/" + encodeURIComponent(d.id) + "/toggle",
-    { enabled: !d.enabled }, "POST").then(function (res) {
+    { enabled: want }, "POST").then(function (res) {
     if (!res || !res.ok) { toast(tgbErr(res && res.error, "操作失败，请稍后重试"), "err"); return; }
-    toast(d.enabled ? "已停用轮询" : "已启用轮询（后台自动 getUpdates）", "ok");
+    toast(want ? "已启用轮询（后台自动 getUpdates）" : "已停用轮询", "ok");
+    if (res && res.bot) {
+      const b = res.bot;
+      const cur = tgbBotById(b.id);
+      if (cur) { cur.enabled = !!b.enabled; cur.last_error = b.last_error || ""; }
+      d.enabled = !!b.enabled;
+      tgbSyncTopToggle();
+    }
     tgbLoadBots(true);
+    if (TGB.bottomTab === "logs") tgbLoadLogs(d.id);
   });
 }
 function tgbCfgStatusSet(cls, text) {
   [$("tgbStatus"), $("tgbCfgStatus")].forEach(function (st) {
-    if (st) { st.className = "tgb-status" + (cls ? " " + cls : ""); st.textContent = text; }
+    if (st) { st.className = "tgb-status" + (cls ? " " + cls : ""); st.textContent = text; st.title = text || ""; }
   });
+}
+function tgbCfgErrSet(msg) {
+  const box = $("tgbCfgErr");
+  if (!box) return;
+  if (!msg) { box.style.display = "none"; box.textContent = ""; return; }
+  box.style.display = "";
+  box.textContent = msg;
 }
 function tgbVerify() {
   const d = TGB.draft;
   if (!d || !d.id) { toast("请先保存 Bot 再验证 Token", "err"); return; }
   tgbCfgStatusSet("", "验证中…");
+  tgbCfgErrSet("");
   tgbApi("/api/tgbot/bots/" + encodeURIComponent(d.id) + "/verify", {}, "POST").then(function (res) {
     if (!res || !res.ok) {
       const msg = tgbErr(res && res.error, "请检查 Token、代理与网络设置");
-      tgbCfgStatusSet("err", "验证失败：" + msg.slice(0, 24));
+      TGB.lastVerifyErr = msg;
+      tgbCfgStatusSet("err", "验证失败");
+      tgbCfgErrSet("验证失败（完整信息）：" + msg);
       toast(msg, "err");
       return;
     }
+    TGB.lastVerifyErr = "";
     tgbCfgStatusSet("ok", "@" + (res.username || res.first_name || "ok"));
+    tgbCfgErrSet("");
+    tgbSimAvatarReload();
     toast("Token 有效：" + (res.username ? "@" + res.username : res.first_name || "OK"), "ok");
   });
+}
+function tgbSimAvatarReload() {
+  const av = $("tgbSimAvatar"), d = TGB.draft;
+  if (!av || !d) return;
+  av.dataset.sig = "";
+  tgbSimRender();
+  const img = av.querySelector("img");
+  if (img) {
+    const sep = img.src.indexOf("?") >= 0 ? "&" : "?";
+    img.src = img.src + sep + "_t=" + Date.now();
+  }
 }
 function tgbTest(dry) {
   const d = TGB.draft;
@@ -1357,12 +2085,15 @@ function tgbTest(dry) {
     return tgbApi("/api/tgbot/bots/" + encodeURIComponent(saved.id) + "/test", body, "POST");
   }).then(function (res) {
     if (!res || !res.ok) {
+      tgbFlowClear();
       if (out) out.innerHTML = '<span style="color:#fb7185">' + tgbEsc(tgbErr(res && res.error, "测试失败，请稍后重试")) + "</span>";
       return;
     }
     const steps = res.steps || [];
+    tgbFlowPlay(steps);
     let html = '<div style="color:#8bc6f5;margin-bottom:6px">' +
       (dry ? "推演" : "真实发送") + (res.matched ? " · 匹配到触发节点" : " · 无匹配触发节点") +
+      (steps.length ? ' · <span style="color:#7ee0c0">已在画布播放执行路径与传输特效</span>' : "") +
       (res.error ? ' · <span style="color:#fb7185">' + tgbEsc(tgbErr(res.error, "执行出错，请检查节点配置")) + "</span>" : "") + "</div>";
     if (!steps.length) html += '<div style="color:#838e9c">没有节点被执行，请检查触发器配置。</div>';
     steps.forEach(function (s) {
@@ -1373,9 +2104,645 @@ function tgbTest(dry) {
     });
     if (out) out.innerHTML = html;
     if (TGB.currentId) tgbLoadLogs(TGB.currentId);
-    if (TGB.currentId && !dry && TGB.bottomTab === "saved") tgbLoadSaved(TGB.currentId);
+    if (TGB.currentId && !dry) tgbRefreshMsgBadge();
+    if (TGB.currentId && !dry && TGB.bottomTab === "msgs") tgbLoadMsgs(TGB.currentId);
+    if (TGB.currentId && TGB.bottomTab === "saved") tgbLoadSaved(TGB.currentId);
   }).catch(function (e) {
+    tgbFlowClear();
     if (out) out.innerHTML = '<span style="color:#fb7185">' + tgbEsc(tgbErr(e, "测试失败，请检查网络或服务状态后重试")) + "</span>";
+  });
+}
+/* ---------------- 模拟真实 Telegram 聊天窗口（按当前画布实时推演） ---------------- */
+/* 模拟窗口全局拖动：fixed 浮窗，初次落在画布右侧，按住标题栏可在整个页面自由拖动并记忆位置 */
+function tgbSimPosApply() {
+  const sim = $("tgbTgSim"), stage = $("tgbStage");
+  if (!sim) return;
+  let p = null;
+  try { p = JSON.parse(localStorage.getItem("ide.tgbot.simPos") || "null"); } catch (_) {}
+  if (!p && stage) {
+    const sr0 = stage.getBoundingClientRect();
+    if (sr0.width < 100 || sr0.height < 100) return; // 宿主尚未布局，等激活后再定位
+  }
+  const w = 318, margin = 10, vw = window.innerWidth, vh = window.innerHeight;
+  let left, top, height;
+  if (p && isFinite(p.left) && isFinite(p.top)) {
+    left = Math.max(margin, Math.min(p.left, vw - w - margin));
+    height = isFinite(p.height)
+      ? Math.max(180, Math.min(p.height, vh - margin * 2))
+      : Math.max(180, Math.min(420, vh - margin * 2));
+    top = Math.max(margin, Math.min(p.top, vh - height - margin));
+  } else if (stage) {
+    const r = stage.getBoundingClientRect();
+    left = Math.max(margin, r.right - w - 12);
+    height = Math.max(180, Math.min(Math.max(420, r.bottom - 12 - (r.top + 52)), vh - margin * 2));
+    top = Math.max(margin, Math.min(r.top + 52, vh - height - margin));
+  } else {
+    left = vw - w - 12; height = Math.max(180, Math.min(420, vh - margin * 2));
+    top = Math.max(margin, Math.min(52, vh - height - margin));
+  }
+  sim.style.left = left + "px";
+  sim.style.top = top + "px";
+  sim.style.width = w + "px";
+  sim.style.height = height + "px";
+  sim.style.right = "auto";
+  sim.style.bottom = "auto";
+}
+function tgbSimInitDrag() {
+  const sim = $("tgbTgSim"), hd = sim && sim.querySelector(".tgb-sim-hd");
+  if (!hd || sim.dataset.dragBound) return;
+  sim.dataset.dragBound = "1";
+  tgbSimPosApply();
+  hd.addEventListener("mousedown", function (e) {
+    if (e.button !== 0) return;
+    if (e.target.closest && e.target.closest("button")) return;
+    e.preventDefault();
+    const r = sim.getBoundingClientRect();
+    sim.style.left = r.left + "px"; sim.style.top = r.top + "px";
+    sim.style.width = r.width + "px"; sim.style.height = r.height + "px";
+    sim.style.right = "auto"; sim.style.bottom = "auto";
+    const dx = e.clientX - r.left, dy = e.clientY - r.top;
+    hd.classList.add("tgb-sim-dragging");
+    sim.classList.add("tgb-sim-drag");
+    document.body.classList.add("tgb-sim-dragging");
+      const move = function (ev) {
+        const left = Math.max(4, Math.min(ev.clientX - dx, window.innerWidth - r.width - 4));
+        const top = Math.max(4, Math.min(ev.clientY - dy, window.innerHeight - r.height - 4));
+        sim.style.left = left + "px";
+        sim.style.top = top + "px";
+      };
+    const up = function () {
+      document.removeEventListener("mousemove", move);
+      document.removeEventListener("mouseup", up);
+      hd.classList.remove("tgb-sim-dragging");
+      sim.classList.remove("tgb-sim-drag");
+      document.body.classList.remove("tgb-sim-dragging");
+      const rr = sim.getBoundingClientRect();
+      try { localStorage.setItem("ide.tgbot.simPos", JSON.stringify({ left: rr.left, top: rr.top, height: rr.height })); } catch (_) {}
+    };
+    document.addEventListener("mousemove", move);
+    document.addEventListener("mouseup", up);
+  });
+  window.addEventListener("resize", function () {
+    const r = sim.getBoundingClientRect();
+    const h = Math.max(180, Math.min(r.height, window.innerHeight - 12));
+    const top = Math.max(4, Math.min(r.top, window.innerHeight - h - 4));
+    sim.style.left = Math.max(4, Math.min(r.left, window.innerWidth - r.width - 4)) + "px";
+    sim.style.top = top + "px";
+    sim.style.height = h + "px";
+  });
+  // 底部手柄：上下拖动调整窗口高度（向下拉大，到底后自动整体上移继续拉大；双击恢复默认高度）
+  const rs = sim.querySelector(".tgb-sim-resize");
+  if (rs) {
+    rs.addEventListener("mousedown", function (e) {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      const r = sim.getBoundingClientRect(), startY = e.clientY;
+      sim.style.left = r.left + "px"; sim.style.top = r.top + "px";
+      sim.style.width = r.width + "px"; sim.style.height = r.height + "px";
+      sim.style.right = "auto"; sim.style.bottom = "auto";
+      rs.classList.add("tgb-sim-resizing");
+      sim.classList.add("tgb-sim-drag");
+      document.body.classList.add("tgb-sim-resizing");
+      const move = function (ev) {
+        const minH = 180, margin = 6, vh = window.innerHeight;
+        let want = r.height + (ev.clientY - startY);
+        let top = r.top;
+        if (want < minH) want = minH;
+        if (want > vh - top - margin) {
+          top = Math.max(margin, top - (want - (vh - top - margin)));
+          want = Math.max(minH, Math.min(want, vh - top - margin));
+        }
+        sim.style.top = top + "px";
+        sim.style.height = want + "px";
+      };
+      const up = function () {
+        document.removeEventListener("mousemove", move);
+        document.removeEventListener("mouseup", up);
+        rs.classList.remove("tgb-sim-resizing");
+        sim.classList.remove("tgb-sim-drag");
+        document.body.classList.remove("tgb-sim-resizing");
+        const rr = sim.getBoundingClientRect();
+        try { localStorage.setItem("ide.tgbot.simPos", JSON.stringify({ left: rr.left, top: rr.top, height: rr.height })); } catch (_) {}
+      };
+      document.addEventListener("mousemove", move);
+      document.addEventListener("mouseup", up);
+    });
+    rs.addEventListener("dblclick", function () {
+      const r = sim.getBoundingClientRect();
+      const h = Math.max(180, Math.min(420, window.innerHeight - r.top - 10));
+      sim.style.height = h + "px";
+      try { localStorage.setItem("ide.tgbot.simPos", JSON.stringify({ left: r.left, top: r.top, height: h })); } catch (_) {}
+    });
+  }
+}
+function tgbSimSetOpen(open) {
+  TGB.simOpen = !!open;
+  const el = $("tgbTgSim"), btn = $("tgbSimToggle");
+  if (el) el.style.display = TGB.simOpen ? "flex" : "none";
+  if (btn) btn.classList.toggle("on", TGB.simOpen);
+  try { localStorage.setItem("ide.tgbot.simOpen", TGB.simOpen ? "1" : "0"); } catch (_) {}
+  if (TGB.simOpen) { tgbSimPosApply(); tgbSimRender(); }
+}
+function tgbSimClearTimers() {
+  (TGB.simTimers || []).forEach(clearTimeout);
+  TGB.simTimers = [];
+  TGB.simBusy = false;
+  const tp = $("tgbSimTyping");
+  if (tp) tp.style.display = "none";
+}
+function tgbSimPush(msg) {
+  TGB.simMsgs.push(Object.assign({ who: "bot", text: "", time: tgbTime(Date.now() / 1000) }, msg));
+  if (TGB.simMsgs.length > 120) TGB.simMsgs = TGB.simMsgs.slice(-120);
+  tgbSimRender();
+}
+/* 文件大小格式化（与后端 _fmt_size 一致）：123456 → 120.6KB */
+function tgbFmtSize(n) {
+  let f = Number(n) || 0;
+  if (f <= 0) return "";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  for (let i = 0; i < units.length; i++) {
+    if (f < 1024 || i === units.length - 1) {
+      return (i === 0 ? String(Math.round(f)) : f.toFixed(1)) + units[i];
+    }
+    f /= 1024;
+  }
+  return "";
+}
+function tgbSimMediaIcon(kind) {
+  return kind === "video" ? "bi-camera-video" : kind === "audio" ? "bi-music-note-beamed" :
+    kind === "photo" ? "bi-image" : "bi-file-earmark-arrow-down";
+}
+/* 媒体无法直接播放/加载（文件格式不支持、file_id 等）时的占位卡片 */
+function tgbSimMediaFallback(kind, name, size) {
+  const label = kind === "video" ? "视频" : kind === "audio" ? "音频" : kind === "photo" ? "图片" : "文件";
+  const sz = tgbFmtSize(size);
+  const nm = String(name || label).split(/[\\/]/).pop() || label;
+  return '<div class="tgb-sim-mfile"><i class="bi ' + tgbSimMediaIcon(kind) + '"></i>' +
+    '<span class="tgb-sim-mfile-tx"><b>' + tgbEsc(nm) + "</b><em>" + label + (sz ? " · " + sz : "") + "</em></span></div>";
+}
+/* 单条媒体：图片 / 视频 / 音频用真实播放器或缩略图，文件用 Telegram 风格文件卡片 */
+function tgbSimMediaItemHtml(it, kind) {
+  let k = String(it.kind || kind || "document");
+  // 「发送文件」方式发出的音频 / 视频 / 图片按扩展名自动识别，照样能直接播放或预览
+  if (k === "document" || !k) {
+    const nm = String(it.name || it.url || "").split("?")[0].toLowerCase();
+    if (/\.(mp3|flac|m4a|aac|wav|ogg|oga|opus|wma)$/.test(nm)) k = "audio";
+    else if (/\.(mp4|webm|mov|m4v|ogv|3gp)$/.test(nm)) k = "video";
+    else if (/\.(jpe?g|png|gif|webp|bmp|svg)$/.test(nm)) k = "photo";
+  }
+  const url = String(it.url || "");
+  const name = String(it.name || "");
+  const size = Number(it.size) || 0;
+  if (!url) return tgbSimMediaFallback(k, name, size);
+  const sz = tgbFmtSize(size);
+  if (k === "photo") {
+    return '<div class="tgb-sim-photo-wrap">' +
+      '<a href="' + tgbEsc(url) + '" target="_blank" rel="noopener" title="点击查看大图">' +
+      '<img class="tgb-sim-photo" src="' + tgbEsc(url) + '" alt="' + tgbEsc(name || "图片") + '" loading="lazy"></a>' +
+      tgbSimMediaFallback(k, name, size) + "</div>";
+  }
+  if (k === "video") {
+    return '<div class="tgb-sim-video-wrap">' +
+      '<video class="tgb-sim-video" src="' + tgbEsc(url) + '" controls preload="metadata" playsinline></video>' +
+      tgbSimMediaFallback(k, name, size) + "</div>";
+  }
+  if (k === "audio") {
+    return '<div class="tgb-sim-audio-wrap">' +
+      '<div class="tgb-sim-audio-hd">' +
+      '<span class="tgb-sim-audio-ico"><i class="bi bi-music-note-beamed"></i></span>' +
+      '<span class="tgb-sim-audio-tx"><b>' + tgbEsc(name || "音频") + "</b><em>" + (sz || "音频") + "</em></span></div>" +
+      '<audio class="tgb-sim-audio" src="' + tgbEsc(url) + '" controls preload="metadata"></audio>' +
+      tgbSimMediaFallback(k, name, size) + "</div>";
+  }
+  return '<a class="tgb-sim-doc" href="' + tgbEsc(url) + '" target="_blank" rel="noopener" title="点击打开 / 下载">' +
+    '<span class="tgb-sim-doc-ico"><i class="bi ' + tgbSimMediaIcon(k) + '"></i></span>' +
+    '<span class="tgb-sim-doc-tx"><b>' + tgbEsc(name || "文件") + "</b><em>文件" +
+    (sz ? " · " + sz : "") + " · 点击打开</em></span></a>";
+}
+function tgbSimMediaHtml(card) {
+  const kind = card.kind || "";
+  let items = Array.isArray(card.mediaItems) ? card.mediaItems.filter(function (x) {
+    return x && (x.url || x.name);
+  }) : [];
+  if (!items.length) {
+    // 兼容旧数据：http(s) 资源可直接预览；file_id / 本地不存在路径退回占位卡片
+    const raw = card.media;
+    const arr = Array.isArray(raw) ? raw : (raw ? [raw] : []);
+    items = arr.map(function (v) {
+      const s = String(v || "").trim();
+      if (/^https?:\/\//i.test(s)) {
+        return { kind: kind, name: s.split("/").pop().split("?")[0] || kind, size: 0, url: s };
+      }
+      return { kind: kind, name: s, size: 0, url: "" };
+    });
+  }
+  if (!items.length) return "";
+  // 多图按 Telegram 相册两列展示
+  const album = kind === "photo" && items.length > 1;
+  return '<div class="tgb-sim-media' + (album ? " is-album" : "") + '">' + items.map(function (it) {
+    return tgbSimMediaItemHtml(it, kind);
+  }).join("") + "</div>";
+}
+function tgbSimMarkupHtml(markup) {
+  if (!markup || typeof markup !== "object") return "";
+  const rows = markup.inline_keyboard || markup.keyboard || [];
+  if (!Array.isArray(rows) || !rows.length) return "";
+  const inline = !!markup.inline_keyboard;
+  return '<div class="tgb-sim-kb">' + rows.map(function (row) {
+    return '<div class="tgb-sim-kb-row">' + (Array.isArray(row) ? row : []).map(function (b) {
+      const label = String((b && (b.text || b.label)) || "");
+      if (!label) return "";
+      const url = String((b && b.url) || "");
+      if (url) {
+        // 跳转链接按钮（群 / 频道 / 网址）：右上角显示 ↗，点击打开链接，不发回调
+        return '<button type="button" data-sim="url" data-url="' + tgbEsc(url) +
+          '" data-label="' + tgbEsc(label) + '" title="跳转链接：' + tgbEsc(url) + '">' + tgbEsc(label) +
+          '<span class="tgb-sim-kb-arr" aria-hidden="true">↗</span></button>';
+      }
+      const cb = String((b && (b.callback_data || b.callback || b.text)) || "");
+      return '<button type="button" data-sim="' + (inline ? "cb" : "txt") +
+        '" data-v="' + tgbEsc(cb) + '" data-label="' + tgbEsc(label) + '">' + tgbEsc(label) + "</button>";
+    }).join("") + "</div>";
+  }).join("") + "</div>";
+}
+function tgbSimAvatarHtml(d) {
+  const name = (d && d.name) || "Bot";
+  const letter = tgbEsc(name.trim().charAt(0).toUpperCase() || "B");
+  const custom = (d && d.avatar || "").trim();
+  const api = (d && d.id) ? "/api/tgbot/bots/" + encodeURIComponent(d.id) + "/avatar" : "";
+  // 自定义图片链接优先；否则走后端代理拉取 Telegram 真实头像；加载失败回退到首字母渐变头像
+  const src = /^https?:\/\//i.test(custom) ? custom : api;
+  const pal = ["#2aabee,#229ed9", "#6d5efc,#a06ce8", "#f2994a,#eb5757", "#27ae60,#2ecc71",
+    "#00b4db,#0083b0", "#e056a0,#b06ab3"][Math.abs(name.split("").reduce(function (a, c) { return a + c.charCodeAt(0); }, 0)) % 6];
+  const bg = "linear-gradient(135deg," + pal + ")";
+  const img = src ? '<img src="' + tgbEsc(src) + '" alt="" onerror="this.style.display=\'none\'">' : "";
+  return '<span class="tgb-sim-av-init" style="background:' + bg + '">' + letter + "</span>" + img;
+}
+/* 从画布「菜单设置」卡片实时解析 Telegram 底部命令菜单 */
+function tgbSimMenuCommands() {
+  const cmds = [], seen = Object.create(null);
+  (tgbGraph().nodes || []).forEach(function (n) {
+    if (n.type !== "action.setmenu") return;
+    String(((n.params || {}).commands) || "").replace(/\r/g, "").split("\n").forEach(function (line) {
+      line = line.trim();
+      if (!line || line.charAt(0) === "#" || line.slice(0, 2) === "//") return;
+      let m = /^\s*\/?([A-Za-z0-9_\-]+)(?:\s*[:：|]\s*|\s+)(.*)$/.exec(line);
+      let cmd, desc;
+      if (m) { cmd = m[1]; desc = String(m[2] || "").replace(/^[\s:：|]+|[\s:：|]+$/g, ""); }
+      else {
+        m = /^\s*\/?([A-Za-z0-9_\-]+)\s*$/.exec(line);
+        if (!m) return;
+        cmd = m[1]; desc = "";
+      }
+      cmd = cmd.toLowerCase().slice(0, 32);
+      if (!cmd || seen[cmd]) return;
+      seen[cmd] = 1;
+      cmds.push({ command: cmd, description: desc.slice(0, 256) });
+    });
+  });
+  return cmds;
+}
+function tgbSimRenderMenu() {
+  const btn = $("tgbSimMenuBtn"), pop = $("tgbSimMenuPop");
+  const cmds = tgbSimMenuCommands();
+  if (btn) btn.style.display = cmds.length ? "" : "none";
+  if (!pop) return;
+  if (!cmds.length) { pop.style.display = "none"; pop.dataset.open = ""; return; }
+  const name = String((TGB.draft && TGB.draft.name) || "Bot").trim();
+  const letter = tgbEsc(name.charAt(0).toUpperCase() || "B");
+  pop.innerHTML = cmds.map(function (c) {
+    return '<button type="button" class="tgb-sim-menu-row" data-sim="menu" data-cmd="/' +
+      tgbEsc(c.command) + '">' +
+      '<span class="tgb-sim-menu-av">' + letter + "</span>" +
+      '<span class="tgb-sim-menu-tx"><b>/' + tgbEsc(c.command) + "</b>" +
+      (c.description ? "<span>" + tgbEsc(c.description) + "</span>" : "") +
+      "</span></button>";
+  }).join("");
+  pop.style.display = pop.dataset.open === "1" ? "block" : "none";
+}
+function tgbSimChipsArrows() {
+  const chips = $("tgbSimChips"), l = $("tgbSimChipsL"), r = $("tgbSimChipsR");
+  if (!chips) return;
+  const max = chips.scrollWidth - chips.clientWidth;
+  if (l) l.classList.toggle("show", chips.scrollLeft > 2);
+  if (r) r.classList.toggle("show", max > 2 && chips.scrollLeft < max - 2);
+}
+/* 消息文本：把 /命令（可带 @bot）高亮成 Telegram 蓝色可点击命令链接 */
+function tgbSimFmtText(txt) {
+  const s = String(txt == null ? "" : txt);
+  const re = /(^|[^A-Za-z0-9_:/.@-])(\/[A-Za-z][A-Za-z0-9_-]{0,31}(?:@[A-Za-z0-9_]{3,32})?)(?![A-Za-z0-9_\/-])/g;
+  let out = "", last = 0, m;
+  while ((m = re.exec(s))) {
+    const cmd = m[2];
+    const start = m.index + m[1].length;
+    out += tgbEsc(s.slice(last, start));
+    out += '<span class="tgb-sim-cmd" role="button" tabindex="0" data-sim="cmdtext" data-cmd="' +
+      tgbEsc(cmd) + '" title="点击发送 ' + tgbEsc(cmd) + '">' + tgbEsc(cmd) + "</span>";
+    last = m.index + m[0].length;
+  }
+  out += tgbEsc(s.slice(last));
+  return out.replace(/\n/g, "<br>");
+}
+function tgbSimRender() {
+  const d = TGB.draft;
+  const nm = $("tgbSimName"), sub = $("tgbSimSub"), av = $("tgbSimAvatar");
+  if (nm) nm.textContent = (d && d.name) ? d.name : "Telegram Bot";
+  if (sub) sub.innerHTML = '<i class="tgb-sim-online"></i> ' +
+    (d && d.bot_type ? tgbEsc(tgbTypeInfo(d.bot_type).name) + " · 在线" : "在线 · 模拟实时推演");
+  if (av) {
+    const sig = (d && d.name || "") + "|" + (d && d.id || "") + "|" + (d && d.avatar || "");
+    if (av.dataset.sig !== sig) { av.dataset.sig = sig; av.innerHTML = tgbSimAvatarHtml(d); }
+  }
+  const chips = $("tgbSimChips");
+  if (chips) {
+    const opts = tgbTestOptions();
+    const list = opts.cmds.slice(0, 8).map(function (c, i) {
+      return '<button type="button" data-sim="cmd" data-i="' + i + '">' +
+        tgbEsc(c.value.length > 18 ? c.value.slice(0, 18) : c.value) + "</button>";
+    });
+    const b0 = opts.btns.slice(0, 4);
+    b0.forEach(function (b, i) {
+      list.push('<button type="button" data-sim="btn" data-i="' + i + '">' + tgbEsc(b.text) + "</button>");
+    });
+    chips.innerHTML = list.length ? list.join("") : '<span class="tgb-sim-empty">保存后可从画布自动识别命令与按钮</span>';
+    tgbSimChipsArrows();
+  }
+  const box = $("tgbSimBody");
+  if (!box) return;
+  const datePill = '<div class="tgb-sim-date">今天</div>';
+  box.innerHTML = TGB.simMsgs.length ? (datePill + TGB.simMsgs.map(function (m, idx) {
+    if (m.who === "sys") {
+      return '<div class="tgb-sim-sys">' + tgbEsc(m.text) + "</div>";
+    }
+    const isUser = m.who === "user";
+    const txt = String(m.text || "");
+    const kb = isUser ? "" : tgbSimMarkupHtml(m.markup);
+    const media = (!isUser && m.kind && m.kind !== "text") ? tgbSimMediaHtml(m) : "";
+    const showText = !(m.kind && m.kind !== "text" && txt.indexOf("[") === 0);
+    const hasText = showText && !!txt;
+    const check = isUser ? '<i class="bi bi-check2-all"></i>' : "";
+    const tm = '<span class="tgb-sim-tm">' + tgbEsc(m.time || "") + check + "</span>";
+    const content = (media || "") +
+      (hasText
+        ? '<div class="tgb-sim-tx">' + tgbSimFmtText(txt) + tm + "</div>"
+        : '<div class="tgb-sim-tm-alone">' + tm + "</div>");
+    return '<div class="tgb-sim-row ' + (isUser ? "me" : "bot") + '" data-si="' + idx + '">' +
+      '<div class="tgb-sim-msg">' +
+      '<div class="tgb-sim-bub">' + content + "</div>" +
+      kb +
+      "</div></div>";
+  }).join("")) : '<div class="tgb-sim-welcome">' +
+    '<span class="tgb-sim-wav-av">' + tgbSimAvatarHtml(d) + "</span>" +
+    '<b>' + tgbEsc((d && d.name) || "Telegram Bot") + "</b>" +
+    '<span>这是一个 Bot。发送消息或点击下方命令，按当前画布流程实时测试（仅本地推演，不会真正发送到 Telegram）。</span></div>';
+  box.scrollTop = box.scrollHeight;
+  tgbSimRenderMenu();
+}
+function tgbSimSend(text, opts) {
+  const d = TGB.draft;
+  if (!d) return;
+  opts = opts || {};
+  const val = String(text == null ? "" : text).trim();
+  if (!val && !opts.mediaType) return;
+  tgbSimClearTimers();
+  const isCb = opts.kind === "callback";
+  const show = isCb ? ("[按钮] " + (opts.label || val)) :
+    (opts.mediaType ? ("[" + ({ photo: "图片", video: "视频", audio: "音频", document: "文件" }[opts.mediaType] || "媒体") + "] " + (val || "示例媒体")) : val);
+  // 内联按钮回调不产生用户聊天气泡（真实 Telegram 点内联按钮只发 callback_query），仅记录运行日志
+  if (!isCb) tgbSimPush({ who: "user", text: show });
+  const input = $("tgbSimInput");
+  if (input) input.value = "";
+  const att = $("tgbSimAttach");
+  if (att) att.style.display = "none";
+  if (TGB.simBusy) return;
+  TGB.simBusy = true;
+  const tp = $("tgbSimTyping");
+  if (tp) tp.style.display = "block";
+  const saveP = (!d.id || TGB.dirty) ? tgbSave() : Promise.resolve(d);
+  saveP.then(function (saved) {
+    if (!saved || !saved.id) { throw new Error("请先保存 Bot 再测试"); }
+    const body = { text: val || (opts.mediaType ? "示例媒体" : ""), chat_id: "模拟用户 10001",
+      dry_run: true, type: isCb ? "callback" : (opts.type || "message"),
+      first_name: "模拟用户", username: "sim_user" };
+    if (isCb) body.callback = val;
+    if (opts.mediaType) {
+      body.media_type = opts.mediaType;
+      body.file_id = "SIM_FILE_ID";
+      body.file_name = val || ("示例" + opts.mediaType);
+      body.caption = val || "";
+    }
+    return tgbApi("/api/tgbot/bots/" + encodeURIComponent(saved.id) + "/test", body, "POST");
+  }).then(function (res) {
+    TGB.simBusy = false;
+    if (tp) tp.style.display = "none";
+    if (!res || !res.ok) {
+      tgbSimPush({ who: "sys", text: "推演失败：" + tgbErr(res && res.error, "请检查服务与网络") });
+      return;
+    }
+    tgbFlowPlay(res.steps || []);
+    const cards = (Array.isArray(res.cards) && res.cards.length) ? res.cards :
+      (res.replies || []).map(function (t) { return { text: t, kind: "text" }; });
+    if (!cards.length) {
+      tgbSimPush({ who: "sys", text: res.matched ? "节点已执行，但没有回复消息" : "没有匹配的触发节点，请检查触发器配置" });
+    }
+    cards.forEach(function (card, i) {
+      const id = setTimeout(function () {
+        tgbSimPush({ who: "bot", text: card.text || "", kind: card.kind || "text",
+          media: card.media, mediaItems: card.media_items, markup: card.markup });
+      }, 320 + i * 480);
+      TGB.simTimers.push(id);
+    });
+    if (res.error) {
+      const id = setTimeout(function () {
+        tgbSimPush({ who: "sys", text: "执行出错：" + tgbErr(res.error, "请检查节点参数配置") });
+      }, 320 + cards.length * 480);
+      TGB.simTimers.push(id);
+    }
+    if (TGB.currentId) {
+      tgbLoadLogs(TGB.currentId);
+      if (TGB.bottomTab === "saved") tgbLoadSaved(TGB.currentId);
+    }
+  }).catch(function (e) {
+    TGB.simBusy = false;
+    if (tp) tp.style.display = "none";
+    tgbSimPush({ who: "sys", text: "推演失败：" + tgbErr(e, "请检查服务与网络") });
+  });
+}
+function tgbBindSim() {
+  try {
+    const saved = localStorage.getItem("ide.tgbot.simOpen");
+    TGB.simOpen = saved === null ? true : saved === "1";
+  } catch (_) {}
+  // 闭包内没有全局 on（与 tgbBindWorkbench / tgbBindSidebar 一致，各自定义局部 on）；
+  // 缺了它会在 tgbBindWorkbench 绑定中途抛 ReferenceError，导致节点库拖拽 /
+  // 画布节点拖动 / 单击添加等后续绑定全部失效（且 dataset.bound 已置 1 不会重绑）。
+  const on = function (id, ev, fn) { const e = $(id); if (e) e.addEventListener(ev, fn); };
+  tgbSimSetOpen(TGB.simOpen);
+  tgbSimInitDrag();
+  setTimeout(tgbSimPosApply, 200);
+  const sim = $("tgbTgSim");
+  if (!sim) return;
+  // 图片/视频/音频加载失败（格式不支持 / 文件被移除）时退回文件卡片占位（error 不冒泡，用捕获阶段监听）
+  const simBody = $("tgbSimBody");
+  if (simBody && !simBody.dataset.mediaErrBound) {
+    simBody.dataset.mediaErrBound = "1";
+    simBody.addEventListener("error", function (e) {
+      const t = e.target;
+      if (!t || !t.tagName) return;
+      const tag = t.tagName.toLowerCase();
+      if (tag !== "img" && tag !== "video" && tag !== "audio") return;
+      const w = t.closest(".tgb-sim-photo-wrap, .tgb-sim-video-wrap, .tgb-sim-audio-wrap");
+      if (w) w.classList.add("is-err");
+    }, true);
+  }
+  sim.addEventListener("click", function (e) {
+    if (TGB._chipsDragged) { TGB._chipsDragged = false; return; }
+    const el = e.target.closest("[data-sim],[data-m]");
+    if (!el) return;
+    const act = el.getAttribute("data-sim");
+    if (act === "cmdtext") {
+      const cmd = el.getAttribute("data-cmd") || "";
+      if (cmd) tgbSimSend(cmd);
+      return;
+    }
+    if (act === "menu") {
+      const pop = $("tgbSimMenuPop");
+      if (pop) { pop.dataset.open = ""; pop.style.display = "none"; }
+      tgbSimSend(el.getAttribute("data-cmd") || "");
+      return;
+    }
+    if (act === "cmd") {
+      const it = tgbTestOptions().cmds[Number(el.getAttribute("data-i"))];
+      if (!it) return;
+      if (it.isWebhook) { tgbSimSend("Webhook 测试消息", { type: "message" }); return; }
+      if (it.isNewMember) { tgbSimSend("新成员：测试用户", { type: "newmember" }); return; }
+      if (it.isMedia) {
+        const mt = it.mediaType && it.mediaType !== "any" ? it.mediaType : "photo";
+        tgbSimSend(it.value || "", { mediaType: mt });
+        return;
+      }
+      tgbSimSend(it.value);
+    } else if (act === "btn") {
+      const it = tgbTestOptions().btns[Number(el.getAttribute("data-i"))];
+      if (!it) return;
+      tgbSimSend(it.kind === "callback" ? it.value : it.text,
+        it.kind === "callback" ? { kind: "callback", label: it.text } : {});
+    } else if (act === "url") {
+      // 跳转链接按钮：直接打开链接（群/频道/网址），不发送回调、不产生聊天气泡
+      const u = el.getAttribute("data-url") || "";
+      if (!u) return;
+      if (/^https?:\/\//i.test(u)) {
+        let win = null;
+        try { win = window.open(u, "_blank", "noopener,noreferrer"); } catch (_) { win = null; }
+        toast(win ? ("已在新标签页打开跳转链接：" + u) : "新窗口被浏览器拦截，请允许弹出窗口后重试", win ? "ok" : "err");
+      } else {
+        toast("跳转链接：" + u + "（该协议需在 Telegram 客户端内打开）", "ok");
+      }
+    } else if (act === "cb" || act === "txt") {
+      const v = el.getAttribute("data-v") || "";
+      const label = el.getAttribute("data-label") || v;
+      if (act === "cb") {
+        // 内联按钮：按 callback_query 推演（不发送用户消息气泡），键盘保持显示不消失
+        tgbSimSend(v, { kind: "callback", label: label });
+      } else {
+        tgbSimSend(label || v);
+      }
+    } else if (el.hasAttribute("data-m")) {
+      const box = $("tgbSimInput");
+      tgbSimSend((box && box.value || "").trim(), { mediaType: el.getAttribute("data-m") });
+    }
+  });
+  on("tgbSimToggle", "click", function () { tgbSimSetOpen(!TGB.simOpen); });
+  // 快捷命令栏左右滚动：左右箭头 / 鼠标滚轮 / 按住拖拽
+  const chips = $("tgbSimChips");
+  if (chips) {
+    const step = 170;
+    on("tgbSimChipsL", "click", function () { chips.scrollBy({ left: -step, behavior: "smooth" }); });
+    on("tgbSimChipsR", "click", function () { chips.scrollBy({ left: step, behavior: "smooth" }); });
+    chips.addEventListener("scroll", tgbSimChipsArrows, { passive: true });
+    chips.addEventListener("wheel", function (e) {
+      const max = chips.scrollWidth - chips.clientWidth;
+      if (max <= 2) return;
+      const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      if (!delta) return;
+      // 已经滚到边界时不拦截，交还页面正常纵向滚动
+      if ((delta > 0 && chips.scrollLeft >= max - 2) || (delta < 0 && chips.scrollLeft <= 2)) return;
+      e.preventDefault();
+      chips.scrollLeft += delta;
+    }, { passive: false });
+    let dragX = 0, dragLeft = 0, dragging = false, moved = false;
+    chips.addEventListener("mousedown", function (e) {
+      if (e.button !== 0) return;
+      dragging = true; moved = false; dragX = e.clientX; dragLeft = chips.scrollLeft;
+      chips.classList.add("dragging");
+    });
+    document.addEventListener("mousemove", function (e) {
+      if (!dragging) return;
+      const dx = e.clientX - dragX;
+      if (Math.abs(dx) > 4) moved = true;
+      if (moved) chips.scrollLeft = dragLeft - dx;
+    });
+    document.addEventListener("mouseup", function () {
+      if (!dragging) return;
+      dragging = false; chips.classList.remove("dragging");
+      if (moved) { TGB._chipsDragged = true; setTimeout(function () { TGB._chipsDragged = false; }, 80); }
+    });
+    window.addEventListener("resize", tgbSimChipsArrows);
+    setTimeout(tgbSimChipsArrows, 0);
+  }
+  on("tgbSimClose", "click", function () { tgbSimSetOpen(false); });
+  on("tgbSimClear", "click", function () {
+    tgbSimClearTimers(); TGB.simMsgs = []; tgbSimRender();
+    toast("已清空模拟聊天记录", "ok");
+  });
+  on("tgbSimMenuBtn", "click", function () {
+    const pop = $("tgbSimMenuPop");
+    if (!pop) return;
+    const open = pop.dataset.open !== "1";
+    pop.dataset.open = open ? "1" : "";
+    tgbSimRenderMenu();
+  });
+  document.addEventListener("mousedown", function (e) {
+    const pop = $("tgbSimMenuPop");
+    if (!pop || pop.dataset.open !== "1") return;
+    if (e.target.closest && (e.target.closest("#tgbSimMenuPop") || e.target.closest("#tgbSimMenuBtn"))) return;
+    pop.dataset.open = "";
+    pop.style.display = "none";
+  });
+  on("tgbSimAttachBtn", "click", function () {
+    const att = $("tgbSimAttach");
+    if (att) att.style.display = att.style.display === "none" ? "flex" : "none";
+  });
+  on("tgbSimSendBtn", "click", function () {
+    const box = $("tgbSimInput");
+    tgbSimSend(box ? box.value : "");
+  });
+  const inp = $("tgbSimInput");
+  if (inp) inp.addEventListener("keydown", function (e) {
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); tgbSimSend(inp.value); }
+  });
+}
+function tgbDur(sec) {
+  sec = Math.max(0, Math.floor(Number(sec) || 0));
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  const p = function (n) { return n < 10 ? "0" + n : String(n); };
+  return h ? (h + "时" + p(m) + "分" + p(s) + "秒") : (m ? (m + "分" + p(s) + "秒") : (s + "秒"));
+}
+function tgbUpdateLogStat() {
+  const el = $("tgbLogStat");
+  if (!el) return;
+  const b = tgbBotById(TGB.currentId);
+  if (!b) { el.innerHTML = ""; return; }
+  const dur = (b.enabled && b.enabled_at) ? tgbDur(Date.now() / 1000 - Number(b.enabled_at)) : "未启用";
+  const fails = Math.max(0, Number(b.fail_count) || 0);
+  el.innerHTML =
+    '<span class="k">启用时长</span><span class="v' + (b.enabled ? " on" : "") + '">' + tgbEsc(dur) + "</span>" +
+    '<span class="sep">·</span><span class="k">失败次数</span><span class="v' + (fails ? " err" : "") + '">' + fails + " 次</span>" +
+    '<span class="sep">·</span><span class="k">消息</span><span class="v jump" id="tgbMsgJump" title="点击查看消息列表">' + (Number(b.msg_count) || 0) + " 条</span>";
+  const jmp = $("tgbMsgJump");
+  if (jmp) jmp.addEventListener("click", function () {
+    const tb = $("tgbTabMsgs");
+    if (tb) tb.click();
   });
 }
 function tgbLoadLogs(id) {
@@ -1384,13 +2751,130 @@ function tgbLoadLogs(id) {
   tgbApi("/api/tgbot/logs?bot_id=" + encodeURIComponent(id) + "&limit=100").then(function (d) {
     if (!d || !d.ok) return;
     TGB.logs = d.logs || [];
-    box.innerHTML = TGB.logs.length ? TGB.logs.map(function (l) {
-      return '<div class="tgb-log-line"><span class="tm">' + tgbTime(l.created_at) + "</span>" +
-        '<span class="dir ' + tgbEsc(l.direction) + '">' + tgbEsc(l.direction) + "</span>" +
-        '<span class="msg">' + tgbEsc(l.text || l.detail || "") +
-        (l.chat_id ? ' <span style="color:#667180">[' + tgbEsc(l.chat_id) + "]</span>" : "") +
-        "</span></div>";
-    }).join("") : '<span style="color:#838e9c">暂无运行日志</span>';
+    box.innerHTML = '<div class="tgb-log-stat" id="tgbLogStat"></div>' +
+      (TGB.logs.length ? TGB.logs.map(function (l) {
+        return '<div class="tgb-log-line"><span class="tm">' + tgbTime(l.created_at) + "</span>" +
+          '<span class="dir ' + tgbEsc(l.direction) + '">' + tgbEsc(l.direction) + "</span>" +
+          '<span class="msg">' + tgbEsc(l.text || l.detail || "") +
+          (l.chat_id ? ' <span style="color:#667180">[' + tgbEsc(l.chat_id) + "]</span>" : "") +
+          "</span></div>";
+      }).join("") : '<span style="color:#838e9c">暂无运行日志</span>');
+    tgbUpdateLogStat();
+  });
+}
+/* ---------------- 消息列表未读徽标 ----------------
+   按 Bot 记录「最后已读时间点」（localStorage），后台心跳用 after_ts
+   只统计该时间点之后的收发消息（in/out），正在查看列表时即时标记已读。 */
+function tgbMsgSeenTs(id) {
+  try { return Number(localStorage.getItem("ide.tgbot.msgSeen." + (id || ""))) || 0; }
+  catch (_) { return 0; }
+}
+function tgbMarkMsgsSeen(id, ts) {
+  try { localStorage.setItem("ide.tgbot.msgSeen." + (id || ""),
+    String(ts || Date.now() / 1000)); } catch (_) {}
+  tgbRenderMsgBadge(0);
+}
+function tgbRenderMsgBadge(n) {
+  n = Math.max(0, Number(n) || 0);
+  TGB.msgUnread = n;
+  const b = $("tgbMsgBadge");
+  if (b) {
+    b.textContent = n > 99 ? "99+" : String(n);
+    b.style.display = n > 0 ? "" : "none";
+  }
+  const tab = $("tgbTabMsgs");
+  if (tab) tab.classList.toggle("has-unread", n > 0);
+}
+function tgbRefreshMsgBadge() {
+  const id = TGB.currentId;
+  const bottom = $("tgbBottom");
+  // 正在查看消息列表（未折叠）时由 tgbLoadMsgs 落「已读」，无需请求
+  if (bottom && TGB.bottomTab === "msgs" && !bottom.classList.contains("collapsed")) {
+    tgbRenderMsgBadge(0);
+    return;
+  }
+  if (!id || !$("tgbRoot")) { tgbRenderMsgBadge(0); return; }
+  tgbApi("/api/tgbot/messages?bot_id=" + encodeURIComponent(id) +
+    "&limit=1&after_ts=" + encodeURIComponent(tgbMsgSeenTs(id))).then(function (d) {
+    if (!d || !d.ok || TGB.currentId !== id) return;
+    tgbRenderMsgBadge(Number(d.new_count) || 0);
+  }).catch(function () {});
+}
+function tgbLoadMsgs(id) {
+  const box = $("tgbMsgsPane");
+  if (!box || !id) return;
+  const params = "?bot_id=" + encodeURIComponent(id) + "&limit=150" +
+    (TGB.msgDirection ? "&direction=" + encodeURIComponent(TGB.msgDirection) : "") +
+    (TGB.msgQuery ? "&q=" + encodeURIComponent(TGB.msgQuery) : "");
+  tgbApi("/api/tgbot/messages" + params).then(function (d) {
+    if (!d || !d.ok) {
+      box.innerHTML = '<div style="color:#fb7185">' + tgbEsc(tgbErr(d && d.error, "加载消息列表失败")) + "</div>";
+      return;
+    }
+    const rows = d.messages || [];
+    const bar = '<div class="tgb-msg-bar">' +
+      '<span class="tgb-msg-count">共 <b>' + rows.length + "</b> 条消息</span>" +
+      '<select id="tgbMsgDir" title="按收发方向筛选">' +
+        '<option value="">全部方向</option>' +
+        '<option value="in"' + (TGB.msgDirection === "in" ? " selected" : "") + ">⇦ 收到</option>" +
+        '<option value="out"' + (TGB.msgDirection === "out" ? " selected" : "") + ">⇧ 发出</option>" +
+      "</select>" +
+      '<input id="tgbMsgQ" type="text" placeholder="搜索消息内容 / Chat ID…" value="' + tgbEsc(TGB.msgQuery) + '">' +
+      '<button class="tgb-btn" id="tgbMsgRefresh" title="刷新消息列表"><i class="bi bi-arrow-clockwise"></i> 刷新</button>' +
+      '<button class="tgb-btn danger" id="tgbMsgClear" title="仅清空收发消息，保留系统运行日志"><i class="bi bi-trash"></i> 清空消息</button>' +
+      "</div>";
+    const list = rows.length ? rows.map(function (r) {
+      const isIn = r.direction === "in";
+      return '<div class="tgb-msg-item ' + (isIn ? "in" : "out") + '">' +
+        '<div class="tgb-msg-hd">' +
+          '<span class="dir">' + (isIn ? "⇦ 收到" : "⇧ 发出") + "</span>" +
+          '<span class="tm">' + tgbTime(r.created_at) + "</span>" +
+          (r.chat_id ? '<span class="cid">Chat ' + tgbEsc(r.chat_id) + "</span>" : "") +
+          '<span class="src">' + tgbEsc(r.detail || "") + "</span>" +
+        "</div>" +
+        '<div class="tgb-msg-body">' + tgbEsc(r.text || "") + "</div>" +
+      "</div>";
+    }).join("") : '<div class="tgb-msg-empty">暂无收发消息：启用 Bot 后通过 Telegram 对话，或在测试区点「真实发送」即可看到消息。</div>';
+    box.innerHTML = bar + '<div class="tgb-msg-list">' + list + "</div>";
+    // 正在看消息列表：以最新一条的时间点落「已读」，清掉右上角未读徽标
+    if (TGB.bottomTab === "msgs" && TGB.currentId === id) {
+      tgbMarkMsgsSeen(id, rows.length ? Number(rows[0].created_at) || 0 : Date.now() / 1000);
+    }
+
+    const sel = $("tgbMsgDir");
+    if (sel) sel.addEventListener("change", function () {
+      TGB.msgDirection = sel.value; tgbLoadMsgs(id);
+    });
+    const q = $("tgbMsgQ");
+    if (q) {
+      let tm = null;
+      q.addEventListener("input", function () {
+        clearTimeout(tm);
+        tm = setTimeout(function () {
+          TGB.msgQuery = q.value.trim();
+          const pos = q.selectionStart;
+          tgbLoadMsgs(id);
+          const q2 = $("tgbMsgQ");
+          if (q2) { q2.focus(); try { q2.setSelectionRange(pos, pos); } catch (_) {} }
+        }, 320);
+      });
+    }
+    const rf = $("tgbMsgRefresh");
+    if (rf) rf.addEventListener("click", function () { tgbLoadMsgs(id); });
+    const cl = $("tgbMsgClear");
+    if (cl) cl.addEventListener("click", function () {
+      const doClear = function () {
+        tgbApi("/api/tgbot/messages?bot_id=" + encodeURIComponent(id), {}, "DELETE").then(function (res) {
+          if (!res || !res.ok) { toast(tgbErr(res && res.error, "清空消息失败"), "err"); return; }
+          toast("已清空 " + (res.deleted || 0) + " 条消息，系统运行日志已保留", "ok");
+          tgbLoadMsgs(id);
+          if (TGB.bottomTab === "logs") tgbLoadLogs(id);
+        });
+      };
+      if (typeof uiConfirm === "function") {
+        uiConfirm("清空消息列表", "仅清空当前 Bot 的收发消息，运行日志会保留。确定继续吗？", doClear);
+      } else doClear();
+    });
   });
 }
 function tgbLoadSaved(id) {
@@ -1412,15 +2896,359 @@ function tgbLoadSaved(id) {
       '<button class="tgb-btn" id="tgbSavedRefresh" style="padding:1px 8px;font-size:11px"><i class="bi bi-arrow-clockwise"></i> 刷新</button></div>' +
       (rows.length ? rows.map(function (r) {
         const k = kinds[r.kind] || { name: r.kind || "记录", color: "#94a3b8" };
+        let isDry = false;
+        try { isDry = JSON.parse(r.extra || "{}").dry_run === true; } catch (_) {}
         return '<div class="tgb-log-line"><span class="tm">' + tgbTime(r.created_at) + "</span>" +
           '<span style="color:' + k.color + ';font-weight:600;min-width:56px">' + tgbEsc(k.name) + "</span>" +
+          (isDry ? '<span class="tgb-saved-dry" title="推演产生（非真实 Telegram 消息）">推演</span>' : "") +
           '<span class="msg">' + (r.tag ? '<b style="color:#a5b4fc">[' + tgbEsc(r.tag) + "]</b> " : "") +
           tgbEsc(r.content || "") + (r.target ? ' <span style="color:#667180">→ ' + tgbEsc(r.target) + "</span>" : "") +
           (r.chat_id ? ' <span style="color:#667180">[' + tgbEsc(r.chat_id) + "]</span>" : "") +
           "</span></div>";
-      }).join("") : '<span style="color:#838e9c">暂无保存记录：把「保存用户消息 / 自定义保存信息 / 数据库保存信息」卡片拖入画布并点「真实发送」即可落库。</span>');
+      }).join("") : '<span style="color:#838e9c">暂无保存记录：把「保存用户消息 / 自定义保存信息 / 数据库保存信息」卡片拖入画布并点「推演」或「真实发送」即可落库。</span>');
     const rf = $("tgbSavedRefresh");
     if (rf) rf.addEventListener("click", function () { tgbLoadSaved(id); });
+  });
+}
+
+function tgbUsersTab() {
+  if (!TGB.usersTab) TGB.usersTab = "users";
+  return TGB.usersTab;
+}
+function tgbUserOpBtn(op, uid, fn, un, label, cls) {
+  return '<button class="tgb-user-op' + (cls ? " " + cls : "") +
+    '" data-uop="' + op + '" data-uid="' + tgbEsc(uid || "") +
+    '" data-fn="' + tgbEsc(fn || "") + '" data-un="' + tgbEsc(un || "") +
+    '" title="' + tgbEsc(label) + '">' + tgbEsc(label) + "</button>";
+}
+function tgbUserManage(botId, op, uid, fn, un, anchor) {
+  const who = (fn || un || uid || "该用户") + "（ID: " + uid + "）";
+  const cfgs = {
+    set_admin:    { title: "设为管理员", msg: "确认将 " + who + " 设为本 Bot 管理员？将拥有管理员权限。", okText: "确认设置" },
+    remove_admin: { title: "取消管理员", msg: "确认取消 " + who + " 的管理员权限？", okText: "确认取消" },
+    set_block:    { title: "拉黑用户", msg: "确认将 " + who + " 加入黑名单？拉黑后其发送的消息会被忽略。", okText: "确认拉黑", danger: true },
+    remove_block: { title: "解除拉黑", msg: "确认将 " + who + " 移出黑名单并恢复正常？", okText: "确认解封" }
+  };
+  const cfg = cfgs[op] || { title: "确认操作", msg: "确认对 " + who + " 执行该操作？", okText: "确定" };
+  let ask;
+  if (anchor && typeof window.uiConfirmPop === "function") {
+    // 默认贴着触发按钮弹出（下方空间不足时自动改到按钮上方）
+    ask = window.uiConfirmPop(anchor, cfg);
+    // 抬高层级，避免被右下角桌宠悬浮球（#deskie，z-index 9600）遮挡
+    const popEl = document.getElementById("uiPopConfirm");
+    if (popEl) popEl.style.zIndex = "99999";
+  } else {
+    ask = Promise.resolve(true);
+  }
+  ask.then(function (yes) {
+    if (!yes) return;
+    tgbApi("/api/tgbot/users/manage", {
+      bot_id: botId, op: op, user_id: uid, first_name: fn || "", username: un || ""
+    }, "POST").then(function (d) {
+      if (!d || !d.ok) { toast((d && d.error) || "操作失败", "err"); return; }
+      toast("已更新", "ok");
+      tgbLoadUsers(botId);
+    });
+  });
+}
+function tgbLoadUsers(id) {
+  const box = $("tgbUsersPane");
+  if (!box || !id) return;
+  tgbApi("/api/tgbot/users?bot_id=" + encodeURIComponent(id) + "&limit=200").then(function (d) {
+    if (!d || !d.ok) {
+      box.innerHTML = '<div style="color:#fb7185">' + tgbEsc(tgbErr(d && d.error, "加载用户列表失败")) + "</div>";
+      return;
+    }
+    const rows = d.users || [];
+    const admins = d.admins || [];
+    const blocks = d.blocks || [];
+    const tab = tgbUsersTab();
+    const adminSet = new Set(admins.map(function (a) { return String(a.user_id); }));
+    const blockSet = new Set(blocks.map(function (b) { return String(b.user_id); }));
+    const typeCn = { private: "私聊", group: "群聊", supergroup: "群聊", channel: "频道" };
+    const tabs = '<div class="tgb-user-tabs">' +
+      '<button class="tgb-user-tab' + (tab === "users" ? " active" : "") + '" data-ut="users">👥 全部用户 (' + (d.total || rows.length) + ')</button>' +
+      '<button class="tgb-user-tab' + (tab === "admins" ? " active" : "") + '" data-ut="admins">🛡 管理员 (' + admins.length + ')</button>' +
+      '<button class="tgb-user-tab' + (tab === "blocks" ? " active" : "") + '" data-ut="blocks">⛔ 黑名单 (' + blocks.length + ')</button>' +
+      '<span class="sp"></span>' +
+      '<button class="tgb-user-tab" id="tgbUsersRefresh"><i class="bi bi-arrow-clockwise"></i> 刷新</button></div>';
+    let body = "";
+    if (tab === "admins") {
+      const hd = '<div class="tgb-user-row cols-adm tgb-user-hd">' +
+        '<span>管理员</span><span>ID</span><span>用户名</span><span>添加时间</span><span>操作</span></div>';
+      const list = admins.map(function (a) {
+        const uu = String(a.user_id || "");
+        const nm = a.first_name || a.username || uu;
+        return '<div class="tgb-user-row cols-adm" title="ID ' + tgbEsc(uu) + '">' +
+          '<span><b>🛡 ' + tgbEsc(nm) + "</b></span>" +
+          '<span style="color:#667180">' + tgbEsc(uu) + "</span>" +
+          '<span>' + (a.username ? "@" + tgbEsc(a.username) : "-") + "</span>" +
+          '<span style="color:#667180">' + tgbTime(a.added_at) + "</span>" +
+          '<span class="tgb-user-ops">' +
+            tgbUserOpBtn("remove_admin", uu, a.first_name, a.username, "➖ 移除", "on") +
+            (blockSet.has(uu) ? tgbUserOpBtn("remove_block", uu, a.first_name, a.username, "✅ 解封", "safe") :
+              tgbUserOpBtn("set_block", uu, a.first_name, a.username, "⛔ 拉黑", "danger")) +
+          "</span></div>";
+      }).join("");
+      body = admins.length ? hd + '<div class="tgb-user-list scroll-thin">' + list + "</div>"
+        : '<span style="color:#838e9c">暂无管理员：在「全部用户」里点「⭐ 设管理员」即可添加。</span>';
+    } else if (tab === "blocks") {
+      const hd = '<div class="tgb-user-row cols-blk tgb-user-hd">' +
+        '<span>黑名单用户</span><span>ID</span><span>用户名</span><span>原因</span><span>拉黑时间</span><span>操作</span></div>';
+      const list = blocks.map(function (b) {
+        const uu = String(b.user_id || "");
+        const nm = b.first_name || b.username || uu;
+        return '<div class="tgb-user-row cols-blk" title="ID ' + tgbEsc(uu) + '">' +
+          '<span><b>⛔ ' + tgbEsc(nm) + "</b></span>" +
+          '<span style="color:#667180">' + tgbEsc(uu) + "</span>" +
+          '<span>' + (b.username ? "@" + tgbEsc(b.username) : "-") + "</span>" +
+          '<span class="tgb-user-txt">' + tgbEsc(b.reason || "-") + "</span>" +
+          '<span style="color:#667180">' + tgbTime(b.added_at) + "</span>" +
+          '<span class="tgb-user-ops">' +
+            tgbUserOpBtn("remove_block", uu, b.first_name, b.username, "✅ 解封", "safe") +
+            (adminSet.has(uu) ? tgbUserOpBtn("remove_admin", uu, b.first_name, b.username, "➖ 取消管理员", "on") :
+              tgbUserOpBtn("set_admin", uu, b.first_name, b.username, "⭐ 设管理员", "")) +
+          "</span></div>";
+      }).join("");
+      body = blocks.length ? hd + '<div class="tgb-user-list scroll-thin">' + list + "</div>"
+        : '<span style="color:#838e9c">暂无黑名单：在「全部用户」里点「⛔ 拉黑」即可拉黑。</span>';
+    } else {
+      const hd = '<div class="tgb-user-row cols-all tgb-user-hd">' +
+        '<span>用户</span><span>ID</span><span>聊天</span><span>次数</span>' +
+        '<span>最近操作</span><span>最近内容</span><span>最后活跃</span><span>操作</span></div>';
+      const list = rows.map(function (u) {
+        const uu = String(u.user_id || "");
+        const nm = u.first_name || u.username || uu;
+        const ct = typeCn[u.chat_type] || (u.chat_type || "");
+        return '<div class="tgb-user-row cols-all" title="ID ' + tgbEsc(uu) +
+          ' · 首次活跃 ' + tgbTime(u.first_seen) + '">' +
+          '<span><b>' + tgbEsc(nm) + "</b>" + (u.username ? ' <i style="color:#667180">@' + tgbEsc(u.username) + "</i>" : "") + "</span>" +
+          '<span style="color:#667180">' + tgbEsc(uu) + "</span>" +
+          '<span>' + tgbEsc(ct) + ' <i style="color:#667180">' + tgbEsc(u.chat_id || "") + "</i></span>" +
+          '<span style="color:#8bc6f5;font-weight:600">' + u.msg_count + "</span>" +
+          '<span style="color:#34d399">' + tgbEsc(u.last_action || "") + "</span>" +
+          '<span class="tgb-user-txt">' + tgbEsc(u.last_text || "") + "</span>" +
+          '<span style="color:#667180;flex:none">' + tgbTime(u.last_seen) + "</span>" +
+          '<span class="tgb-user-ops">' +
+            (adminSet.has(uu) ? tgbUserOpBtn("remove_admin", uu, u.first_name, u.username, "🛡 取消", "on") :
+              tgbUserOpBtn("set_admin", uu, u.first_name, u.username, "⭐ 管理员", "")) +
+            (blockSet.has(uu) ? tgbUserOpBtn("remove_block", uu, u.first_name, u.username, "✅ 解封", "safe") :
+              tgbUserOpBtn("set_block", uu, u.first_name, u.username, "⛔ 拉黑", "danger")) +
+          "</span></div>";
+      }).join("");
+      body = rows.length ? hd +
+        '<div class="tgb-user-list scroll-thin">' + list + "</div>" +
+        (d.total > rows.length ? '<span style="color:#667180;font-size:11px">仅显示最近活跃的 ' + rows.length + " 位，共 " + d.total + " 位</span>" : "")
+        : '<span style="color:#838e9c">暂无用户：重启服务后，真实用户向 Bot 发消息 / 点按钮即自动登记。</span>';
+    }
+    box.innerHTML = tabs + body;
+    box.querySelectorAll("[data-ut]").forEach(function (b) {
+      b.addEventListener("click", function () { TGB.usersTab = b.getAttribute("data-ut"); tgbLoadUsers(id); });
+    });
+    const rf = $("tgbUsersRefresh");
+    if (rf) rf.addEventListener("click", function () { tgbLoadUsers(id); });
+    box.querySelectorAll("[data-uop]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        tgbUserManage(id, b.getAttribute("data-uop"), b.getAttribute("data-uid"),
+                      b.getAttribute("data-fn"), b.getAttribute("data-un"), b);
+      });
+    });
+  });
+}
+
+/* ---------------- 数据库管理（Bot 独立 sqlite + 已配置的外部连接，只读浏览） ---------------- */
+function tgbDbState() {
+  if (!TGB.db) TGB.db = { botId: "", conn: "", dbname: "", tables: [], table: "",
+                          offset: 0, limit: 50, cols: [], rows: [], total: 0,
+                          sql: "", view: "table", error: "", busy: false };
+  return TGB.db;
+}
+function tgbDbSources(botId) {
+  // 仅支持本 Bot 独立 sqlite，不展示任何外部数据库连接
+  return Promise.resolve([{ id: "__tgbot__" + botId, name: "本 Bot 独立数据库",
+                            sub: "data/tgbot/" + botId + ".db" }]);
+}
+function tgbLoadDb(botId) {
+  const box = $("tgbDbPane");
+  if (!box || !botId) return;
+  const st = tgbDbState();
+  st.botId = botId;
+  const virtual = "__tgbot__" + botId;
+  // 切换 Bot 后默认回到该 Bot 的独立库
+  if (!st.conn || (st.conn.indexOf("__tgbot__") === 0 && st.conn !== virtual)) {
+    st.conn = virtual; st.table = ""; st.offset = 0; st.view = "table"; st.sql = "";
+  }
+  tgbDbSources(botId).then(function (sources) {
+    st.sources = sources;
+    if (!sources.some(function (s) { return s.id === st.conn; })) {
+      st.conn = virtual; st.table = ""; st.offset = 0;
+    }
+    tgbDbRender();
+    return tgbDbLoadSchema();
+  });
+}
+function tgbDbRender() {
+  const box = $("tgbDbPane");
+  const st = tgbDbState();
+  if (!box || !st.sources) return;
+  const src = st.sources[0] || { name: "本 Bot 独立数据库", sub: "" };
+  const srcText = src.name + (src.sub ? "（" + src.sub + "）" : "");
+  const tblOpts = st.tables.map(function (t) {
+    const nm = t.name + (t.rows !== null && t.rows !== undefined ? " (" + t.rows + ")" : "");
+    return '<option value="' + tgbEsc(t.name) + '"' + (t.name === st.table ? " selected" : "") + ">" +
+      tgbEsc(nm) + "</option>";
+  }).join("");
+  const isVirtual = st.conn.indexOf("__tgbot__") === 0;
+  box.innerHTML = '<div class="tgb-db-bar">' +
+    '<i class="bi bi-database"></i>' +
+    '<span class="tgb-db-src" title="' + tgbEsc(srcText) + '">' + tgbEsc(srcText) + "</span>" +
+    (isVirtual ? '<span class="tgb-db-tag">Bot 独立库</span>' : "") +
+    '<select class="tgb-db-sel tgb-db-sel-tbl" id="tgbDbTable" title="选择数据表">' +
+      (tblOpts || '<option value="">（无数据表）</option>') + "</select>" +
+    '<button class="tgb-btn" id="tgbDbRefresh" title="刷新表结构"><i class="bi bi-arrow-clockwise"></i> 刷新</button>' +
+    '<button class="tgb-btn" id="tgbDbSqlToggle" title="执行只读 SQL 查询"><i class="bi bi-code-square"></i> SQL</button>' +
+    '<span class="tgb-db-sp"></span>' +
+    '<span class="tgb-db-hint">只读浏览 · 运行数据存于本 Bot 独立 sqlite</span>' +
+    "</div>" +
+    '<div class="tgb-db-sql" id="tgbDbSqlBox" style="display:' + (st.view === "sql" ? "flex" : "none") + '">' +
+    '<input id="tgbDbSql" type="text" placeholder="只读 SQL，如 SELECT * FROM tgbot_saved ORDER BY created_at DESC LIMIT 50" value="' + tgbEsc(st.sql) + '">' +
+    '<button class="tgb-btn" id="tgbDbRun"><i class="bi bi-play"></i> 执行</button>' +
+    "</div>" +
+    '<div class="tgb-db-err" id="tgbDbErr" style="display:' + (st.error ? "block" : "none") + '">' +
+      tgbEsc(st.error) + "</div>" +
+    '<div class="tgb-db-grid scroll-thin" id="tgbDbGrid">' + tgbDbGridHtml() + "</div>" +
+    '<div class="tgb-db-foot" id="tgbDbFoot">' + tgbDbFootHtml() + "</div>";
+  if (!box.dataset.bound) {
+    box.dataset.bound = "1";
+    box.addEventListener("change", function (e) {
+      if (e.target.id === "tgbDbTable") {
+        const st = tgbDbState();
+        st.table = e.target.value; st.offset = 0; st.view = "table"; st.error = "";
+        tgbDbLoadRows();
+      }
+    });
+    box.addEventListener("click", function (e) {
+      const b = e.target.closest("button");
+      if (!b) return;
+      const id = b.id;
+      if (id === "tgbDbRefresh") { tgbDbLoadSchema(); }
+      else if (id === "tgbDbSqlToggle") {
+        const st = tgbDbState();
+        st.view = st.view === "sql" ? "table" : "sql";
+        $("tgbDbSqlBox").style.display = st.view === "sql" ? "flex" : "none";
+        if (st.view === "sql") { const i = $("tgbDbSql"); if (i) i.focus(); }
+        else { st.error = ""; tgbDbLoadRows(); }
+      } else if (id === "tgbDbRun") { tgbDbRunSql(); }
+      else if (b.dataset.page) {
+        const st = tgbDbState();
+        const p = Number(b.dataset.page);
+        st.offset = Math.max(0, st.offset + p * st.limit);
+        tgbDbLoadRows();
+      }
+    });
+    box.addEventListener("keydown", function (e) {
+      if (e.target.id === "tgbDbSql" && e.key === "Enter") { e.preventDefault(); tgbDbRunSql(); }
+    });
+  }
+}
+function tgbDbGridHtml() {
+  const st = tgbDbState();
+  if (st.error) return "";
+  if (st.busy) return '<div class="tgb-db-empty">加载中…</div>';
+  if (!st.cols || !st.cols.length) {
+    return '<div class="tgb-db-empty">加载中…或该库暂无数据表</div>';
+  }
+  return '<table class="tgb-db-table"><thead><tr>' +
+    st.cols.map(function (c) { return "<th>" + tgbEsc(c) + "</th>"; }).join("") +
+    "</tr></thead><tbody>" +
+    (st.rows.length ? st.rows.map(function (r) {
+      return "<tr>" + st.cols.map(function (c, i) {
+        const v = r[i];
+        const s = (v === null || v === undefined) ? "" : String(v);
+        const full = s.length > 160 ? s.slice(0, 160) + "…" : s;
+        return '<td title="' + tgbEsc(s) + '">' + tgbEsc(full) + "</td>";
+      }).join("") + "</tr>";
+    }).join("") : '<tr><td class="tgb-db-empty" colspan="' + st.cols.length + '">暂无数据</td></tr>') +
+    "</tbody></table>";
+}
+function tgbDbFootHtml() {
+  const st = tgbDbState();
+  if (st.view === "sql") {
+    return '<span>查询结果 ' + (st.rows ? st.rows.length : 0) + " 行" +
+      (st.elapsed ? " · " + st.elapsed + " ms" : "") + "</span>";
+  }
+  if (!st.table) return "<span>选择数据表查看内容</span>";
+  const from = st.total ? st.offset + 1 : 0;
+  const to = Math.min(st.offset + st.rows.length, st.total || 0);
+  return '<span>表 <b>' + tgbEsc(st.table) + "</b> · 共 " + (st.total || 0) +
+    " 行" + (st.total ? " · 显示 " + from + "-" + to : "") + "</span>" +
+    '<span class="tgb-db-sp"></span>' +
+    '<button class="tgb-db-pg" data-page="-1"' + (st.offset <= 0 ? " disabled" : "") + '><i class="bi bi-chevron-left"></i> 上一页</button>' +
+    '<button class="tgb-db-pg" data-page="1"' + (st.offset + st.limit >= (st.total || 0) ? " disabled" : "") + '>下一页 <i class="bi bi-chevron-right"></i></button>';
+}
+function tgbDbPaint() {
+  const grid = $("tgbDbGrid"), foot = $("tgbDbFoot"), st = tgbDbState();
+  if (grid) grid.innerHTML = tgbDbGridHtml();
+  if (foot) foot.innerHTML = tgbDbFootHtml();
+  const err = $("tgbDbErr");
+  if (err) { err.style.display = st.error ? "block" : "none"; err.textContent = st.error || ""; }
+  // 同步表下拉（含行数）
+  const sel = $("tgbDbTable");
+  if (sel) {
+    const opts = st.tables.map(function (t) {
+      const nm = t.name + (t.rows !== null && t.rows !== undefined ? " (" + t.rows + ")" : "");
+      return '<option value="' + tgbEsc(t.name) + '"' + (t.name === st.table ? " selected" : "") + ">" +
+        tgbEsc(nm) + "</option>";
+    }).join("");
+    sel.innerHTML = opts || '<option value="">（无数据表）</option>';
+  }
+}
+function tgbDbLoadSchema() {
+  const st = tgbDbState();
+  st.error = ""; st.busy = true; tgbDbPaint();
+  tgbApi("/api/db/schema?conn=" + encodeURIComponent(st.conn)).then(function (d) {
+    st.busy = false;
+    if (!d || d.error) { st.error = (d && d.error) || "读取数据库结构失败"; tgbDbPaint(); return; }
+    st.tables = d.tables || []; st.dbname = d.dbname || "";
+    if (!st.tables.some(function (t) { return t.name === st.table; })) {
+      st.table = st.tables.length ? st.tables[0].name : "";
+    }
+    if (st.view === "sql") { tgbDbPaint(); return; }
+    if (!st.table) { st.cols = []; st.rows = []; st.total = 0; tgbDbPaint(); return; }
+    tgbDbLoadRows();
+  }).catch(function (e) {
+    st.busy = false; st.error = tgbErr(e, "读取数据库结构失败"); tgbDbPaint();
+  });
+}
+function tgbDbLoadRows() {
+  const st = tgbDbState();
+  if (!st.table) { st.cols = []; st.rows = []; st.total = 0; tgbDbPaint(); return; }
+  st.error = ""; st.busy = true; tgbDbPaint();
+  tgbApi("/api/db/rows?conn=" + encodeURIComponent(st.conn) +
+    "&table=" + encodeURIComponent(st.table) +
+    "&limit=" + st.limit + "&offset=" + st.offset).then(function (d) {
+    st.busy = false;
+    if (!d || d.error) { st.error = (d && d.error) || "读取表数据失败"; tgbDbPaint(); return; }
+    st.cols = d.columns || []; st.rows = d.rows || []; st.total = d.total || 0;
+    tgbDbPaint();
+  }).catch(function (e) {
+    st.busy = false; st.error = tgbErr(e, "读取表数据失败"); tgbDbPaint();
+  });
+}
+function tgbDbRunSql() {
+  const st = tgbDbState();
+  const inp = $("tgbDbSql");
+  st.sql = inp ? inp.value.trim() : st.sql;
+  if (!st.sql) { toast("请输入只读 SQL 查询语句", "err"); return; }
+  st.error = ""; st.busy = true; st.view = "sql"; tgbDbPaint();
+  tgbApi("/api/db/query", { conn: st.conn, sql: st.sql, limit: st.limit }, "POST").then(function (d) {
+    st.busy = false;
+    if (!d || d.error) { st.error = (d && d.error) || "SQL 执行失败"; tgbDbPaint(); return; }
+    st.cols = d.columns || []; st.rows = d.rows || []; st.total = d.row_count || 0;
+    st.elapsed = d.elapsed_ms || 0;
+    tgbDbPaint();
+  }).catch(function (e) {
+    st.busy = false; st.error = tgbErr(e, "SQL 执行失败"); tgbDbPaint();
   });
 }
 
@@ -1463,12 +3291,19 @@ function tgbBindSidebar() {
         const kind = op.dataset.op;
         if (kind === "open") { tgbOpenWorkbench(id); return; }
         if (kind === "toggle") {
+          const want = !bot.enabled;
           tgbApi("/api/tgbot/bots/" + encodeURIComponent(id) + "/toggle",
-            { enabled: !bot.enabled }, "POST").then(function (res) {
+            { enabled: want }, "POST").then(function (res) {
             if (!res || !res.ok) { toast(tgbErr(res && res.error, "操作失败，请稍后重试"), "err"); return; }
-            toast(bot.enabled ? "已停用" : "已启用", "ok");
+            toast(want ? "已启用" : "已停用", "ok");
+            if (res && res.bot) {
+              const b = res.bot;
+              const cur = tgbBotById(b.id);
+              if (cur) { cur.enabled = !!b.enabled; cur.last_error = b.last_error || ""; }
+              if (TGB.draft && TGB.draft.id === id) { TGB.draft.enabled = !!b.enabled; tgbSyncTopToggle(); }
+            }
             tgbLoadBots(true);
-            if (TGB.currentId === id) tgbSelectBot(id);
+            if (TGB.currentId === id && TGB.bottomTab === "logs") tgbLoadLogs(id);
           });
           return;
         }
@@ -1477,6 +3312,10 @@ function tgbBindSidebar() {
             if (!res || !res.ok) { toast(tgbErr(res && res.error, "复制失败，请稍后重试"), "err"); return; }
             toast("已复制 Bot", "ok"); tgbLoadBots(true);
           });
+          return;
+        }
+        if (kind === "export") {
+          tgbExportModal(bot);
           return;
         }
         if (kind === "del") {
@@ -1512,4 +3351,27 @@ function tgbBindSidebar() {
   window.openTgBotWorkbench = tgbOpenWorkbench;
   window.tgbOpenBotById = tgbOpenWorkbench;
   window.tgbSideRefresh = function () { tgbLoadMeta(); tgbLoadBots(true); };
+  // 后台轮询状态（运行中 / 连接异常 / 启停）会随心跳变化，轻量定时同步右上角按钮与侧栏状态
+  setInterval(function () {
+    try {
+      if (document.hidden || TGB.pointerDown) return;
+      if (!document.querySelector(".tgb-host.active")) return;
+      tgbLoadBots(true, { statusOnly: true }).then(function () {
+        if (TGB.bottomTab === "logs") tgbUpdateLogStat();
+        if (TGB.bottomTab === "msgs" && TGB.currentId) {
+          const ae = document.activeElement;
+          if (!ae || (ae.id !== "tgbMsgQ" && ae.id !== "tgbMsgDir")) tgbLoadMsgs(TGB.currentId);
+        }
+        tgbRefreshMsgBadge();
+      });
+    } catch (_) {}
+  }, 8000);
+  // 启用时长按秒实时跳动（仅运行日志面板可见时更新）
+  setInterval(function () {
+    try {
+      if (document.hidden || TGB.bottomTab !== "logs") return;
+      if (!document.querySelector(".tgb-host.active")) return;
+      tgbUpdateLogStat();
+    } catch (_) {}
+  }, 1000);
 })();

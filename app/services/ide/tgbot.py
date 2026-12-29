@@ -12,7 +12,9 @@
 * 仅依赖标准库 + 项目已有的 store_db / secret / proxyutil，不引入第三方 Bot 框架。
 """
 import datetime
+import hashlib
 import json
+import os
 import random
 import re
 import threading
@@ -26,6 +28,30 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from ...log import get_logger
 from ..common import proxyutil, secret, store_db
+from ..common import bot_db
+
+
+def _ensure_bot_data(bot_id: str) -> None:
+    """确保 Bot 独立数据文件存在；文件首次创建时迁移主库遗留数据。
+    Bot 运行数据（消息/日志/保存记录/用户列表）一律存独立 sqlite 文件，
+    与主库后端（sqlite / mysql）无关；主库只保留 Bot 注册表。"""
+    if not bot_id:
+        return
+    try:
+        if bot_db.ensure_bot_db(bot_id):
+            bot_db.migrate_bot_data(bot_id)
+    except Exception as e:
+        _log.warning("TG Bot 独立数据文件准备失败（bot=%s）：%s", bot_id, e)
+
+
+def _bot_tx(bot_id: str):
+    """Bot 数据写事务：固定走 Bot 独立 sqlite 数据文件。"""
+    return bot_db.bot_tx(bot_id)
+
+
+def _bot_conn(bot_id: str):
+    """Bot 数据读连接：固定走 Bot 独立 sqlite 数据文件。"""
+    return bot_db.bot_conn(bot_id)
 
 _log = get_logger()
 
@@ -53,7 +79,7 @@ BOT_TYPES = [
      "desc": "通过命令或 Webhook 触发，向指定 Chat ID 群发 / 推送消息"},
     {"id": "flow", "name": "空白自定义流程", "icon": "bi-diagram-3", "color": "#94a3b8",
      "desc": "从零开始拖拽节点与连线，自由编排任意机器人逻辑"},
-    # ---------- 测试机器人（按全部 28 张卡片编排的开箱即用示例） ----------
+    # ---------- 测试机器人（按全部 29 张卡片编排的开箱即用示例） ----------
     {"id": "test_trigger", "name": "测试·六类触发器", "icon": "bi-bullseye", "color": "#38bdf8",
      "group": "test", "desc": "命令/消息/按钮/HTTP/媒体/入群 6 类触发器逐一演练"},
     {"id": "test_logic", "name": "测试·逻辑控制", "icon": "bi-bezier2", "color": "#fbbf24",
@@ -65,16 +91,22 @@ BOT_TYPES = [
     {"id": "test_save", "name": "测试·保存入库", "icon": "bi-database-add", "color": "#22d3ee",
      "group": "test", "desc": "保存用户消息/自定义信息/数据库按字段名自动存"},
     {"id": "test_all", "name": "测试·全卡片总览", "icon": "bi-grid-3x3-gap", "color": "#a78bfa",
-     "group": "test", "desc": "28 张卡片全部摆在同一画布，逐张查看与自由连线"},
+     "group": "test", "desc": "全部卡片摆在同一画布，逐张查看与自由连线"},
 ]
 
 NODE_CATALOG = [
     # ---------- 触发器 ----------
     {"type": "trigger.command", "name": "命令触发", "group": "trigger", "icon": "bi-terminal", "color": "#38bdf8",
-     "desc": "用户发送指定命令时触发，如 /start",
+     "desc": "用户发送指定命令时触发，如 /start；可限制管理员/普通用户与私聊/群聊",
      "fields": [
          {"key": "command", "label": "命令", "type": "text", "placeholder": "/start", "value": "/start"},
          {"key": "match", "label": "匹配方式", "type": "select", "options": ["exact", "prefix"], "value": "exact"},
+         {"key": "allowed_roles", "label": "使用权限", "type": "select",
+          "options": ["所有人", "仅管理员", "仅普通用户"], "value": "所有人"},
+         {"key": "allowed_chats", "label": "聊天类型", "type": "select",
+          "options": ["全部", "仅私聊", "仅群聊"], "value": "全部"},
+         {"key": "admin_ids", "label": "管理员 ID", "type": "text", "value": "",
+          "placeholder": "Telegram 数字用户 ID，逗号分隔；用于「仅管理员 / 仅普通用户」判定"},
      ]},
     {"type": "trigger.message", "name": "消息触发", "group": "trigger", "icon": "bi-chat-left-text", "color": "#22d3ee",
      "desc": "按全部 / 包含 / 前缀 / 正则匹配任意消息",
@@ -154,17 +186,34 @@ NODE_CATALOG = [
           "placeholder": "你好 {{first_name}}！", "value": "收到：{{text}}"},
          {"key": "parse_mode", "label": "格式", "type": "select",
           "options": ["", "HTML", "Markdown", "MarkdownV2"], "value": ""},
-         {"key": "keyboard", "label": "按钮（可选）", "type": "textarea", "rows": 2,
-          "placeholder": "是:yes,否:no|更多:more（每行一组，标签:回调值）"},
+         {"key": "keyboard", "label": "按钮（可选）", "type": "textarea", "rows": 4,
+          "placeholder": "每行一组（同组多个按钮用逗号分隔，可并排显示）：\n帮助:help\n是:yes,否:no\n跳转链接:https://example.com、加群:@mygroup（值写成网址或 @群/频道 即为跳转按钮）"},
+         {"key": "layout", "label": "按钮布局", "type": "select",
+          "options": ["自动（按输入分行）", "每行 1 个（竖排）", "每行 2 个", "每行 3 个", "每行 4 个", "全部排成一行"],
+          "value": "自动（按输入分行）"},
      ]},
     {"type": "action.keyboard", "name": "按钮菜单", "group": "action", "icon": "bi-grid", "color": "#a78bfa",
      "desc": "发送带内联 / 自定义键盘的菜单消息",
      "fields": [
          {"key": "text", "label": "菜单标题", "type": "text", "value": "请选择操作："},
-         {"key": "buttons", "label": "按钮定义", "type": "textarea", "rows": 3,
-          "value": "查看状态:status\n帮助:help", "placeholder": "每行一个按钮：标签:callback_data"},
+         {"key": "buttons", "label": "按钮定义", "type": "textarea", "rows": 4,
+          "value": "查看状态:status,帮助:help\n返回:back",
+          "placeholder": "每行一组，同组多个按钮用逗号分隔：\n查看状态:status,帮助:help\n跳转链接:https://example.com、加群:@mygroup（自动识别为跳转按钮）"},
+         {"key": "layout", "label": "按钮布局", "type": "select",
+          "options": ["自动（按输入分行）", "每行 1 个（竖排）", "每行 2 个", "每行 3 个", "每行 4 个", "全部排成一行"],
+          "value": "自动（按输入分行）"},
          {"key": "inline", "label": "键盘类型", "type": "select",
           "options": ["inline", "reply"], "value": "inline"},
+     ]},
+    {"type": "action.setmenu", "name": "菜单设置", "group": "action", "icon": "bi-list-task", "color": "#3390ec",
+     "desc": "设置 Telegram 底部蓝色「菜单」按钮与命令列表（setMyCommands）",
+     "fields": [
+         {"key": "commands", "label": "命令列表（每行：/命令 说明）", "type": "textarea", "rows": 5,
+          "value": "/start 😀欢迎命令\n/mediagroups 查看多媒体消息列表（管理员）\n"
+                   "/single-videos 查看单视频消息列表（管理员）\n/addchannel 将频道添加到管理（频道内使用）",
+          "placeholder": "/start 😀欢迎命令\n/help 查看帮助（管理员）\n每行一条，可用空格或冒号分隔命令与说明"},
+         {"key": "scope", "label": "生效范围", "type": "select",
+          "options": ["所有聊天", "仅私聊", "仅群聊", "仅群管理员"], "value": "所有聊天"},
      ]},
     {"type": "action.ai", "name": "AI 生成回复", "group": "action", "icon": "bi-stars", "color": "#f472b6",
      "desc": "调用 OpenAI 兼容 /chat/completions 生成内容并发送",
@@ -295,6 +344,61 @@ NODE_CATALOG = [
          {"key": "tag", "label": "备注标签", "type": "text", "value": "数据库写入",
           "placeholder": "仅用于内置留痕，可留空"},
      ]},
+    {"type": "action.media_nav", "name": "媒体导航", "group": "action",
+     "icon": "bi-collection-play", "color": "#38bdf8",
+     "desc": "扫描服务器媒体目录，自动生成分类 + 分页按钮菜单，点击条目直接发送文件（按钮回调自动接管，无需额外连线）",
+     "fields": [
+         {"key": "title", "label": "菜单标题", "type": "text", "value": "🎬 媒体导航",
+          "placeholder": "支持 {{vars}} 变量"},
+         {"key": "dir_path", "label": "媒体根目录", "type": "text", "value": "",
+          "placeholder": "服务器上的目录，如 /media/文件卷/电影"},
+         {"key": "mode", "label": "分类方式", "type": "select",
+          "options": ["按子目录分类", "按扩展名分类", "全部平铺"], "value": "按子目录分类"},
+         {"key": "per_page", "label": "每页条目数", "type": "text", "value": "8",
+          "placeholder": "1-30"},
+         {"key": "send_kind", "label": "点击条目后", "type": "select",
+          "options": ["发送视频", "发送图片", "发送文件"], "value": "发送视频"},
+         {"key": "caption", "label": "发送说明文字", "type": "text", "value": "",
+          "placeholder": "留空不附带；支持 {{file_name}} {{file_size}}"},
+     ]},
+    {"type": "action.video_manage", "name": "单个视频管理", "group": "action",
+     "icon": "bi-camera-reels", "color": "#fb7185",
+     "desc": "列出目录中的视频文件（分页按钮），点击发送视频；配置管理员 ID 后可点 🗑 删除文件",
+     "fields": [
+         {"key": "title", "label": "列表标题", "type": "text", "value": "📹 视频管理"},
+         {"key": "dir_path", "label": "视频目录", "type": "text", "value": "",
+          "placeholder": "服务器上的目录，如 /media/文件卷/视频"},
+         {"key": "per_page", "label": "每页条目数", "type": "text", "value": "6",
+          "placeholder": "1-30"},
+         {"key": "admin_ids", "label": "管理员 ID（可删除）", "type": "text", "value": "",
+          "placeholder": "Telegram 数字用户 ID，逗号分隔；留空则不显示删除按钮"},
+     ]},
+    {"type": "action.channel_manage", "name": "频道与加群管理", "group": "action",
+     "icon": "bi-megaphone", "color": "#f59e0b",
+     "desc": "自动 / 手动审批加群申请；接在命令后可查看频道信息与待审批列表并点按钮批准 / 拒绝（回调自动接管）",
+     "fields": [
+         {"key": "mode", "label": "审批模式", "type": "select",
+          "options": ["自动批准", "手动审批"], "value": "自动批准"},
+         {"key": "chat_ids", "label": "适用频道 / 群 ID", "type": "text", "value": "",
+          "placeholder": "逗号分隔，留空表示全部；如 -1001234567890"},
+         {"key": "welcome", "label": "批准后欢迎语", "type": "textarea", "rows": 2,
+          "value": "欢迎 {{first_name}} 加入！",
+          "placeholder": "私聊发送给被批准的用户，支持 {{first_name}} {{username}}"},
+         {"key": "admin_ids", "label": "审批管理员 ID", "type": "text", "value": "",
+          "placeholder": "Telegram 数字用户 ID，逗号分隔；留空则任何人都可点审批按钮（不推荐）"},
+     ]},
+    {"type": "action.user_manage", "name": "用户管理", "group": "action",
+     "icon": "bi-people-fill", "color": "#a78bfa",
+     "desc": "查看使用过本 Bot 的用户统计与列表，自定义管理员、拉黑 / 解封、群发通知（按钮回调自动接管，无需额外连线）",
+     "fields": [
+         {"key": "title", "label": "菜单标题", "type": "text", "value": "👥 用户管理"},
+         {"key": "admin_ids", "label": "超级管理员 ID", "type": "text", "value": "",
+          "placeholder": "Telegram 数字用户 ID，逗号分隔；这些用户可管理名单/拉黑/群发，留空则仅已登记管理员可操作"},
+         {"key": "per_page", "label": "每页用户数", "type": "text", "value": "8",
+          "placeholder": "1-20"},
+         {"key": "allow_broadcast", "label": "允许群发通知", "type": "select",
+          "options": ["允许", "禁止"], "value": "允许"},
+     ]},
 ]
 
 NODE_MAP = {n["type"]: n for n in NODE_CATALOG}
@@ -320,7 +424,7 @@ def meta() -> Dict[str, Any]:
     return {"bot_types": BOT_TYPES, "nodes": NODE_CATALOG,
             "templates": {t["id"]: template_graph(t["id"]) for t in BOT_TYPES},
             "db_conns": db_conn_options(),
-            "variables": ["text", "chat_id", "first_name", "username", "command", "args",
+            "variables": ["text", "chat_id", "user_id", "first_name", "username", "command", "args",
                           "callback", "media_type", "file_id", "file_name", "caption",
                           "member_names", "message_id", "bot_name", "update",
                           "http_response", "vars.<名称>"]}
@@ -608,6 +712,11 @@ def _urlopen(req, proxy: str = "", timeout: int = TG_TIMEOUT):
     proxy = (proxy or "").strip()
     if proxy:
         return proxyutil.build_opener(proxy).open(req, timeout=timeout)
+    # 本机回环地址直连：避免进程环境变量 HTTP_PROXY / HTTPS_PROXY 把本机请求
+    # 劫持到外网代理，从而误报「代理连接异常 / SSL 错误」。
+    host = (urllib.parse.urlparse(req.full_url).hostname or "").lower()
+    if host in ("127.0.0.1", "localhost", "::1", "[::1]", "0.0.0.0"):
+        return proxyutil.build_opener("").open(req, timeout=timeout)
     return urllib.request.urlopen(req, timeout=timeout)
 
 
@@ -652,7 +761,7 @@ def _tg_desc_zh(desc: str = "", raw: str = "", status: int = 0) -> str:
     return s or "连接 Telegram 接口失败，请稍后重试"
 
 
-def _zh_err(e: Exception, fallback: str = "操作失败，请稍后重试") -> str:
+def _zh_err(e: Exception, fallback: str = "操作失败，请稍后重试", proxy: str = "") -> str:
     """把底层英文异常统一翻译为自定义中文提示（原始异常仅写服务端日志）。"""
     try:
         _log.warning("TG Bot 底层异常：%s", e)
@@ -673,8 +782,10 @@ def _zh_err(e: Exception, fallback: str = "操作失败，请稍后重试") -> s
         return "连接超时，请检查网络或代理设置后稍后重试"
     if "name or service not known" in text or "getaddrinfo" in text or "nodename nor servname" in text:
         return "无法解析服务地址，请检查网络或代理配置"
-    if "ssl" in text or "certificate" in text or "cert_verify" in text:
-        return "代理连接异常，请检查代理地址是否可用（或清空代理直连）"
+    if "ssl" in text or "certificate" in text or "cert_verify" in text or "eof occurred" in text:
+        if (proxy or "").strip():
+            return "代理链路不稳定或证书校验失败，请更换代理节点 / 重启代理软件后重试（或清空代理直连）"
+        return "接口安全证书异常，请检查 API 地址是否正确（或改用 https://api.telegram.org）"
     if "unauthorized" in text or "401" in text:
         return "Bot Token 无效或已失效，请重新填写"
     if "json" in text or "decode" in text:
@@ -696,39 +807,190 @@ def _proxy_hint(proxy: str, msg: str) -> str:
     return msg + "（当前已配置代理，可尝试清空代理直连）"
 
 
+def _is_transient_net_err(e: Exception) -> bool:
+    """SSL 握手中断 / 读超时 / 连接被重置等瞬时抖动错误，适合自动重试。"""
+    text = ((str(e) or "") + " " + str(getattr(e, "reason", "") or "")).lower()
+    return any(k in text for k in (
+        "unexpected_eof", "eof occurred", "handshake", "timed out", "timeout",
+        "connection reset", "broken pipe", "remote end closed", "incomplete read",
+        "ssl:", "sslerror", "remotedisconnected",
+    ))
+
+
 def call_api(token: str, method: str, payload: Optional[Dict[str, Any]] = None,
              api_base: str = "https://api.telegram.org", proxy: str = "",
              timeout: int = TG_TIMEOUT) -> Dict[str, Any]:
-    """调用 Telegram Bot API，返回 {'ok': bool, 'result': ..., 'error': ...}。"""
-    token = (token or "").strip()
-    if not token:
+    """调用 Telegram Bot API，返回 {'ok': bool, 'result': ..., 'error': ...}。
+
+    代理链路偶发 SSL EOF / 握手超时很常见，对这类瞬时网络错误自动重试 2 次，
+    避免「验证 Token」或消息下发因一次抖动就失败。
+    """
+    raw_token = (token or "").strip()
+    if not raw_token:
         return {"ok": False, "error": "未配置 Bot Token"}
+    # get_bot(include_token=True) / 轮询 / 校验路由取到的都是密文，这里统一解密；
+    # decrypt 对明文原样返回，故对已解密的调用也是幂等的。
+    token = secret.decrypt(raw_token)
+    if not token:
+        return {"ok": False, "error": "Bot Token 解密失败，请重新填写 Token 并保存后再验证"}
+    if any(ch in token for ch in ("/", "?", "#", " ", "\n", "\r", "\t")):
+        return {"ok": False, "error": "Bot Token 格式有误（含空格或特殊字符），请重新填写"}
     base = (api_base or "https://api.telegram.org").strip().rstrip("/") or "https://api.telegram.org"
     url = "%s/bot%s/%s" % (base, token, method)
     data = json.dumps(payload or {}, ensure_ascii=False).encode("utf-8")
-    req = urllib.request.Request(url, data=data, method="POST",
-                                 headers={"Content-Type": "application/json; charset=utf-8"})
+    last_exc: Optional[Exception] = None
+    for attempt in range(3):
+        req = urllib.request.Request(url, data=data, method="POST",
+                                     headers={"Content-Type": "application/json; charset=utf-8"})
+        # 首次给足超时；重试时收紧，避免代理握手卡死把一次校验拖到 45 秒
+        attempt_timeout = timeout if attempt == 0 else min(timeout, 7)
+        try:
+            with _urlopen(req, proxy, attempt_timeout) as resp:
+                raw = resp.read().decode("utf-8", "replace")
+            try:
+                obj = json.loads(raw) if raw else {}
+            except ValueError:
+                obj = {}
+            if isinstance(obj, dict) and "ok" in obj:
+                if obj.get("ok"):
+                    return {"ok": True, "result": obj.get("result")}
+                desc = obj.get("description") or ""
+                return {"ok": False, "error": _proxy_hint(proxy, _tg_desc_zh(desc, raw))}
+            # 返回了 HTML / 登录页等非 Telegram 协议内容：多半是把 API 地址填成了
+            # 本系统网站地址或其它网页入口，而不是 Telegram Bot API（或其反代）。
+            return {"ok": False, "error": "API 地址不是有效的 Telegram Bot API 接口（未返回 Telegram 格式数据），请填写 https://api.telegram.org 或自建 Telegram 反代地址，不要填本系统网站地址"}
+        except urllib.error.HTTPError as e:
+            detail = ""
+            got_tg_json = False
+            try:
+                obj = json.loads(e.read().decode("utf-8", "replace"))
+                got_tg_json = isinstance(obj, dict) and "ok" in obj
+                detail = obj.get("description", "")
+            except Exception:
+                pass
+            if got_tg_json:
+                # 拿到了 Telegram 标准错误 JSON（如 401 Unauthorized）：说明链路已通，
+                # 问题在 Token / 参数 / 频率，而不是代理节点或 API 地址。
+                return {"ok": False, "error": "Telegram 已应答（HTTP %s）：%s" % (e.code, _tg_desc_zh(detail, status=e.code))}
+            if e.code == 404:
+                if (proxy or "").strip():
+                    return {"ok": False, "error": "代理节点返回 404（HTTP 404），未转发到 Telegram：请更换代理节点 / 确认节点已放行 api.telegram.org，或清空代理直连重试；API 地址填 https://api.telegram.org 是正确的，不是地址写错"}
+                return {"ok": False, "error": "API 地址返回 404（HTTP 404），未找到 Telegram 接口：请确认填写 https://api.telegram.org 或自建 Telegram 反代地址"}
+            return {"ok": False, "error": _proxy_hint(proxy, _tg_desc_zh(detail, status=e.code))}
+        except Exception as e:
+            last_exc = e
+            if attempt < 2 and _is_transient_net_err(e):
+                time.sleep(0.35 * (attempt + 1))
+                continue
+            return {"ok": False, "error": _proxy_hint(proxy, _zh_err(e, "连接 Telegram 接口失败，请检查网络或代理设置后重试", proxy))}
+    # 理论上不会走到这里，保留兜底
+    return {"ok": False, "error": _proxy_hint(proxy, _zh_err(last_exc or Exception("连接失败"), "连接 Telegram 接口失败，请稍后重试", proxy))}
+
+
+_MENU_SCOPES = {
+    "": "", "所有聊天": "", "默认": "",
+    "仅私聊": "all_private_chats", "all_private_chats": "all_private_chats",
+    "仅群聊": "all_group_chats", "all_group_chats": "all_group_chats",
+    "仅群管理员": "all_chat_administrators", "all_chat_administrators": "all_chat_administrators",
+}
+
+
+def _parse_bot_commands(raw: Any) -> List[Dict[str, str]]:
+    """解析「菜单设置」卡片的命令列表：每行「/命令 说明」，也支持 : / | / - 分隔。
+
+    自动去掉前导 /、统一小写、过滤非法字符，并遵循 Telegram 限制
+    （命令 1-32 位 [a-z0-9_]、说明 ≤256 字符、最多 100 条）。
+    """
+    out: List[Dict[str, str]] = []
+    seen = set()
+    for line in str(raw or "").replace("\r", "").split("\n"):
+        line = line.strip()
+        if not line or line.startswith("#") or line.startswith("//"):
+            continue
+        m = re.match(r"^\s*/?([A-Za-z0-9_\-]+)(?:\s*[:：|]\s*|\s+)(.*)$", line)
+        if m:
+            cmd, desc = m.group(1), (m.group(2) or "").strip().strip(":：| ").strip()
+        else:
+            m2 = re.fullmatch(r"\s*/?([A-Za-z0-9_\-]+)\s*", line)
+            if not m2:
+                continue
+            cmd, desc = m2.group(1), ""
+        cmd = cmd.lower()[:32]
+        if not cmd or cmd in seen:
+            continue
+        seen.add(cmd)
+        out.append({"command": cmd, "description": desc[:256]})
+        if len(out) >= 100:
+            break
+    return out
+
+
+def register_menu(bot: Dict[str, Any], commands_raw: Any, scope: str = "") -> Dict[str, Any]:
+    """把「菜单设置」卡片的命令列表注册为 Telegram 底部菜单（setMyCommands）。"""
+    cmds = _parse_bot_commands(commands_raw)
+    if not cmds:
+        return {"ok": False, "error": "命令列表为空，请按「/命令 说明」格式填写，每行一条"}
+    payload: Dict[str, Any] = {"commands": cmds}
+    sc = _MENU_SCOPES.get(str(scope or "").strip(), "")
+    if sc:
+        payload["scope"] = {"type": sc}
+    res = call_api(bot.get("token", ""), "setMyCommands", payload,
+                   bot.get("api_base") or "https://api.telegram.org", bot.get("proxy") or "")
+    if not res.get("ok"):
+        return {"ok": False, "commands": cmds, "error": res.get("error") or "设置命令菜单失败"}
+    return {"ok": True, "commands": cmds, "count": len(cmds)}
+
+
+def fetch_bot_avatar(bot: Dict[str, Any]) -> Optional[tuple]:
+    """拉取 Telegram 上该 Bot 的真实头像（getMe → getUserProfilePhotos → getFile）。
+
+    返回 (图片字节, MIME) 或 None（无头像 / 未配 Token / 网络不可用）。
+    由后端代理转发图片，避免把 Bot Token 拼进 /file/bot<token>/... URL 暴露给前端。
+    """
+    raw_token = str(bot.get("token") or "").strip()
+    if not raw_token:
+        return None
+    token = secret.decrypt(raw_token)
+    if not token:
+        return None
+    api_base = (bot.get("api_base") or "https://api.telegram.org").strip().rstrip("/") or "https://api.telegram.org"
+    proxy = bot.get("proxy") or ""
+    me = call_api(token, "getMe", {}, api_base, proxy, timeout=8)
+    if not me.get("ok"):
+        return None
+    uid = (me.get("result") or {}).get("id")
+    if not uid:
+        return None
+    photos = call_api(token, "getUserProfilePhotos", {"user_id": uid, "offset": 0, "limit": 1},
+                      api_base, proxy, timeout=8)
+    if not photos.get("ok"):
+        return None
+    results = (photos.get("result") or {})
+    sizes = ((results.get("photos") or [[]])[0] or [])
+    if not sizes:
+        return None
+    # 取最大尺寸
+    best = max(sizes, key=lambda s: int(s.get("file_size") or 0))
+    fid = best.get("file_id")
+    if not fid:
+        return None
+    finfo = call_api(token, "getFile", {"file_id": fid}, api_base, proxy, timeout=8)
+    if not finfo.get("ok"):
+        return None
+    path = ((finfo.get("result") or {}).get("file_path") or "").strip()
+    if not path:
+        return None
+    file_url = "%s/file/bot%s/%s" % (api_base, token, path.lstrip("/"))
     try:
-        with _urlopen(req, proxy, timeout) as resp:
-            raw = resp.read().decode("utf-8", "replace")
-        try:
-            obj = json.loads(raw) if raw else {}
-        except ValueError:
-            obj = {}
-        if isinstance(obj, dict) and obj.get("ok"):
-            return {"ok": True, "result": obj.get("result")}
-        desc = obj.get("description") if isinstance(obj, dict) else ""
-        return {"ok": False, "error": _proxy_hint(proxy, _tg_desc_zh(desc, raw))}
-    except urllib.error.HTTPError as e:
-        detail = ""
-        try:
-            obj = json.loads(e.read().decode("utf-8", "replace"))
-            detail = obj.get("description", "")
-        except Exception:
-            pass
-        return {"ok": False, "error": _proxy_hint(proxy, _tg_desc_zh(detail, status=e.code))}
-    except Exception as e:
-        return {"ok": False, "error": _proxy_hint(proxy, _zh_err(e, "连接 Telegram 接口失败，请检查网络或代理设置后重试"))}
+        req = urllib.request.Request(file_url, headers={"User-Agent": "Mozilla/5.0"})
+        with _urlopen(req, proxy, 10) as resp:
+            data = resp.read()
+            ctype = (resp.headers.get("Content-Type") or "image/jpeg").split(";")[0].strip()
+        if data and ctype.startswith("image/"):
+            return (data, ctype)
+    except Exception:
+        return None
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -743,12 +1005,13 @@ def _row_to_dict(row, include_token: bool = False) -> Dict[str, Any]:
     d["token"] = raw_token if include_token else secret.mask(secret.decrypt(raw_token))
     d["has_token"] = bool(raw_token)
     d["enabled"] = bool(d.get("enabled"))
-    for key in ("msg_count", "update_offset", "created_at", "updated_at", "last_run_at"):
+    for key in ("msg_count", "fail_count", "enabled_at", "update_offset", "created_at", "updated_at", "last_run_at"):
         try:
             d[key] = float(d.get(key) or 0)
         except (ValueError, TypeError):
             d[key] = 0.0
     d["bot_type_name"] = next((t["name"] for t in BOT_TYPES if t["id"] == d.get("bot_type")), "自定义流程")
+    d["avatar"] = str(d.get("avatar") or "").strip()
     return d
 
 
@@ -783,14 +1046,17 @@ def create_bot(data: Dict[str, Any]) -> Dict[str, Any]:
         conn.execute(
             """INSERT INTO tgbot_bots
                (id, name, bot_type, token, api_base, proxy, description, enabled, graph,
-                update_offset, status, last_error, msg_count, created_at, updated_at, last_run_at)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                update_offset, status, last_error, msg_count, avatar, created_at, updated_at, last_run_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (bid, name, btype, token,
              str(data.get("api_base") or "https://api.telegram.org").strip()[:300],
              str(data.get("proxy") or "").strip()[:300],
              str(data.get("description") or "").strip()[:500],
              1 if data.get("enabled") else 0,
-             json.dumps(graph, ensure_ascii=False), 0, "", "", 0, now, now, 0))
+             json.dumps(graph, ensure_ascii=False), 0, "", "", 0,
+             str(data.get("avatar") or "").strip()[:600], now, now, 0))
+    # 每 Bot 独立数据文件：创建 Bot 即生成对应的 sqlite 文件
+    _ensure_bot_data(bid)
     sync_workers()
     return get_bot(bid) or {}
 
@@ -813,12 +1079,14 @@ def update_bot(bot_id: str, data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     with store_db.store_tx() as conn:
         conn.execute(
             """UPDATE tgbot_bots SET name=?, bot_type=?, token=?, api_base=?, proxy=?,
-               description=?, graph=?, updated_at=? WHERE id=?""",
+               description=?, graph=?, avatar=?, updated_at=? WHERE id=?""",
             (name, btype, token,
              str(data.get("api_base", old["api_base"]) or "").strip()[:300],
              str(data.get("proxy", old["proxy"]) or "").strip()[:300],
              str(data.get("description", old["description"]) or "").strip()[:500],
-             json.dumps(graph, ensure_ascii=False), time.time(), bot_id))
+             json.dumps(graph, ensure_ascii=False),
+             str(data.get("avatar", old.get("avatar", "")) or "").strip()[:600],
+             time.time(), bot_id))
     sync_workers()
     return get_bot(bot_id)
 
@@ -828,6 +1096,11 @@ def delete_bot(bot_id: str) -> bool:
         cur = conn.execute("DELETE FROM tgbot_bots WHERE id=?", (bot_id,))
         deleted = cur.rowcount > 0
         conn.execute("DELETE FROM tgbot_logs WHERE bot_id=?", (bot_id,))
+    # 同步删除该 Bot 的独立数据文件（消息 / 日志 / 保存记录 / 用户列表随 Bot 一并清除）
+    try:
+        bot_db.remove_bot_db(bot_id)
+    except Exception as e:
+        _log.warning("删除 Bot 数据文件失败（bot=%s）：%s", bot_id, e)
     sync_workers()
     return deleted
 
@@ -843,13 +1116,26 @@ def duplicate_bot(bot_id: str) -> Optional[Dict[str, Any]]:
 
 
 def set_enabled(bot_id: str, enabled: bool) -> Optional[Dict[str, Any]]:
+    now = time.time()
     with store_db.store_tx() as conn:
-        cur = conn.execute("UPDATE tgbot_bots SET enabled=?, status=?, last_error=?, updated_at=? WHERE id=?",
-                           (1 if enabled else 0, "" if enabled else "已停用", "", time.time(), bot_id))
+        cur = conn.execute(
+            "UPDATE tgbot_bots SET enabled=?, status=?, last_error=?, enabled_at=?, fail_count=?, updated_at=? WHERE id=?",
+            (1 if enabled else 0, "" if enabled else "已停用", "",
+             now if enabled else 0, 0 if enabled else 0, now, bot_id))
         if cur.rowcount <= 0:
             return None
     sync_workers()
-    return get_bot(bot_id)
+    workers = worker_status()
+    bot = get_bot(bot_id)
+    running = bool(bot and bot.get("id") in (workers.get("ids") or []))
+    if enabled:
+        if running:
+            add_log(bot_id, "ok", "启动成功：后台 getUpdates 轮询已开启", "", "启用 Bot")
+        else:
+            add_log(bot_id, "log", "已启用，但未配置 Token 或轮询未启动，请先填写 Token 后重试", "", "启用 Bot")
+    else:
+        add_log(bot_id, "log", "已停用后台轮询", "", "停用 Bot")
+    return bot
 
 
 def set_offset(bot_id: str, offset: int) -> None:
@@ -859,7 +1145,8 @@ def set_offset(bot_id: str, offset: int) -> None:
 
 def add_log(bot_id: str, direction: str, text: str = "", chat_id: str = "", detail: str = "") -> None:
     try:
-        with store_db.store_tx() as conn:
+        _ensure_bot_data(bot_id)
+        with _bot_tx(bot_id) as conn:
             conn.execute(
                 """INSERT INTO tgbot_logs (id, bot_id, bot_name, direction, chat_id, text, detail, created_at)
                    VALUES (?,?,?,?,?,?,?,?)""",
@@ -876,9 +1163,196 @@ def add_log(bot_id: str, direction: str, text: str = "", chat_id: str = "", deta
         _log.warning("TG Bot 写日志失败：%s", e)
 
 
+def record_bot_user(bot_id: str, event: Dict[str, Any], action: str = "", text: str = "") -> None:
+    """登记真实使用过机器人的 Telegram 用户（模拟区 / 测试入口不调用此函数）。
+    每个 bot + user_id 一行：首次插入，之后累计次数并刷新最近操作。"""
+    uid = str(event.get("user_id") or "").strip()
+    if not uid:
+        return
+    now = time.time()
+    fname = str(event.get("first_name") or "")[:80]
+    uname = str(event.get("username") or "")[:80]
+    chat_id = str(event.get("chat_id") or "")[:80]
+    chat_type = str(event.get("chat_type") or "")[:20]
+    act = str(action or "")[:60]
+    txt = str(text or "")[:200]
+    try:
+        _ensure_bot_data(bot_id)
+        with _bot_tx(bot_id) as conn:
+            old = conn.execute(
+                "SELECT id FROM tgbot_users WHERE bot_id=? AND user_id=?", (bot_id, uid)).fetchone()
+            if old:
+                conn.execute(
+                    """UPDATE tgbot_users SET first_name=?, username=?, chat_id=?, chat_type=?,
+                       msg_count=msg_count+1, last_action=?, last_text=?, last_seen=? WHERE id=?""",
+                    (fname, uname, chat_id, chat_type, act, txt, now, old[0]))
+            else:
+                conn.execute(
+                    """INSERT INTO tgbot_users (bot_id, user_id, first_name, username, chat_id,
+                       chat_type, msg_count, last_action, last_text, first_seen, last_seen)
+                       VALUES (?,?,?,?,?,?,1,?,?,?,?)""",
+                    (bot_id, uid[:80], fname, uname, chat_id, chat_type, act, txt, now, now))
+            # 每 bot 最多保留 500 个用户（先查再删，兼容 MySQL）
+            old_rows = conn.execute(
+                "SELECT id FROM tgbot_users WHERE bot_id=? ORDER BY last_seen DESC LIMIT ? OFFSET ?",
+                (bot_id, 500, 500)).fetchall()
+            for r in old_rows:
+                conn.execute("DELETE FROM tgbot_users WHERE id=?", (r[0],))
+    except Exception as e:
+        _log.warning("TG Bot 用户登记失败：%s", e)
+
+
+def list_bot_users(bot_id: str = "", limit: int = 200) -> Dict[str, Any]:
+    _ensure_bot_data(bot_id)
+    conn = _bot_conn(bot_id)
+    try:
+        rows = conn.execute(
+            """SELECT user_id, first_name, username, chat_id, chat_type, msg_count,
+                      last_action, last_text, first_seen, last_seen
+               FROM tgbot_users WHERE bot_id=? ORDER BY last_seen DESC LIMIT ?""",
+            (bot_id, max(1, min(int(limit or 200), 1000)))).fetchall()
+        total = conn.execute("SELECT COUNT(*) FROM tgbot_users WHERE bot_id=?", (bot_id,)).fetchone()[0]
+    finally:
+        conn.close()
+    return {"users": [{"user_id": r[0], "first_name": r[1], "username": r[2], "chat_id": r[3],
+                       "chat_type": r[4], "msg_count": r[5], "last_action": r[6], "last_text": r[7],
+                       "first_seen": r[8], "last_seen": r[9]} for r in rows],
+            "total": total}
+
+
+# ---------------- 自定义管理员 / 黑名单（用户管理模块） ----------------
+def list_bot_admins(bot_id: str) -> List[Dict[str, Any]]:
+    _ensure_bot_data(bot_id)
+    conn = _bot_conn(bot_id)
+    try:
+        rows = conn.execute(
+            "SELECT user_id, first_name, username, added_at FROM tgbot_admins "
+            "WHERE bot_id=? ORDER BY added_at DESC", (bot_id,)).fetchall()
+    finally:
+        conn.close()
+    return [{"user_id": r[0], "first_name": r[1], "username": r[2], "added_at": r[3]} for r in rows]
+
+
+def set_bot_admin(bot_id: str, user_id: str, first_name: str = "", username: str = "") -> bool:
+    if not bot_id or not user_id:
+        return False
+    try:
+        with _bot_tx(bot_id) as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO tgbot_admins (bot_id, user_id, first_name, username, added_at) "
+                "VALUES (?,?,?,?,?)",
+                (bot_id, str(user_id)[:80], str(first_name or "")[:80],
+                 str(username or "")[:80], time.time()))
+        return True
+    except Exception as e:
+        _log.warning("TG Bot 设置管理员失败：%s", e)
+        return False
+
+
+def remove_bot_admin(bot_id: str, user_id: str) -> bool:
+    if not bot_id or not user_id:
+        return False
+    try:
+        with _bot_tx(bot_id) as conn:
+            conn.execute("DELETE FROM tgbot_admins WHERE bot_id=? AND user_id=?", (bot_id, str(user_id)))
+        return True
+    except Exception as e:
+        _log.warning("TG Bot 移除管理员失败：%s", e)
+        return False
+
+
+def is_bot_admin(bot_id: str, user_id: str) -> bool:
+    if not bot_id or not user_id:
+        return False
+    try:
+        conn = _bot_conn(bot_id)
+        try:
+            return conn.execute(
+                "SELECT 1 FROM tgbot_admins WHERE bot_id=? AND user_id=? LIMIT 1",
+                (bot_id, str(user_id))).fetchone() is not None
+        finally:
+            conn.close()
+    except Exception:
+        return False
+
+
+def list_bot_blocks(bot_id: str) -> List[Dict[str, Any]]:
+    _ensure_bot_data(bot_id)
+    conn = _bot_conn(bot_id)
+    try:
+        rows = conn.execute(
+            "SELECT user_id, first_name, username, reason, added_at FROM tgbot_blocks "
+            "WHERE bot_id=? ORDER BY added_at DESC", (bot_id,)).fetchall()
+    finally:
+        conn.close()
+    return [{"user_id": r[0], "first_name": r[1], "username": r[2],
+             "reason": r[3], "added_at": r[4]} for r in rows]
+
+
+def set_bot_block(bot_id: str, user_id: str, first_name: str = "", username: str = "",
+                  reason: str = "") -> bool:
+    if not bot_id or not user_id:
+        return False
+    try:
+        with _bot_tx(bot_id) as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO tgbot_blocks (bot_id, user_id, first_name, username, reason, added_at) "
+                "VALUES (?,?,?,?,?,?)",
+                (bot_id, str(user_id)[:80], str(first_name or "")[:80],
+                 str(username or "")[:80], str(reason or "")[:200], time.time()))
+        return True
+    except Exception as e:
+        _log.warning("TG Bot 拉黑用户失败：%s", e)
+        return False
+
+
+def remove_bot_block(bot_id: str, user_id: str) -> bool:
+    if not bot_id or not user_id:
+        return False
+    try:
+        with _bot_tx(bot_id) as conn:
+            conn.execute("DELETE FROM tgbot_blocks WHERE bot_id=? AND user_id=?", (bot_id, str(user_id)))
+        return True
+    except Exception as e:
+        _log.warning("TG Bot 解封用户失败：%s", e)
+        return False
+
+
+def is_bot_blocked(bot_id: str, user_id: str) -> bool:
+    if not bot_id or not user_id:
+        return False
+    try:
+        conn = _bot_conn(bot_id)
+        try:
+            return conn.execute(
+                "SELECT 1 FROM tgbot_blocks WHERE bot_id=? AND user_id=? LIMIT 1",
+                (bot_id, str(user_id))).fetchone() is not None
+        finally:
+            conn.close()
+    except Exception:
+        return False
+
+
 def list_logs(bot_id: str = "", limit: int = 80) -> List[Dict[str, Any]]:
     limit = max(1, min(int(limit or 80), 300))
-    conn = store_db.store_conn()
+    if not bot_id:
+        # bot_id 为空时合并所有 Bot 的数据文件
+        merged = []
+        for bid in bot_db.list_bot_db_ids():
+            try:
+                conn = bot_db.bot_conn(bid)
+                try:
+                    merged.extend([dict(r) for r in conn.execute(
+                        "SELECT * FROM tgbot_logs ORDER BY created_at DESC LIMIT ?",
+                        (limit,)).fetchall()])
+                finally:
+                    conn.close()
+            except Exception as e:
+                _log.warning("读取 Bot 日志失败（bot=%s）：%s", bid, e)
+        merged.sort(key=lambda r: r.get("created_at") or 0, reverse=True)
+        return merged[:limit]
+    _ensure_bot_data(bot_id)
+    conn = _bot_conn(bot_id)
     try:
         if bot_id:
             rows = conn.execute(
@@ -894,13 +1368,27 @@ def list_logs(bot_id: str = "", limit: int = 80) -> List[Dict[str, Any]]:
 
 def add_saved(bot_id: str, kind: str, tag: str = "", content: str = "",
               chat_id: str = "", first_name: str = "", username: str = "",
-              extra: Any = None, target: str = "", bot_name: str = "") -> str:
-    """保存类节点的统一落库入口（内置 tgbot_saved 表）。"""
+              extra: Any = None, target: str = "", bot_name: str = "",
+              dry_run: bool = False) -> str:
+    """保存类节点的统一落库入口（内置 tgbot_saved 表）；推演落库时打 dry_run 标记以区分真实数据。"""
     sid = uuid.uuid4().hex[:12]
-    if extra is not None and not isinstance(extra, str):
+    if dry_run:
+        meta: Any = {}
+        if isinstance(extra, dict):
+            meta = dict(extra)
+        elif isinstance(extra, str) and extra.strip():
+            try:
+                parsed = json.loads(extra)
+                meta = dict(parsed) if isinstance(parsed, dict) else {"raw": extra}
+            except Exception:
+                meta = {"raw": extra}
+        meta["dry_run"] = True
+        extra = json.dumps(meta, ensure_ascii=False)
+    elif extra is not None and not isinstance(extra, str):
         extra = json.dumps(extra, ensure_ascii=False)
     try:
-        with store_db.store_tx() as conn:
+        _ensure_bot_data(bot_id)
+        with _bot_tx(bot_id) as conn:
             conn.execute(
                 """INSERT INTO tgbot_saved
                    (id, bot_id, bot_name, kind, tag, chat_id, first_name, username,
@@ -917,9 +1405,102 @@ def add_saved(bot_id: str, kind: str, tag: str = "", content: str = "",
         return ""
 
 
+def list_messages(bot_id: str = "", limit: int = 100,
+                  direction: str = "", q: str = "") -> List[Dict[str, Any]]:
+    """消息查看列表：只取真实收发消息（in / out），支持方向、关键词筛选。"""
+    limit = max(1, min(int(limit or 100), 300))
+    where, args = [], []
+    if bot_id:
+        where.append("bot_id=?")
+        args.append(bot_id)
+    d = (direction or "").strip().lower()
+    if d in ("in", "out"):
+        where.append("direction=?")
+        args.append(d)
+    else:
+        where.append("direction IN ('in','out')")
+    kw = (q or "").strip()
+    if kw:
+        where.append("(text LIKE ? OR chat_id LIKE ? OR detail LIKE ?)")
+        like = "%" + kw + "%"
+        args.extend([like, like, like])
+    sql = ("SELECT id, bot_id, bot_name, direction, chat_id, text, detail, created_at "
+           "FROM tgbot_logs WHERE " + " AND ".join(where) +
+           " ORDER BY created_at DESC LIMIT ?")
+    args.append(limit)
+    _ensure_bot_data(bot_id)
+    conn = _bot_conn(bot_id)
+    try:
+        return [dict(r) for r in conn.execute(sql, args).fetchall()]
+    finally:
+        conn.close()
+
+
+def count_messages(bot_id: str = "", after_ts: float = 0) -> int:
+    """收发消息计数；after_ts>0 时只统计该时间点之后的新消息（供「消息列表」未读徽标）。"""
+    where, args = ["direction IN ('in','out')"], []
+    if bot_id:
+        where.append("bot_id=?")
+        args.append(bot_id)
+    try:
+        after_ts = float(after_ts or 0)
+    except (TypeError, ValueError):
+        after_ts = 0.0
+    if after_ts > 0:
+        where.append("created_at>?")
+        args.append(after_ts)
+    _ensure_bot_data(bot_id)
+    conn = _bot_conn(bot_id)
+    try:
+        row = conn.execute(
+            "SELECT COUNT(*) FROM tgbot_logs WHERE " + " AND ".join(where), args).fetchone()
+        return int(row[0] if row else 0)
+    finally:
+        conn.close()
+
+
+def clear_messages(bot_id: str = "") -> int:
+    """只清空收发消息（in / out），保留 ok / log / err 等系统运行日志。"""
+    if not bot_id:
+        # 空 bot_id = 清理所有 Bot 的数据文件
+        total = 0
+        for bid in bot_db.list_bot_db_ids():
+            try:
+                with bot_db.bot_tx(bid) as conn:
+                    total += conn.execute(
+                        "DELETE FROM tgbot_logs WHERE direction IN ('in','out')").rowcount
+            except Exception as e:
+                _log.warning("清空 Bot 消息失败（bot=%s）：%s", bid, e)
+        return total
+    _ensure_bot_data(bot_id)
+    with _bot_tx(bot_id) as conn:
+        if bot_id:
+            cur = conn.execute("DELETE FROM tgbot_logs WHERE bot_id=? AND direction IN ('in','out')",
+                               (bot_id,))
+        else:
+            cur = conn.execute("DELETE FROM tgbot_logs WHERE direction IN ('in','out')")
+        return cur.rowcount
+
+
 def list_saved(bot_id: str = "", limit: int = 80) -> List[Dict[str, Any]]:
     limit = max(1, min(int(limit or 80), 300))
-    conn = store_db.store_conn()
+    if not bot_id:
+        merged = []
+        for bid in bot_db.list_bot_db_ids():
+            try:
+                conn = bot_db.bot_conn(bid)
+                try:
+                    merged.extend([dict(r) for r in conn.execute(
+                        "SELECT * FROM tgbot_saved ORDER BY created_at DESC LIMIT ?",
+                        (limit,)).fetchall()])
+                finally:
+                    conn.close()
+            except Exception as e:
+                _log.warning("读取 Bot 保存记录失败（bot=%s）：%s", bid, e)
+        merged.sort(key=lambda r: r.get("created_at") or 0, reverse=True)
+        return merged[:limit]
+    _ensure_bot_data(bot_id)
+    conn = _bot_conn(bot_id)
     try:
         if bot_id:
             rows = conn.execute(
@@ -1241,6 +1822,38 @@ def _match_trigger(node: Dict[str, Any], event: Dict[str, Any]) -> bool:
     return False
 
 
+def _trigger_denied(node: Dict[str, Any], event: Dict[str, Any], ctx: Dict[str, Any]) -> str:
+    """触发器权限检查（命令触发节点的 使用权限 / 聊天类型 设置）。
+    返回拒绝原因字符串；空字符串表示放行。"""
+    p = node.get("params") or {}
+    roles = str(p.get("allowed_roles") or "所有人").strip()
+    chats = str(p.get("allowed_chats") or "全部").strip()
+    if roles == "所有人" and chats == "全部":
+        return ""
+    src = str(event.get("source") or "")
+    if src in ("test", "sim"):
+        return ""  # 模拟区 / 测试入口按设计者身份放行
+    # 聊天类型：private→私聊；group / supergroup / channel→群聊
+    ct = str(event.get("chat_type") or "").strip().lower()
+    if chats == "仅私聊" and ct != "private":
+        return "该命令仅限私聊使用（当前为群聊）"
+    if chats == "仅群聊" and ct in ("", "private"):
+        return "该命令仅在群聊 / 频道中可用（当前为私聊）"
+    if roles in ("仅管理员", "仅普通用户"):
+        admins = _tg_admin_ids(render_vars(str(p.get("admin_ids") or ""), ctx))
+        # 合并「用户管理」卡片登记的动态管理员
+        _bid = str(ctx.get("bot_id") or "")
+        if _bid:
+            admins |= set(str(x["user_id"]) for x in list_bot_admins(_bid))
+        uid = str(event.get("user_id") or "")
+        is_admin = bool(admins) and uid in admins
+        if roles == "仅管理员" and not is_admin:
+            return "该命令仅管理员可用"
+        if roles == "仅普通用户" and is_admin:
+            return "该命令仅普通用户可用（当前用户是管理员）"
+    return ""
+
+
 def _cond_true(node: Dict[str, Any], ctx: Dict[str, Any]) -> bool:
     p = node.get("params") or {}
     field = p.get("field") or "text"
@@ -1264,26 +1877,88 @@ def _cond_true(node: Dict[str, Any], ctx: Dict[str, Any]) -> bool:
     return target.lower() in val.lower()
 
 
-def _parse_keyboard(raw: str, inline: bool = True) -> Dict[str, Any]:
-    """'标签:回调,标签2:回调2|下一行' 或每行一组 → Telegram keyboard 结构。"""
+def _button_url(val: str) -> str:
+    """把按钮的值识别为跳转链接（网址 / 群频道 / tg 深链）。
+
+    支持：
+    - 完整网址：https://...、http://...
+    - Telegram 群 / 频道链接：https://t.me/xxx、t.me/xxx、telegram.me/xxx
+    - 用户名简写：@channel / @group → https://t.me/channel
+    - 应用内深链 / 邮件：tg://...、mailto:...
+    - 显式前缀：url:链接、link:链接、链接:链接、网址:链接
+    不是链接则返回空串（按普通回调按钮处理）。
+    """
+    s = str(val or "").strip()
+    if not s:
+        return ""
+    low = s.lower()
+    for pre in ("url:", "url=", "link:", "link=", "链接:", "链接=", "网址:", "网址="):
+        if low.startswith(pre):
+            s = s[len(pre):].strip()
+            low = s.lower()
+            break
+    if not s:
+        return ""
+    if low.startswith("@"):
+        name = s[1:].strip()
+        return ("https://t.me/" + name) if re.fullmatch(r"[A-Za-z0-9_]{3,64}", name) else ""
+    if low.startswith(("http://", "https://", "tg://", "mailto:")):
+        return s[:256]
+    if low.startswith(("t.me/", "telegram.me/", "telegram.dog/")):
+        return ("https://" + s)[:256]
+    return ""
+
+
+def _layout_cols(layout: str) -> Any:
+    """按钮布局 → 每行数量：auto/空 → 按输入分行；row/全部 → 全部单行；每行 N 个 → N。"""
+    lay = str(layout or "").strip()
+    if not lay or lay.lower() in ("auto", "自动"):
+        return "auto"
+    if lay.startswith("全部") or lay.lower() in ("row", "single"):
+        return "row"
+    m = re.search(r"(\d+)", lay)
+    return int(m.group(1)) if m else "auto"
+
+
+def _parse_keyboard(raw: str, inline: bool = True, layout: str = "auto") -> Dict[str, Any]:
+    """多按钮 + 多种排列布局 → Telegram keyboard 结构。
+
+    按钮写法：
+    - 每行一组（同组多个按钮并排），组内用英文/中文逗号分隔；
+    - 换行、竖线「|」或分号「;」分组为多行；
+    - 单个按钮为「标签:回调值」（也支持中文冒号），只有标签时回调值=标签；
+    - 值写成链接（https://...、t.me/xxx、@群或频道用户名、tg://...、mailto:...，
+      或显式 url:链接）时生成跳转链接按钮（仅内联键盘有效，显示 ↗，点击打开链接/群/频道）。
+    布局 layout：
+    - auto：保持输入分行；
+    - 每行 N 个：把所有按钮按 N 个一行重新排列（自动换行）；
+    - row/全部：所有按钮排成一行。
+    """
     rows = []
-    for line in str(raw or "").replace("|", "\n").splitlines():
+    for line in str(raw or "").replace("|", "\n").replace(";", "\n").replace("；", "\n").splitlines():
         line = line.strip()
         if not line:
             continue
         row = []
-        for item in line.split(","):
+        for item in re.split(r"[,，]", line):
             item = item.strip()
             if not item:
                 continue
             if ":" in item:
                 label, cb = item.split(":", 1)
+            elif "：" in item:
+                label, cb = item.split("：", 1)
             else:
                 label, cb = item, item
             label = label.strip()[:60]
+            if not label:
+                continue
+            url = _button_url(cb) if inline else ""
             cell = {"text": label}
-            if inline:
-                cell["callback_data"] = cb.strip()[:60]
+            if url:
+                cell["url"] = url
+            elif inline:
+                cell["callback_data"] = (cb.strip() or label)[:60]
             elif label == "📱":
                 cell["request_contact"] = True
             row.append(cell)
@@ -1291,6 +1966,12 @@ def _parse_keyboard(raw: str, inline: bool = True) -> Dict[str, Any]:
             rows.append(row)
     if not rows:
         return {}
+    cols = _layout_cols(layout)
+    if cols == "row":
+        rows = [[c for r in rows for c in r]]
+    elif isinstance(cols, int) and cols > 0:
+        cells = [c for r in rows for c in r]
+        rows = [cells[i:i + cols] for i in range(0, len(cells), cols)]
     return {"inline_keyboard": rows} if inline else {"keyboard": rows, "resize_keyboard": True}
 
 
@@ -1331,6 +2012,816 @@ def _ai_reply(p: Dict[str, Any], ctx: Dict[str, Any]) -> str:
         return "AI 接口返回异常，请检查接口地址与密钥配置"
 
 
+# ---------------------------------------------------------------------------
+# 媒体节点辅助：目录扫描 / 本地文件上传 / 管理员解析 / 加群待审批队列
+# ---------------------------------------------------------------------------
+
+_VIDEO_EXTS = {".mp4", ".mkv", ".avi", ".mov", ".webm", ".ts", ".flv", ".wmv",
+               ".m4v", ".mpg", ".mpeg", ".3gp"}
+_PHOTO_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"}
+_TG_UPLOAD_CAP = 50 * 1024 * 1024  # Telegram 普通机器人 multipart 上传上限 50MB
+
+# 手动审批模式的待审批队列（内存态）：bot_id -> {"chat_id:user_id": info}
+_join_pending: Dict[str, Dict[str, Dict[str, str]]] = {}
+
+
+def _fhash(s: str) -> str:
+    return hashlib.sha1(s.encode("utf-8", "replace")).hexdigest()[:8]
+
+
+def _fmt_size(n: int) -> str:
+    f = float(n or 0)
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if f < 1024 or unit == "TB":
+            return ("%d" % f if unit == "B" else "%.1f" % f) + unit
+        f /= 1024.0
+    return "?"
+
+
+def _media_card_items(bot_id: str, kind: str, media: Any) -> List[Dict[str, Any]]:
+    """为模拟聊天窗口生成媒体预览条目：本地文件走受控 media 接口，http(s) 链接直接使用；
+    file_id / 不存在 / 模板未解析的路径不生成（前端退回文本占位）。"""
+    vals = media if isinstance(media, (list, tuple)) else ([media] if media else [])
+    out: List[Dict[str, Any]] = []
+    k = str(kind or "")
+    for m in vals[:12]:
+        s = str(m or "").strip()
+        if not s:
+            continue
+        if s.startswith(("http://", "https://")):
+            name = s.rsplit("/", 1)[-1].split("?")[0] or k or "媒体"
+            out.append({"kind": k, "name": name[:80], "size": 0, "url": s})
+            continue
+        if os.path.isabs(s) and os.path.isfile(s):
+            try:
+                size = os.path.getsize(s)
+            except OSError:
+                size = 0
+            out.append({
+                "kind": k, "name": os.path.basename(s), "size": size,
+                "url": "/api/tgbot/bots/%s/media?path=%s" % (
+                    urllib.parse.quote(str(bot_id or ""), safe=""),
+                    urllib.parse.quote(os.path.realpath(s), safe=""))})
+    return out
+
+
+def bot_media_roots(bot: Dict[str, Any]) -> List[str]:
+    """该 Bot 允许被模拟窗口预览的媒体目录：节点里配置的媒体目录与单文件所在目录。"""
+    roots: List[str] = []
+    graph = _clean_graph(bot.get("graph"))
+    for n in graph.get("nodes") or []:
+        p = n.get("params") or {}
+        dp = str(p.get("dir_path") or "").strip()
+        if dp and os.path.isabs(dp) and os.path.isdir(dp):
+            roots.append(os.path.realpath(dp))
+        for key in ("photo", "video", "audio", "document"):
+            raw = str(p.get(key) or "")
+            for seg in re.split(r"[\r\n,，;；]+", raw):
+                s = seg.strip()
+                if not s or "{{" in s or not os.path.isabs(s):
+                    continue
+                if os.path.isfile(s):
+                    roots.append(os.path.realpath(os.path.dirname(s)))
+                elif os.path.isdir(s):
+                    roots.append(os.path.realpath(s))
+    return list(dict.fromkeys(roots))
+
+
+def resolve_bot_media(bot: Dict[str, Any], path: str) -> str:
+    """校验请求的文件是否位于该 Bot 媒体目录内，返回真实路径；越界或不存在返回空串。"""
+    if not path:
+        return ""
+    try:
+        real = os.path.realpath(path)
+    except (OSError, ValueError):
+        return ""
+    if not os.path.isfile(real):
+        return ""
+    for root in bot_media_roots(bot):
+        try:
+            if os.path.commonpath([root, real]) == root:
+                return real
+        except ValueError:
+            continue
+    return ""
+
+
+def _scan_dir(dp: str, exts: Optional[set] = None) -> Tuple[List[Tuple[str, str, int]], str]:
+    """扫描目录下的文件，返回 ([(文件名, 完整路径, 大小)], 错误信息)。按文件名排序。"""
+    if not dp:
+        return [], "未填写媒体目录"
+    if not os.path.isdir(dp):
+        return [], "目录不存在或不可读：" + dp
+    out: List[Tuple[str, str, int]] = []
+    try:
+        for name in sorted(os.listdir(dp)):
+            fp = os.path.join(dp, name)
+            if not os.path.isfile(fp):
+                continue
+            if exts is not None and os.path.splitext(name)[1].lower() not in exts:
+                continue
+            try:
+                size = os.path.getsize(fp)
+            except OSError:
+                size = 0
+            out.append((name, fp, size))
+    except OSError as e:
+        return [], "读取目录失败：" + str(e)
+    return out, ""
+
+
+def _tg_admin_ids(raw: Any) -> set:
+    out = set()
+    for x in str(raw or "").replace("，", ",").split(","):
+        x = x.strip()
+        if x:
+            out.add(x)
+    return out
+
+
+def _tg_pages(total: int, per_page: int) -> int:
+    return max(1, (total + per_page - 1) // per_page)
+
+
+def _tg_btn(text: str, data: str) -> Dict[str, str]:
+    return {"text": str(text)[:60], "callback_data": str(data)[:64]}
+
+
+def call_api_upload(token: str, method: str, payload: Dict[str, Any],
+                    file_field: str, file_path: str,
+                    api_base: str = "https://api.telegram.org", proxy: str = "",
+                    timeout: int = TG_TIMEOUT) -> Dict[str, Any]:
+    """multipart/form-data 上传本地文件调用 Telegram Bot API（sendVideo / sendPhoto / sendDocument）。"""
+    token = secret.decrypt((token or "").strip())
+    if not token:
+        return {"ok": False, "error": "未配置 Bot Token"}
+    base = (api_base or "https://api.telegram.org").strip().rstrip("/") or "https://api.telegram.org"
+    url = "%s/bot%s/%s" % (base, token, method)
+    boundary = uuid.uuid4().hex
+    parts: List[bytes] = []
+    for k, v in (payload or {}).items():
+        parts.append(("--%s\r\nContent-Disposition: form-data; name=\"%s\"\r\n\r\n%s"
+                      % (boundary, k, v)).encode("utf-8"))
+    try:
+        with open(file_path, "rb") as f:
+            fdata = f.read()
+    except OSError as e:
+        return {"ok": False, "error": "读取本地文件失败：" + str(e)}
+    parts.append(("--%s\r\nContent-Disposition: form-data; name=\"%s\"; filename=\"%s\"\r\n"
+                  "Content-Type: application/octet-stream\r\n\r\n"
+                  % (boundary, file_field, os.path.basename(file_path))).encode("utf-8"))
+    parts.append(fdata)
+    parts.append(("\r\n--%s--\r\n" % boundary).encode("utf-8"))
+    body = b"".join(parts)
+    last_exc: Optional[Exception] = None
+    for attempt in range(2):
+        req = urllib.request.Request(url, data=body, method="POST",
+                                     headers={"Content-Type": "multipart/form-data; boundary=" + boundary})
+        try:
+            with _urlopen(req, proxy, timeout if attempt == 0 else min(timeout, 20)) as resp:
+                raw = resp.read().decode("utf-8", "replace")
+            obj = json.loads(raw) if raw else {}
+            if isinstance(obj, dict) and "ok" in obj:
+                if obj.get("ok"):
+                    return {"ok": True, "result": obj.get("result")}
+                return {"ok": False, "error": _tg_desc_zh(obj.get("description") or "", raw)}
+            return {"ok": False, "error": "API 返回非 Telegram 协议内容，请检查 API 地址"}
+        except urllib.error.HTTPError as e:
+            detail = ""
+            try:
+                obj = json.loads(e.read().decode("utf-8", "replace"))
+                if isinstance(obj, dict):
+                    detail = obj.get("description") or ""
+            except Exception:
+                pass
+            return {"ok": False, "error": _tg_desc_zh(detail, status=e.code)}
+        except Exception as e:
+            last_exc = e
+            if attempt < 1 and _is_transient_net_err(e):
+                time.sleep(0.4)
+                continue
+            return {"ok": False, "error": _zh_err(e, "上传文件失败，请检查网络或代理设置", proxy)}
+    return {"ok": False, "error": _zh_err(last_exc or Exception("上传失败"), "上传文件失败，请稍后重试", proxy)}
+
+
+def _tg_send_local(token: str, field: str, method: str, path: str, chat_id: str,
+                   caption: str, api_base: str, proxy: str, dry: bool) -> str:
+    """发送服务器本地文件；返回错误信息（空串表示成功 / 推演通过）。"""
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        size = 0
+    if size > _TG_UPLOAD_CAP:
+        return "文件 %s（%s）超过 Telegram 普通机器人 50MB 上传限制，无法发送" % (
+            os.path.basename(path), _fmt_size(size))
+    if dry:
+        return ""
+    payload = {"chat_id": chat_id or ""}
+    if caption:
+        payload["caption"] = caption[:1000]
+    res = call_api_upload(token, method, payload, field, path, api_base, proxy)
+    if not res.get("ok"):
+        return res.get("error", "文件发送失败")
+    return ""
+
+
+def _media_nav_run(node: Dict[str, Any], event: Dict[str, Any], ctx: Dict[str, Any],
+                   dry: bool, token: str, api_base: str, proxy: str,
+                   add_reply, step: Dict[str, Any]) -> None:
+    """媒体导航节点：分类 + 分页按钮菜单，点击条目直接发送文件。"""
+    p = node.get("params") or {}
+    nid = node["id"]
+    prefix = "mnav:" + nid + ":"
+    dp = render_vars(p.get("dir_path", ""), ctx).strip()
+    mode = p.get("mode") or "按子目录分类"
+    try:
+        per_page = max(1, min(int(float(p.get("per_page") or 8) or 8), 30))
+    except (ValueError, TypeError):
+        per_page = 8
+    title = render_vars(p.get("title", ""), ctx) or "🎬 媒体导航"
+    kind = p.get("send_kind") or "发送视频"
+    caption_tpl = str(p.get("caption") or "")
+    cb = str(event.get("callback") or "")
+    rest = cb[len(prefix):] if cb.startswith(prefix) else ""
+
+    if not dp:
+        step["status"] = "err"; step["detail"] = "未填写媒体根目录"; return
+    if not os.path.isdir(dp):
+        step["status"] = "err"; step["detail"] = "目录不存在：" + dp; return
+
+    # 构建分类：[(分类名, [(文件名, 路径, 大小)])]
+    cats: List[Tuple[str, List[Tuple[str, str, int]]]] = []
+    if mode == "按子目录分类":
+        try:
+            subs = sorted(d for d in os.listdir(dp)
+                          if os.path.isdir(os.path.join(dp, d)) and not d.startswith("."))
+        except OSError as e:
+            step["status"] = "err"; step["detail"] = "读取目录失败：" + str(e); return
+        for d in subs:
+            items, _ = _scan_dir(os.path.join(dp, d))
+            if items:
+                cats.append((d, items))
+        root_items, _ = _scan_dir(dp)
+        if root_items:
+            cats.append(("（根目录）", root_items))
+    elif mode == "按扩展名分类":
+        items, err = _scan_dir(dp)
+        if err:
+            step["status"] = "err"; step["detail"] = err; return
+        groups: Dict[str, List[Tuple[str, str, int]]] = {}
+        for name, fp, size in items:
+            groups.setdefault(os.path.splitext(name)[1].lower().lstrip(".") or "无扩展名", []).append((name, fp, size))
+        cats = [(k, groups[k]) for k in sorted(groups)]
+    else:
+        items, err = _scan_dir(dp)
+        if err:
+            step["status"] = "err"; step["detail"] = err; return
+        cats = [("", items)]
+
+    def cat_by_hash(h: str) -> Optional[Tuple[str, List[Tuple[str, str, int]]]]:
+        for cname, items in cats:
+            if _fhash(cname) == h:
+                return (cname, items)
+        return None
+
+    def items_kb(cat_name: str, items: List[Tuple[str, str, int]], page: int) -> Dict[str, Any]:
+        rows = []
+        gseg = ("g:" + _fhash(cat_name) + ":") if cat_name else "g::"
+        for name, fp, size in items[page * per_page:(page + 1) * per_page]:
+            rows.append([_tg_btn(name[:40], prefix + "s:" + _fhash(fp))])
+        total_pages = _tg_pages(len(items), per_page)
+        nav = []
+        if total_pages > 1:
+            if page > 0:
+                nav.append(_tg_btn("◀ 上一页", prefix + gseg + str(page - 1)))
+            nav.append(_tg_btn("%d / %d 页" % (page + 1, total_pages), prefix + "noop"))
+            if page < total_pages - 1:
+                nav.append(_tg_btn("下一页 ▶", prefix + gseg + str(page + 1)))
+        if cat_name:
+            nav.append(_tg_btn("⬅ 分类", prefix + "root"))
+        if nav:
+            rows.append(nav)
+        return {"inline_keyboard": rows}
+
+    def cats_kb() -> Dict[str, Any]:
+        rows = []
+        row = []
+        for cname, items in cats:
+            row.append(_tg_btn("%s（%d）" % (cname[:24], len(items)), prefix + "g:" + _fhash(cname) + ":0"))
+            if len(row) == 2:
+                rows.append(row)
+                row = []
+        if row:
+            rows.append(row)
+        return {"inline_keyboard": rows}
+
+    if rest == "" or rest == "root":
+        # 入口：显示分类（无分类 / 单分类时直接进列表）
+        if len(cats) <= 1:
+            cname, items = cats[0] if cats else ("", [])
+            text = title + "\n共 %d 个文件" % len(items)
+            step["detail"] = "媒体导航（%s）：%d 个文件" % (mode, len(items))
+            add_reply(text, markup=items_kb(cname, items, 0), send=True)
+            return
+        text = title + "\n选择分类浏览（共 %d 个分类）" % len(cats)
+        step["detail"] = "媒体导航：%d 个分类" % len(cats)
+        add_reply(text, markup=cats_kb(), send=True)
+        return
+    if rest == "noop":
+        step["detail"] = "页码提示（无操作）"
+        return
+    if rest.startswith("g:"):
+        seg = rest[2:].split(":")
+        gh, page_s = (seg[0], seg[1] if len(seg) > 1 else "0")
+        try:
+            page = max(0, int(page_s or 0))
+        except ValueError:
+            page = 0
+        hit = cat_by_hash(gh)
+        if not hit:
+            step["status"] = "err"; step["detail"] = "分类不存在（目录可能已变化），请重新从菜单进入"
+            add_reply("⚠️ 分类已失效，请重新发送导航命令查看", send=True)
+            return
+        cname, items = hit
+        total_pages = _tg_pages(len(items), per_page)
+        page = min(page, total_pages - 1)
+        text = "%s · %s\n共 %d 个文件 · 第 %d/%d 页" % (title, cname or "全部", len(items), page + 1, total_pages)
+        step["detail"] = "媒体导航「%s」第 %d/%d 页" % (cname or "全部", page + 1, total_pages)
+        add_reply(text, markup=items_kb(cname, items, page), send=True)
+        return
+    if rest.startswith("s:"):
+        fh = rest[2:]
+        target = None
+        for cname, items in cats:
+            for name, fp, size in items:
+                if _fhash(fp) == fh:
+                    target = (name, fp, size)
+                    break
+            if target:
+                break
+        if not target:
+            step["status"] = "err"; step["detail"] = "文件不存在或已被移动"
+            add_reply("⚠️ 文件不存在或已被移动，请重新发送导航命令", send=True)
+            return
+        name, fp, size = target
+        wctx = dict(ctx)
+        wctx["file_name"] = name
+        wctx["file_size"] = _fmt_size(size)
+        caption = render_vars(caption_tpl, wctx) if caption_tpl else ""
+        field, method = {"发送视频": ("video", "sendVideo"),
+                         "发送图片": ("photo", "sendPhoto"),
+                         "发送文件": ("document", "sendDocument")}.get(kind, ("video", "sendVideo"))
+        step["detail"] = "%s：%s（%s）" % (kind, name, _fmt_size(size))
+        add_reply(caption or ("%s %s（%s）" % ({"video": "📹", "photo": "🖼", "document": "📎"}.get(field, "📎"), name, _fmt_size(size))),
+                  {"video": "video", "photo": "photo", "document": "document"}.get(field, "document"), fp)
+        err = _tg_send_local(token, field, method, fp, ctx.get("chat_id", ""), caption, api_base, proxy, dry)
+        if err:
+            step["status"] = "err"; step["detail"] = err
+        return
+    step["status"] = "err"; step["detail"] = "无效的导航回调数据"
+
+
+def _video_manage_run(node: Dict[str, Any], event: Dict[str, Any], ctx: Dict[str, Any],
+                      dry: bool, token: str, api_base: str, proxy: str,
+                      add_reply, step: Dict[str, Any]) -> None:
+    """单个视频管理节点：分页列出视频，点击发送；管理员可删除文件。"""
+    p = node.get("params") or {}
+    nid = node["id"]
+    prefix = "vman:" + nid + ":"
+    dp = render_vars(p.get("dir_path", ""), ctx).strip()
+    title = render_vars(p.get("title", ""), ctx) or "📹 视频管理"
+    try:
+        per_page = max(1, min(int(float(p.get("per_page") or 6) or 6), 30))
+    except (ValueError, TypeError):
+        per_page = 6
+    admins = _tg_admin_ids(render_vars(p.get("admin_ids", ""), ctx))
+    user_id = str(ctx.get("user_id") or "")
+    is_admin = (not admins) or (user_id in admins)
+    # 模拟测试区（source=test/sim）视为设计者本人：放开管理员操作，便于测试删除按钮
+    if event.get("source") in ("test", "sim"):
+        is_admin = True
+    cb = str(event.get("callback") or "")
+    rest = cb[len(prefix):] if cb.startswith(prefix) else ""
+
+    files, err = _scan_dir(dp, _VIDEO_EXTS)
+    if err:
+        step["status"] = "err"; step["detail"] = err; return
+    if not files:
+        step["detail"] = "目录中没有视频文件：" + dp
+        add_reply(title + "\n目录中没有视频文件：" + dp, send=True)
+        return
+
+    def find(h: str):
+        for name, fp, size in files:
+            if _fhash(fp) == h:
+                return (name, fp, size)
+        return None
+
+    def list_page(page: int) -> None:
+        total_pages = _tg_pages(len(files), per_page)
+        page = max(0, min(page, total_pages - 1))
+        rows = []
+        for name, fp, size in files[page * per_page:(page + 1) * per_page]:
+            row = [_tg_btn("▶ " + name[:36], prefix + "s:" + _fhash(fp))]
+            if admins:
+                row.append(_tg_btn("🗑", prefix + "d:" + _fhash(fp)))
+            rows.append(row)
+        nav = []
+        if total_pages > 1:
+            if page > 0:
+                nav.append(_tg_btn("◀ 上一页", prefix + "p:%d" % (page - 1)))
+            nav.append(_tg_btn("%d / %d 页" % (page + 1, total_pages), prefix + "noop"))
+            if page < total_pages - 1:
+                nav.append(_tg_btn("下一页 ▶", prefix + "p:%d" % (page + 1)))
+        if nav:
+            rows.append(nav)
+        text = "%s\n共 %d 个视频 · 第 %d/%d 页%s" % (
+            title, len(files), page + 1, total_pages,
+            ("\n管理员：" + user_id) if admins and is_admin else "")
+        step["detail"] = "视频列表第 %d/%d 页（共 %d 个）" % (page + 1, total_pages, len(files))
+        add_reply(text, markup={"inline_keyboard": rows}, send=True)
+
+    if rest == "" or rest.startswith("p:"):
+        try:
+            page = int(rest[2:].split(":")[0] or 0) if rest.startswith("p:") else 0
+        except ValueError:
+            page = 0
+        list_page(page)
+        return
+    if rest == "noop":
+        step["detail"] = "页码提示（无操作）"
+        return
+    if rest.startswith("s:"):
+        hit = find(rest[2:])
+        if not hit:
+            step["status"] = "err"; step["detail"] = "视频不存在或已被删除"
+            add_reply("⚠️ 视频不存在或已被删除，请重新打开列表", send=True)
+            return
+        name, fp, size = hit
+        step["detail"] = "发送视频：%s（%s）" % (name, _fmt_size(size))
+        add_reply("📹 " + name + "（" + _fmt_size(size) + "）", "video", fp)
+        err2 = _tg_send_local(token, "video", "sendVideo", fp, ctx.get("chat_id", ""),
+                              name[:200], api_base, proxy, dry)
+        if err2:
+            step["status"] = "err"; step["detail"] = err2
+        return
+    if rest.startswith("d:"):
+        if not admins:
+            step["detail"] = "未配置管理员 ID，删除功能已禁用"
+            add_reply("⛔ 未配置管理员 ID，删除功能已禁用", send=True)
+            return
+        if not is_admin:
+            step["detail"] = "非管理员尝试删除文件，已拒绝"
+            add_reply("⛔ 仅管理员可以删除文件", send=True)
+            return
+        hit = find(rest[2:])
+        if not hit:
+            step["status"] = "err"; step["detail"] = "视频不存在或已被删除"
+            return
+        name, fp, size = hit
+        if dry:
+            step["detail"] = "推演删除文件：" + name
+            return
+        try:
+            os.remove(fp)
+            step["detail"] = "已删除文件：" + name
+            add_reply("🗑 已删除：" + name, send=True)
+        except OSError as e:
+            step["status"] = "err"; step["detail"] = "删除失败：" + str(e)
+        return
+    step["status"] = "err"; step["detail"] = "无效的管理回调数据"
+
+
+def _channel_manage_run(node: Dict[str, Any], bot: Dict[str, Any], event: Dict[str, Any],
+                        ctx: Dict[str, Any], dry: bool, token: str, api_base: str, proxy: str,
+                        add_reply, step: Dict[str, Any]) -> None:
+    """频道与加群管理节点：自动 / 手动审批加群申请，命令流程展示频道信息与待审批列表。"""
+    p = node.get("params") or {}
+    nid = node["id"]
+    prefix = "chan:" + nid + ":"
+    mode = p.get("mode") or "自动批准"
+    admins = _tg_admin_ids(render_vars(p.get("admin_ids", ""), ctx))
+    welcome_tpl = str(p.get("welcome") or "")
+    chat_filter = [x.strip() for x in str(p.get("chat_ids") or "").replace("，", ",").split(",") if x.strip()]
+    bot_id = str(bot.get("id") or "")
+    ev_type = str(event.get("type") or "")
+    cb = str(event.get("callback") or "")
+    rest = cb[len(prefix):] if cb.startswith(prefix) else ""
+
+    def _uid_int(u: str):
+        return int(u) if str(u).lstrip("-").isdigit() else u
+
+    if ev_type == "join_request":
+        chat_id, user_id = ctx.get("chat_id", ""), str(ctx.get("user_id") or "")
+        if chat_filter and chat_id not in chat_filter:
+            step["detail"] = "频道 " + chat_id + " 不在适用范围，跳过"
+            return
+        key = chat_id + ":" + user_id
+        info = {"chat_id": chat_id, "user_id": user_id,
+                "first_name": str(ctx.get("first_name") or ""),
+                "username": str(ctx.get("username") or ""),
+                "ts": str(int(time.time()))}
+        if mode == "自动批准":
+            if dry:
+                step["detail"] = "推演自动批准 " + (info["first_name"] or user_id) + " 加入 " + chat_id
+                return
+            res = call_api(token, "approveChatJoinRequest",
+                           {"chat_id": chat_id, "user_id": _uid_int(user_id)}, api_base, proxy)
+            if not res.get("ok"):
+                step["status"] = "err"; step["detail"] = "批准失败：" + res.get("error", "")
+                return
+            _join_pending.setdefault(bot_id, {}).pop(key, None)
+            step["detail"] = "已自动批准 " + (info["first_name"] or user_id) + " 加入 " + chat_id
+            add_log(bot_id, "log", step["detail"], chat_id)
+            if welcome_tpl:
+                w = render_vars(welcome_tpl, ctx)
+                add_reply(w)
+                call_api(token, "sendMessage", {"chat_id": user_id, "text": w or " "}, api_base, proxy)
+            return
+        # 手动审批：登记待审批
+        if not dry:
+            _join_pending.setdefault(bot_id, {})[key] = info
+        step["detail"] = "已登记待审批：" + (info["first_name"] or user_id) + "（频道 " + chat_id + "）"
+        return
+
+    if rest.startswith(("ok:", "no:")):
+        act, _, req_rest = rest.partition(":")
+        req_chat, _, req_uid = req_rest.partition(":")
+        user_id = str(ctx.get("user_id") or "")
+        if admins and user_id not in admins and event.get("source") not in ("test", "sim"):
+            step["detail"] = "非管理员尝试审批，已拒绝"
+            add_reply("⛔ 仅管理员可以审批", send=True)
+            return
+        key = req_chat + ":" + req_uid
+        info = _join_pending.get(bot_id, {}).pop(key, None) if not dry else None
+        verb = "批准" if act == "ok" else "拒绝"
+        method = "approveChatJoinRequest" if act == "ok" else "rejectChatJoinRequest"
+        if dry:
+            step["detail"] = "推演" + verb + "用户 " + req_uid + " 的加群申请（频道 " + req_chat + "）"
+            return
+        res = call_api(token, method, {"chat_id": req_chat, "user_id": _uid_int(req_uid)}, api_base, proxy)
+        if not res.get("ok"):
+            step["status"] = "err"; step["detail"] = verb + "失败：" + res.get("error", "")
+            return
+        step["detail"] = "已" + verb + "用户 " + ((info or {}).get("first_name") or req_uid) + "（频道 " + req_chat + "）"
+        if act == "ok" and welcome_tpl:
+            wctx = dict(ctx)
+            wctx["first_name"] = (info or {}).get("first_name") or ""
+            wctx["username"] = (info or {}).get("username") or ""
+            w = render_vars(welcome_tpl, wctx)
+            add_reply(w)
+            call_api(token, "sendMessage", {"chat_id": req_uid, "text": w or " "}, api_base, proxy)
+        return
+
+    # 命令流程 / 刷新：展示频道信息与待审批列表
+    pend = {k: v for k, v in (_join_pending.get(bot_id) or {}).items()
+            if (not chat_filter) or v.get("chat_id") in chat_filter}
+    text = "📢 频道与加群管理\n审批模式：" + mode + "\n待审批申请：" + str(len(pend)) + " 条"
+    if chat_filter and not dry:
+        for c in chat_filter[:5]:
+            r = call_api(token, "getChatMemberCount", {"chat_id": c}, api_base, proxy)
+            if r.get("ok"):
+                text += "\n频道 " + c + " 成员数：" + str(r.get("result"))
+    rows = []
+    for key, info in list(pend.items())[:20]:
+        nm = info.get("first_name") or info.get("username") or info.get("user_id") or "?"
+        if mode == "手动审批":
+            rows.append([_tg_btn("✅ 批准 " + str(nm)[:20], prefix + "ok:" + key),
+                         _tg_btn("❌ 拒绝", prefix + "no:" + key)])
+        else:
+            rows.append([_tg_btn("✅ " + str(nm)[:20] + "（已自动批准）", prefix + "noop")])
+    rows.append([_tg_btn("🔄 刷新", prefix + "list")])
+    step["detail"] = "频道管理：%s · 待审批 %d 条" % (mode, len(pend))
+    add_reply(text, markup={"inline_keyboard": rows}, send=True)
+
+
+def _user_manage_run(node: Dict[str, Any], bot: Dict[str, Any], event: Dict[str, Any],
+                     ctx: Dict[str, Any], dry: bool, token: str, api_base: str, proxy: str,
+                     add_reply, step: Dict[str, Any]) -> None:
+    """用户管理卡片：用户统计/列表分页、自定义管理员、拉黑/解封、群发通知（回调自动接管）。"""
+    p = node.get("params") or {}
+    nid = node["id"]
+    prefix = "uman:" + nid + ":"
+    bot_id = str(bot.get("id") or "")
+    title = render_vars(str(p.get("title") or "👥 用户管理"), ctx)
+    try:
+        per_page = max(1, min(int(p.get("per_page") or 8), 20))
+    except (ValueError, TypeError):
+        per_page = 8
+    allow_broadcast = str(p.get("allow_broadcast") or "允许") != "禁止"
+    super_admins = _tg_admin_ids(render_vars(str(p.get("admin_ids") or ""), ctx))
+    cb = str(event.get("callback") or "")
+    rest = cb[len(prefix):] if cb.startswith(prefix) else ""
+    src = str(event.get("source") or "")
+    sim = src in ("test", "sim")
+    uid = str(ctx.get("user_id") or "")
+
+    def _is_admin(u: str) -> bool:
+        return sim or (bool(u) and (u in super_admins or is_bot_admin(bot_id, u)))
+
+    def _uname(u: str, fn: str = "", un: str = "") -> str:
+        return (fn or un or u or "?")[:20]
+
+    def _tabs(active: str, total: int, n_admins: int, n_blocks: int) -> List:
+        """统计页 / 用户 / 管理员 / 黑名单 切换栏，当前项以 ● 高亮。"""
+        def _b(key: str, label: str, act: str):
+            return _tg_btn(("● " if active == key else "") + label, prefix + act)
+        return [_b("users", "👤 用户 (%d)" % total, "list:0"),
+                _b("admins", "🛡 管理员 (%d)" % n_admins, "admins"),
+                _b("blocks", "⛔ 黑名单 (%d)" % n_blocks, "blocks")]
+
+    def _counts():
+        info = list_bot_users(bot_id, limit=1000)
+        return info.get("total", 0), len(list_bot_admins(bot_id)), len(list_bot_blocks(bot_id))
+
+    def _home(page: int = 0, notice: str = "") -> None:
+        users_info = list_bot_users(bot_id, limit=1000)
+        admins = list_bot_admins(bot_id)
+        blocks = list_bot_blocks(bot_id)
+        total = users_info.get("total", 0)
+        msgs = sum(int(u.get("msg_count") or 0) for u in users_info.get("users", []))
+        txt = ("📊 " + title + " · 统计\n用户总数：%d　累计消息：%d\n管理员：%d　黑名单：%d" %
+               (total, msgs, len(admins), len(blocks)))
+        if notice:
+            txt += "\n" + notice
+        rows = [_tabs("stats", total, len(admins), len(blocks))]
+        foot = [_tg_btn("🔄 刷新", prefix + "home")]
+        if allow_broadcast:
+            foot.append(_tg_btn("📢 群发通知", prefix + "bcast"))
+        rows.append(foot)
+        step["detail"] = "用户管理首页：%d 用户 / %d 管理员 / %d 黑名单" % (total, len(admins), len(blocks))
+        add_reply(txt, markup={"inline_keyboard": rows}, send=True)
+
+    def _list(page: int) -> None:
+        info = list_bot_users(bot_id, limit=1000)
+        users = info.get("users", [])
+        total = len(users)
+        pages = _tg_pages(total, per_page)
+        page = max(0, min(page, pages - 1))
+        chunk = users[page * per_page:(page + 1) * per_page]
+        admins = set(x["user_id"] for x in list_bot_admins(bot_id))
+        blocks = set(x["user_id"] for x in list_bot_blocks(bot_id))
+        txt = title + " · 用户列表\n共 %d 人 · 第 %d/%d 页" % (total, page + 1, pages)
+        rows = [_tabs("users", total, len(admins), len(blocks))]
+        for u in chunk:
+            uu = str(u.get("user_id") or "")
+            flag = ("🛡" if uu in admins else "") + ("⛔" if uu in blocks else "")
+            rows.append([_tg_btn("👤 %s %s" % (_uname(uu, u.get("first_name"), u.get("username")), flag),
+                                 prefix + "info:" + uu)])
+            rows.append([_tg_btn("🛡 取消管理员" if uu in admins else "⭐ 设为管理员",
+                                 prefix + ("demote:" if uu in admins else "promo:") + uu),
+                         _tg_btn("✅ 解封" if uu in blocks else "⛔ 拉黑",
+                                 prefix + ("unban:" if uu in blocks else "ban:") + uu)])
+        nav = []
+        if page > 0:
+            nav.append(_tg_btn("◀ 上一页", prefix + "list:%d" % (page - 1)))
+        if page + 1 < pages:
+            nav.append(_tg_btn("下一页 ▶", prefix + "list:%d" % (page + 1)))
+        nav.append(_tg_btn("🏠 统计", prefix + "home"))
+        rows.append(nav)
+        step["detail"] = "用户列表第 %d/%d 页（共 %d 人）" % (page + 1, pages, total)
+        add_reply(txt, markup={"inline_keyboard": rows}, send=True)
+
+    def _admins() -> None:
+        admins = list_bot_admins(bot_id)
+        _nt, _na, _nb = _counts()
+        rows = [_tabs("admins", _nt, _na, _nb)]
+        for a in admins[:20]:
+            uu = str(a["user_id"])
+            rows.append([_tg_btn("🛡 %s (%s)" % (_uname(uu, a["first_name"], a["username"]), uu),
+                                 prefix + "info:" + uu),
+                         _tg_btn("➖ 移除", prefix + "demote:" + uu)])
+        if super_admins:
+            rows.append([_tg_btn("👑 超级管理员：" + ", ".join(sorted(super_admins))[:40], prefix + "noop")])
+        rows.append([_tg_btn("🏠 统计", prefix + "home")])
+        step["detail"] = "管理员列表：%d 人" % len(admins)
+        add_reply(title + " · 管理员（%d 人）" % len(admins),
+                  markup={"inline_keyboard": rows}, send=True)
+
+    def _blocks() -> None:
+        blocks = list_bot_blocks(bot_id)
+        _nt, _na, _nb = _counts()
+        rows = [_tabs("blocks", _nt, _na, _nb)]
+        for b in blocks[:20]:
+            uu = str(b["user_id"])
+            rows.append([_tg_btn("⛔ %s (%s)" % (_uname(uu, b["first_name"], b["username"]), uu),
+                                 prefix + "info:" + uu),
+                         _tg_btn("✅ 解封", prefix + "unban:" + uu)])
+        rows.append([_tg_btn("🏠 统计", prefix + "home")])
+        step["detail"] = "黑名单：%d 人" % len(blocks)
+        add_reply(title + " · 黑名单（%d 人）" % len(blocks),
+                  markup={"inline_keyboard": rows}, send=True)
+
+    def _info(target: str) -> None:
+        info = list_bot_users(bot_id, limit=1000)
+        hit = next((u for u in info.get("users", []) if str(u.get("user_id")) == target), None)
+        admins = set(x["user_id"] for x in list_bot_admins(bot_id))
+        blocks = set(x["user_id"] for x in list_bot_blocks(bot_id))
+        _nt, _na, _nb = _counts()
+        txt = (title + " · 用户详情\nID：" + target +
+               "\n姓名：" + str((hit or {}).get("first_name") or "-") +
+               "\n用户名：@" + str((hit or {}).get("username") or "-") +
+               "\n聊天：" + str((hit or {}).get("chat_id") or "-") +
+               "\n消息数：" + str((hit or {}).get("msg_count") or 0) +
+               "\n最近操作：" + str((hit or {}).get("last_action") or "-") +
+               "\n权限：" + ("🛡 管理员 " if target in admins else "普通用户 ") +
+               ("⛔ 已拉黑" if target in blocks else "正常"))
+        rows = [_tabs("", _nt, _na, _nb),
+                [_tg_btn("🛡 取消管理员" if target in admins else "⭐ 设为管理员",
+                         prefix + ("demote:" if target in admins else "promo:") + target),
+                 _tg_btn("✅ 解封" if target in blocks else "⛔ 拉黑",
+                         prefix + ("unban:" if target in blocks else "ban:") + target)],
+                [_tg_btn("◀ 返回列表", prefix + "list:0"), _tg_btn("🏠 统计", prefix + "home")]]
+        step["detail"] = "用户详情：" + target
+        add_reply(txt, markup={"inline_keyboard": rows}, send=True)
+
+    def _broadcast(text: str) -> None:
+        if not allow_broadcast:
+            step["detail"] = "群发通知已禁用"
+            add_reply("⛔ 群发通知已被禁用", send=True)
+            return
+        info = list_bot_users(bot_id, limit=1000)
+        blocked = set(x["user_id"] for x in list_bot_blocks(bot_id))
+        targets = []
+        seen = set()
+        for u in info.get("users", []):
+            c = str(u.get("chat_id") or "")
+            if c and str(u.get("user_id")) not in blocked and c not in seen:
+                seen.add(c)
+                targets.append(c)
+        if not text:
+            step["detail"] = "群发提示：等待 /broadcast 内容"
+            add_reply("📢 请发送命令 /broadcast 要群发的内容（仅管理员可用，将发送给全部 %d 位未拉黑用户）" %
+                      len(targets), send=True)
+            return
+        ok = 0
+        if not dry:
+            for c in targets:
+                r = call_api(token, "sendMessage", {"chat_id": c, "text": text}, api_base, proxy)
+                if r.get("ok"):
+                    ok += 1
+            add_log(bot_id, "log", "群发通知：成功 %d/%d 人" % (ok, len(targets)), "", "用户管理")
+        step["detail"] = ("推演群发给 %d 位用户" if dry else "群发通知：成功 %d/%d 人" % (ok, len(targets))) % len(targets)
+        add_reply("📢 群发完成：成功 %d/%d 人" % (ok if not dry else len(targets), len(targets)), send=True)
+
+    # 群发命令：/broadcast 内容（命令触发连线到本节点时进入）
+    cmd = str(event.get("command") or "")
+    if cmd.lower() == "/broadcast" and not cb:
+        if not _is_admin(uid):
+            step["detail"] = "非管理员尝试群发，已拒绝"
+            add_reply("⛔ 仅管理员可以群发通知", send=True)
+            return
+        _broadcast(str(event.get("args") or "").strip())
+        return
+
+    if not rest or rest == "home":
+        _home()
+        return
+
+    act, _, arg = rest.partition(":")
+    # 管理类操作需管理员权限
+    if act in ("promo", "demote", "ban", "unban", "bcast"):
+        if not _is_admin(uid):
+            step["detail"] = "非管理员尝试管理操作：" + act
+            add_reply("⛔ 仅管理员可以执行此操作", send=True)
+            return
+    if act == "list":
+        try:
+            _list(int(arg or 0))
+        except (ValueError, TypeError):
+            _list(0)
+    elif act == "admins":
+        _admins()
+    elif act == "blocks":
+        _blocks()
+    elif act == "info" and arg:
+        _info(arg)
+    elif act == "promo" and arg:
+        if not dry:
+            set_bot_admin(bot_id, arg, str(ctx.get("first_name") or ""), str(ctx.get("username") or ""))
+        step["detail"] = "设为管理员：" + arg
+        add_reply("⭐ 已将 " + arg + " 设为管理员", send=True)
+    elif act == "demote" and arg:
+        if not dry:
+            remove_bot_admin(bot_id, arg)
+        step["detail"] = "取消管理员：" + arg
+        add_reply("➖ 已取消 " + arg + " 的管理员权限", send=True)
+    elif act == "ban" and arg:
+        if not dry:
+            set_bot_block(bot_id, arg, str(ctx.get("first_name") or ""), str(ctx.get("username") or ""))
+        step["detail"] = "拉黑用户：" + arg
+        add_reply("⛔ 已拉黑 " + arg, send=True)
+    elif act == "unban" and arg:
+        if not dry:
+            remove_bot_block(bot_id, arg)
+        step["detail"] = "解封用户：" + arg
+        add_reply("✅ 已解封 " + arg, send=True)
+    elif act == "bcast":
+        _broadcast("")
+    else:
+        _home()
+
+
 def run_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool = False) -> Dict[str, Any]:
     """执行 bot 的可视化节点图；dry_run=True 时只推演流程，不实际调用 Telegram 发送接口。"""
     graph = _clean_graph(bot.get("graph"))
@@ -1339,7 +2830,8 @@ def run_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool = False)
     for e in graph["edges"]:
         outgoing.setdefault(e["from"], []).append(e)
 
-    ctx = {"bot_name": bot.get("name", ""), "vars": {}, "http_response": ""}
+    ctx = {"bot_name": bot.get("name", ""), "bot_id": str(bot.get("id") or ""),
+           "vars": {}, "http_response": ""}
     for k, v in event.items():
         if k not in ("vars", "update"):
             ctx[k] = v
@@ -1351,6 +2843,7 @@ def run_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool = False)
     ctx["command"] = str(event.get("command") or "")
     ctx["args"] = str(event.get("args") or "")
     ctx["callback"] = str(event.get("callback") or "")
+    ctx["user_id"] = str(event.get("user_id") or "")
     for extra in ("media_type", "file_id", "file_name", "caption", "member_names", "message_id"):
         ctx[extra] = str(event.get(extra) or "")
 
@@ -1361,15 +2854,70 @@ def run_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool = False)
 
     triggers = [n for n in nodes.values() if n["type"].startswith("trigger.")]
     matched = [n for n in triggers if _match_trigger(n, event)]
+    # 权限拦截：命中触发器但被「使用权限 / 聊天类型」设置拒绝
+    denied_steps = []
+    _kept = []
+    for _n in matched:
+        _why = _trigger_denied(_n, event, ctx)
+        if _why:
+            denied_steps.append({"node": _n.get("label") or _n["type"], "type": _n["type"],
+                                 "id": _n["id"], "status": "blocked", "detail": "权限拦截：" + _why})
+        else:
+            _kept.append(_n)
+    matched = _kept
+    # 三类自接管节点：按钮回调 / 加群申请事件不经过常规触发器连线，
+    # 直接由对应节点（按回调前缀里的节点 id 匹配）作为入口执行
+    _cb_evt = str(event.get("callback") or "")
+    _self_nodes = []
+    for _n in nodes.values():
+        _nt = _n["type"]
+        if _nt == "action.media_nav" and _cb_evt.startswith("mnav:" + _n["id"] + ":"):
+            _self_nodes.append(_n)
+        elif _nt == "action.video_manage" and _cb_evt.startswith("vman:" + _n["id"] + ":"):
+            _self_nodes.append(_n)
+        elif _nt == "action.channel_manage" and (
+                _cb_evt.startswith("chan:" + _n["id"] + ":") or event.get("type") == "join_request"):
+            _self_nodes.append(_n)
+        elif _nt == "action.user_manage" and _cb_evt.startswith("uman:" + _n["id"] + ":"):
+            _self_nodes.append(_n)
+    if _self_nodes:
+        matched = _self_nodes
     if not matched:
-        return {"ok": True, "matched": False, "steps": [], "replies": [],
-                "message": "没有匹配的触发节点"}
+        if denied_steps:
+            return {"ok": True, "matched": False, "steps": denied_steps, "replies": [], "cards": [],
+                    "menus": [], "message": "触发节点被权限设置拦截"}
+        return {"ok": True, "matched": False, "steps": [], "replies": [], "cards": [],
+                "menus": [], "message": "没有匹配的触发节点"}
 
     q = deque([(n["id"], "") for n in matched])
     seen = set()
     steps: List[Dict[str, Any]] = []
+    steps.extend(denied_steps)  # 被权限拦截的触发节点也记录，便于模拟区排查
     replies: List[str] = []
+    cards: List[Dict[str, Any]] = []
+    menus: List[Dict[str, Any]] = []
     error = ""
+
+    def add_reply(text: str, kind: str = "text", media: Any = None,
+                  markup: Optional[Dict[str, Any]] = None, send: bool = False) -> None:
+        """同步记录纯文本 replies（兼容旧调用）与结构化 cards（供模拟聊天窗口渲染）。
+        send=True 用于自接管节点的用户可见提示 / 菜单（节点内没有自行调 API 发送），
+        真实模式下补发 sendMessage；模拟推演只记录不发送。"""
+        replies.append(text)
+        card: Dict[str, Any] = {"text": text, "kind": kind, "media": media or "",
+                                "markup": markup or {}}
+        if media:
+            items = _media_card_items(str(bot.get("id") or ""), kind, media)
+            if items:
+                card["media_items"] = items
+        cards.append(card)
+        if send and not dry_run:
+            payload: Dict[str, Any] = {"chat_id": ctx["chat_id"] or "", "text": text or " "}
+            if markup:
+                payload["reply_markup"] = markup
+            res = call_api(token, "sendMessage", payload, api_base, proxy)
+            if not res.get("ok"):
+                _log.warning("TG Bot 自接管节点消息发送失败：%s", res.get("error"))
 
     while q and len(steps) < MAX_STEPS:
         nid, via_branch = q.popleft()
@@ -1437,11 +2985,12 @@ def run_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool = False)
                                            "text": text or " "}
                 if p.get("parse_mode"):
                     payload["parse_mode"] = p["parse_mode"]
-                kb = _parse_keyboard(p.get("keyboard", ""))
+                kb = _parse_keyboard(render_vars(p.get("keyboard", ""), ctx),
+                                     layout=p.get("layout", "auto"))
                 if kb:
                     payload["reply_markup"] = kb
                 step["detail"] = "发送：" + text[:120]
-                replies.append(text)
+                add_reply(text, markup=kb)
                 if not dry_run:
                     res = call_api(token, "sendMessage", payload, api_base, proxy)
                     if not res.get("ok"):
@@ -1450,18 +2999,38 @@ def run_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool = False)
                         error = step["detail"]
             elif ntype == "action.keyboard":
                 text = render_vars(p.get("text", ""), ctx)
-                kb = _parse_keyboard(p.get("buttons", ""), inline=(p.get("inline", "inline") != "reply"))
+                kb = _parse_keyboard(render_vars(p.get("buttons", ""), ctx),
+                                     inline=(p.get("inline", "inline") != "reply"),
+                                     layout=p.get("layout", "auto"))
                 payload = {"chat_id": ctx["chat_id"] or "", "text": text or " "}
                 if kb:
                     payload["reply_markup"] = kb
                 step["detail"] = "菜单：" + text[:120]
-                replies.append(text)
+                add_reply(text, markup=kb)
                 if not dry_run:
                     res = call_api(token, "sendMessage", payload, api_base, proxy)
                     if not res.get("ok"):
                         step["status"] = "err"
                         step["detail"] = res.get("error", "发送失败")
                         error = step["detail"]
+            elif ntype == "action.setmenu":
+                raw = render_vars(p.get("commands", ""), ctx)
+                cmds = _parse_bot_commands(raw)
+                scope = str(p.get("scope") or "").strip()
+                if not cmds:
+                    step["status"] = "err"
+                    step["detail"] = "菜单命令列表为空，请按「/命令 说明」格式填写，每行一条"
+                    error = step["detail"]
+                else:
+                    menus.append({"commands": cmds, "scope": scope})
+                    step["detail"] = "设置底部菜单（%d 条）：%s" % (
+                        len(cmds), "、".join("/" + c["command"] for c in cmds[:6]))
+                    if not dry_run:
+                        reg = register_menu(bot, raw, scope)
+                        if not reg.get("ok"):
+                            step["status"] = "err"
+                            step["detail"] = "设置命令菜单失败：" + reg.get("error", "接口调用失败")
+                            error = step["detail"]
             elif ntype == "action.ai":
                 content = _ai_reply(p, ctx)
                 save_as = str(p.get("save_as") or "").strip()
@@ -1470,7 +3039,7 @@ def run_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool = False)
                     step["detail"] = "写入 vars." + save_as + "：" + content[:100]
                 else:
                     step["detail"] = "AI 回复：" + content[:120]
-                    replies.append(content)
+                    add_reply(content)
                     if not dry_run:
                         res = call_api(token, "sendMessage",
                                        {"chat_id": ctx["chat_id"] or "", "text": content or " "},
@@ -1496,7 +3065,7 @@ def run_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool = False)
                     targets = [ctx["chat_id"]]
                 content = render_vars(p.get("text", ""), ctx) or ctx["text"]
                 for cid in targets:
-                    replies.append(content)
+                    add_reply(content)
                     step["detail"] = "转发到 " + cid + "：" + content[:80]
                     if not dry_run:
                         res = call_api(token, "sendMessage", {"chat_id": cid, "text": content or " "},
@@ -1519,7 +3088,7 @@ def run_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool = False)
                     if caption:
                         payload["caption"] = caption
                     step["detail"] = "发送图片：" + items[0][:90]
-                    replies.append(caption or "[图片] " + items[0][:80])
+                    add_reply(caption or "[图片] " + items[0][:80], "photo", items[0])
                     if not dry_run:
                         res = call_api(token, "sendPhoto", payload, api_base, proxy)
                         if not res.get("ok"):
@@ -1531,7 +3100,8 @@ def run_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool = False)
                     groups = [items[i:i + 10] for i in range(0, len(items), 10)]
                     step["detail"] = "发送相册 %d 组 / 共 %d 张：%s" % (
                         len(groups), len(items), ", ".join(items[:3])[:80])
-                    replies.append(caption or ("[图片×%d] " % len(items) + ", ".join(items[:3])[:80]))
+                    add_reply(caption or ("[图片×%d] " % len(items) + ", ".join(items[:3])[:80]),
+                              "photo", items[:10])
                     if not dry_run:
                         for gi, chunk in enumerate(groups):
                             media = []
@@ -1559,7 +3129,8 @@ def run_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool = False)
                         payload["caption"] = caption
                     if stream in ("1", "0"):
                         payload["supports_streaming"] = (stream == "1")
-                    replies.append(caption if idx == 0 and caption else "[视频] " + url[:80])
+                    add_reply(caption if idx == 0 and caption else "[视频] " + url[:80],
+                              "video", url)
                     if not dry_run:
                         res = call_api(token, "sendVideo", payload, api_base, proxy)
                         if not res.get("ok"):
@@ -1582,7 +3153,8 @@ def run_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool = False)
                             payload["title"] = title
                         if performer:
                             payload["performer"] = performer
-                    replies.append(caption if idx == 0 and caption else "[音频] " + url[:80])
+                    add_reply(caption if idx == 0 and caption else "[音频] " + url[:80],
+                              "audio", url)
                     if not dry_run:
                         res = call_api(token, "sendAudio", payload, api_base, proxy)
                         if not res.get("ok"):
@@ -1598,7 +3170,7 @@ def run_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool = False)
                     payload["caption"] = caption
                 step["detail"] = "发送文件：" + (doc[:90] or "（未填文件地址）")
                 if doc:
-                    replies.append(caption or "[文件] " + doc[:80])
+                    add_reply(caption or "[文件] " + doc[:80], "document", doc)
                     if not dry_run:
                         res = call_api(token, "sendDocument", payload, api_base, proxy)
                         if not res.get("ok"):
@@ -1663,34 +3235,30 @@ def run_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool = False)
                     extra = {k: ctx.get(k, "") for k in
                              ("command", "args", "callback", "media_type", "file_id",
                               "file_name", "caption", "member_names") if ctx.get(k)}
-                if dry_run:
-                    step["detail"] = "推演保存用户消息 [" + tag + "]：" + content[:120]
+                sid = add_saved(bot.get("id", ""), "user_message", tag, content,
+                                ctx["chat_id"], ctx["first_name"], ctx["username"], extra,
+                                bot_name=ctx.get("bot_name", ""), dry_run=dry_run)
+                if not sid:
+                    step["status"] = "err"
+                    step["detail"] = "保存用户消息失败，请检查数据库状态"
+                    error = step["detail"]
                 else:
-                    sid = add_saved(bot.get("id", ""), "user_message", tag, content,
-                                    ctx["chat_id"], ctx["first_name"], ctx["username"], extra,
-                                    bot_name=ctx.get("bot_name", ""))
-                    if not sid:
-                        step["status"] = "err"
-                        step["detail"] = "保存用户消息失败，请检查数据库状态"
-                        error = step["detail"]
-                    else:
-                        step["detail"] = "已保存用户消息 [" + tag + "]：" + content[:120]
+                    step["detail"] = ("推演保存（已记入保存记录）" if dry_run else "已保存用户消息") + \
+                                     " [" + tag + "]：" + content[:120]
             elif ntype == "action.save_custom":
                 content = render_vars(p.get("content", ""), ctx)
                 tag = render_vars(p.get("tag", ""), ctx) or "自定义信息"
                 extra = _parse_kv(render_vars(p.get("extra", ""), ctx)) or None
-                if dry_run:
-                    step["detail"] = "推演保存信息 [" + tag + "]：" + content[:120]
+                sid = add_saved(bot.get("id", ""), "custom", tag, content,
+                                ctx["chat_id"], ctx["first_name"], ctx["username"], extra,
+                                bot_name=ctx.get("bot_name", ""), dry_run=dry_run)
+                if not sid:
+                    step["status"] = "err"
+                    step["detail"] = "保存信息失败，请检查数据库状态"
+                    error = step["detail"]
                 else:
-                    sid = add_saved(bot.get("id", ""), "custom", tag, content,
-                                    ctx["chat_id"], ctx["first_name"], ctx["username"], extra,
-                                    bot_name=ctx.get("bot_name", ""))
-                    if not sid:
-                        step["status"] = "err"
-                        step["detail"] = "保存信息失败，请检查数据库状态"
-                        error = step["detail"]
-                    else:
-                        step["detail"] = "已保存信息 [" + tag + "]：" + content[:120]
+                    step["detail"] = ("推演保存（已记入保存记录）" if dry_run else "已保存信息") + \
+                                     " [" + tag + "]：" + content[:120]
             elif ntype == "action.save_db":
                 conn_id = str(p.get("conn") or "").strip()
                 table = render_vars(str(p.get("table") or "tgbot_saved").strip(), ctx) or "tgbot_saved"
@@ -1715,8 +3283,16 @@ def run_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool = False)
                             step["detail"] = "目标表没有可自动匹配的字段，可在「额外 / 覆盖字段」中指定"
                             error = step["detail"]
                         elif dry_run:
-                            step["detail"] = "推演按字段名自动写入 " + conn_id + "." + table + \
-                                             "（%d 个字段：%s）" % (len(columns), ", ".join(list(columns)[:6]))
+                            # 推演不写外部业务库，但记入本 Bot 保存记录供预览
+                            add_saved(bot.get("id", ""), "database", tag,
+                                      columns.get("content") or columns.get("text") or
+                                      json.dumps(columns, ensure_ascii=False)[:MAX_TEXT],
+                                      ctx["chat_id"], ctx["first_name"], ctx["username"],
+                                      {"table": table, "fields": list(columns.keys()), "auto": True},
+                                      "dryrun/" + conn_id + "/" + table,
+                                      bot_name=ctx.get("bot_name", ""), dry_run=True)
+                            step["detail"] = "推演按字段名写入 " + conn_id + "." + table + \
+                                             "（%d 个字段，已记入保存记录，未写外部库）" % len(columns)
                         else:
                             err = _insert_external_db(conn_id, table, columns)
                             if err:
@@ -1740,24 +3316,38 @@ def run_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool = False)
                                "tag": tag, "bot_id": str(bot.get("id") or ""),
                                "created_at": str(int(time.time()))}
                     columns.update(overrides)
-                    if dry_run:
-                        step["detail"] = "推演按字段名自动写入内置表 " + table + \
-                                         "（%d 个字段）" % len(columns)
+                    sid = add_saved(bot.get("id", ""), "database", tag,
+                                    columns.get("content") or
+                                    json.dumps(columns, ensure_ascii=False)[:MAX_TEXT],
+                                    columns.get("chat_id", ""), columns.get("first_name", ""),
+                                    columns.get("username", ""),
+                                    {"table": table, "fields": list(columns.keys()), "auto": True},
+                                    "builtin/" + table, bot_name=ctx.get("bot_name", ""),
+                                    dry_run=dry_run)
+                    if not sid:
+                        step["status"] = "err"
+                        step["detail"] = "写入内置数据库失败，请检查数据库状态"
+                        error = step["detail"]
                     else:
-                        sid = add_saved(bot.get("id", ""), "database", tag,
-                                        columns.get("content") or
-                                        json.dumps(columns, ensure_ascii=False)[:MAX_TEXT],
-                                        columns.get("chat_id", ""), columns.get("first_name", ""),
-                                        columns.get("username", ""),
-                                        {"table": table, "fields": list(columns.keys()), "auto": True},
-                                        "builtin/" + table, bot_name=ctx.get("bot_name", ""))
-                        if not sid:
-                            step["status"] = "err"
-                            step["detail"] = "写入内置数据库失败，请检查数据库状态"
-                            error = step["detail"]
-                        else:
-                            step["detail"] = "已按字段名自动写入内置表 " + table + \
-                                             "（%d 个字段）" % len(columns)
+                        step["detail"] = ("推演按字段名写入内置表 " if dry_run else "已按字段名自动写入内置表 ") + \
+                                         table + "（%d 个字段%s）" % (
+                                             len(columns), "，已记入保存记录" if dry_run else "")
+            elif ntype == "action.media_nav":
+                _media_nav_run(node, event, ctx, dry_run, token, api_base, proxy, add_reply, step)
+                if step.get("status") == "err":
+                    error = step.get("detail", "")
+            elif ntype == "action.video_manage":
+                _video_manage_run(node, event, ctx, dry_run, token, api_base, proxy, add_reply, step)
+                if step.get("status") == "err":
+                    error = step.get("detail", "")
+            elif ntype == "action.channel_manage":
+                _channel_manage_run(node, bot, event, ctx, dry_run, token, api_base, proxy, add_reply, step)
+                if step.get("status") == "err":
+                    error = step.get("detail", "")
+            elif ntype == "action.user_manage":
+                _user_manage_run(node, bot, event, ctx, dry_run, token, api_base, proxy, add_reply, step)
+                if step.get("status") == "err":
+                    error = step.get("detail", "")
             steps.append(step)
             # 分支推进：条件 / 概率 / 时间段节点只走命中的 yes/no；其余节点走所有出边
             for e in outgoing.get(nid, []):
@@ -1774,7 +3364,7 @@ def run_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool = False)
             error = step["detail"]
             steps.append(step)
     return {"ok": not error, "matched": True, "steps": steps, "replies": replies,
-            "error": error, "truncated": len(steps) >= MAX_STEPS}
+            "cards": cards, "menus": menus, "error": error, "truncated": len(steps) >= MAX_STEPS}
 
 
 # ---------------------------------------------------------------------------
@@ -1795,9 +3385,27 @@ def event_from_update(upd: Dict[str, Any]) -> Dict[str, Any]:
                 "text": str(msg.get("text") or cq.get("data") or ""),
                 "message_id": str(msg.get("message_id") or cq.get("message_id") or ""),
                 "chat_id": str(chat.get("id") or ""),
+                "chat_type": str(chat.get("type") or ""),
+                "user_id": str(frm.get("id") or ""),
                 "first_name": str(frm.get("first_name") or ""),
                 "username": str(frm.get("username") or ""),
                 "command": "", "args": "", "update": upd}
+    # 加群 / 入频道申请（频道与加群管理节点消费）
+    if "chat_join_request" in upd:
+        jr = upd.get("chat_join_request") or {}
+        frm = jr.get("from") or {}
+        chat = jr.get("chat") or {}
+        nm = str(frm.get("first_name") or frm.get("username") or "")
+        return {"type": "join_request", "source": "telegram",
+                "chat_id": str(chat.get("id") or ""),
+                "user_id": str(frm.get("id") or ""),
+                "message_id": "",
+                "first_name": str(frm.get("first_name") or ""),
+                "username": str(frm.get("username") or ""),
+                "command": "", "args": "",
+                "text": "加群申请：" + nm,
+                "media_type": "", "file_id": "", "file_name": "", "caption": "",
+                "member_names": "", "update": upd}
     msg = upd.get("message") or upd.get("edited_message") or upd.get("channel_post") or {}
     if not isinstance(msg, dict):
         msg = {}
@@ -1805,7 +3413,9 @@ def event_from_update(upd: Dict[str, Any]) -> Dict[str, Any]:
     chat = msg.get("chat") or {}
     base = {"source": "telegram",
             "chat_id": str(chat.get("id") or ""),
+            "chat_type": str(chat.get("type") or ""),
             "message_id": str(msg.get("message_id") or ""),
+            "user_id": str(frm.get("id") or ""),
             "first_name": str(frm.get("first_name") or ""),
             "username": str(frm.get("username") or ""),
             "command": "", "args": "", "media_type": "", "file_id": "",
@@ -1848,6 +3458,25 @@ def handle_update(bot: Dict[str, Any], upd: Dict[str, Any]) -> Dict[str, Any]:
         return {"ok": False, "error": "无效 Update"}
     label = ev["text"] or ("[按钮] " + ev["callback"])
     add_log(bot["id"], "in", label, ev["chat_id"], "来自 Telegram getUpdates")
+    # 黑名单用户：直接忽略，不执行任何流程
+    if is_bot_blocked(bot["id"], ev.get("user_id") or ""):
+        return {"ok": True, "matched": False, "blocked": True, "message": "黑名单用户已忽略"}
+    # 用户列表登记：归纳操作类型（仅真实 Telegram 事件走这里，模拟区不经 handle_update）
+    if ev.get("type") == "callback":
+        _act = "点击按钮"
+    elif ev.get("type") == "join_request":
+        _act = "申请加群"
+    elif ev.get("type") == "newmember":
+        _act = "加入群聊"
+    elif ev.get("command"):
+        _act = "命令 " + str(ev["command"])
+    elif ev.get("media_type"):
+        _act = {"photo": "发送图片", "video": "发送视频", "document": "发送文件",
+                "audio": "发送音频", "voice": "发送语音", "sticker": "发送表情"}.get(
+            str(ev["media_type"]), "发送媒体")
+    else:
+        _act = "发送消息"
+    record_bot_user(bot["id"], ev, _act, (ev["text"] or ev["callback"] or "")[:200])
     res = run_graph(bot, ev)
     for reply in res.get("replies") or []:
         add_log(bot["id"], "out", reply, ev["chat_id"], "节点流输出")
@@ -1863,7 +3492,8 @@ def handle_webhook(bot_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
     bot = get_bot(bot_id, include_token=True)
     if not bot:
         return {"ok": False, "error": "Bot 不存在"}
-    if "update_id" in body and ("message" in body or "callback_query" in body):
+    if "update_id" in body and ("message" in body or "callback_query" in body
+                                or "chat_join_request" in body):
         return handle_update(bot, body)
     # 普通 JSON 推送：把主体渲染为 {{text}}，可指定 chat_id
     text = body.get("text") or body.get("message") or json.dumps(body, ensure_ascii=False)
@@ -1908,18 +3538,21 @@ def _worker_loop(bot_id: str, stop_evt: threading.Event, fp: str) -> None:
         if not bot or not bot.get("enabled") or _fingerprint(bot) != fp:
             return
         try:
-            res = call_api(bot["token"], "getUpdates",
+            res = call_api(secret.decrypt(bot["token"]), "getUpdates",
                            {"offset": int(bot.get("update_offset") or 0), "timeout": 10,
-                            "allowed_updates": ["message", "edited_message", "channel_post", "callback_query"]},
+                            "allowed_updates": ["message", "edited_message", "channel_post",
+                                                "callback_query", "chat_join_request"]},
                            bot.get("api_base"), bot.get("proxy"), timeout=15)
             if not res.get("ok"):
                 err_streak += 1
                 err = str(res.get("error") or "连接异常，请检查网络或 Token 配置")
                 with store_db.store_tx() as conn:
-                    conn.execute("UPDATE tgbot_bots SET status=?, last_error=? WHERE id=?",
+                    conn.execute("UPDATE tgbot_bots SET status=?, last_error=?, fail_count=fail_count+1 WHERE id=?",
                                  ("连接异常", err[:300], bot_id))
+                    row = conn.execute("SELECT fail_count FROM tgbot_bots WHERE id=?", (bot_id,)).fetchone()
+                    fails = int(row[0]) if row else 0
                 if err_streak == 1:
-                    add_log(bot_id, "err", err[:300], "", "getUpdates 失败")
+                    add_log(bot_id, "err", err[:300] + "（累计第 %d 次失败）" % fails, "", "getUpdates 失败")
                 stop_evt.wait(min(30, 3 + err_streak * 3))
                 continue
             err_streak = 0
@@ -1941,10 +3574,12 @@ def _worker_loop(bot_id: str, stop_evt: threading.Event, fp: str) -> None:
             err_streak += 1
             err = _zh_err(e, "连接异常，请检查网络或 Token 配置")[:300]
             with store_db.store_tx() as conn:
-                conn.execute("UPDATE tgbot_bots SET status=?, last_error=? WHERE id=?",
+                conn.execute("UPDATE tgbot_bots SET status=?, last_error=?, fail_count=fail_count+1 WHERE id=?",
                              ("连接异常", err, bot_id))
+                row = conn.execute("SELECT fail_count FROM tgbot_bots WHERE id=?", (bot_id,)).fetchone()
+                fails = int(row[0]) if row else 0
             if err_streak == 1:
-                add_log(bot_id, "err", err, "", "getUpdates 异常")
+                add_log(bot_id, "err", err + "（累计第 %d 次失败）" % fails, "", "getUpdates 异常")
             stop_evt.wait(min(30, 3 + err_streak * 3))
 
 

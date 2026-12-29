@@ -102,6 +102,7 @@ _AUTO = {
     "gen": 0,                # 失效代次：配置变更 / 更新完成后丢弃旧检测线程的结果
 }
 _AUTO_LOADED = False          # 是否已从 store.db 恢复过自动检测结果
+_AUTO_RESULT_VER = 2          # 自动检测结果结构版本：升级/修复判定逻辑后丢弃旧缓存，避免继续弹旧提示
 
 
 # ============================================================================ 配置
@@ -469,7 +470,8 @@ def _check_api(cfg, repo, branch, local):
     result = {
         "remote": remote,
         "remote_sha": remote["sha"],
-        "update_available": remote["sha"] != local.get("sha"),
+        # 只有确认远端领先（behind > 0）才提示更新：SHA 不同也可能只是本地领先（未推送）
+        "update_available": False,
         "behind": 0,
         "ahead": 0,
         "status": "",
@@ -501,8 +503,11 @@ def _check_api(cfg, repo, branch, local):
             result["hint"] = "本地提交领先于远端，没有需要拉取的内容。"
     else:
         # compare 失败最常见的原因：本地 commit 还没 push，GitHub 上找不到 baseline。
-        # 这时改用 git 自己算 ahead / behind，避免把「本地领先」误判成「有更新」。
-        rel = _git_relations(cfg, repo, branch)
+        # 先纯本地比对（不联网、不依赖 github.com 可直连），失败再尝试 git fetch 校准，
+        # 避免把「本地领先」误判成「有更新」。
+        rel = _local_relations(remote["sha"], local.get("sha"))
+        if not rel:
+            rel = _git_relations(cfg, repo, branch)
         if rel:
             result["ahead"] = rel["ahead"]
             result["behind"] = rel["behind"]
@@ -515,8 +520,10 @@ def _check_api(cfg, repo, branch, local):
             result["hint"] = _relation_hint(result) or (
                 "GitHub API 无法直接比较两端差异，已用 git 校准。")
         else:
+            # 关系未确认时宁可不报「有更新」，也不要给出错误的「一键更新」
             result["hint"] = ("无法比较本地与远端的提交差异（%s）。"
-                              "本地可能还没有推送过，或 GitHub 上找不到这个 commit。"
+                              "本地可能还没有推送过，或 GitHub 上找不到这个 commit；"
+                              "为避免误报，暂不提示更新，可配置代理 / Git 拉取地址后重新检查。"
                               % (cmp_err or ""))
     return result, None
 
@@ -561,6 +568,52 @@ def _git_relations(cfg, repo, branch):
     }
 
 
+def _local_relations(remote_sha, local_sha=None):
+    """纯本地比较 HEAD 与已知远端 SHA 的关系（不联网、不写 .git/FETCH_HEAD）。
+
+    GitHub API 的 compare/{local}...{remote} 在本地 commit 未推送时会返回 404，
+    而服务器又常常能访问 api.github.com 却连不上 github.com（导致 git fetch 失败）。
+    此时远端 SHA 通常已存在于本地对象库（例如本地正好领先远端一个提交），
+    直接用 git rev-list 算 ahead / behind 即可准确判断，无需任何网络请求。
+    远端 commit 不在本地对象库时返回 None，交给 _git_relations 去 fetch。
+    """
+    remote_sha = (remote_sha or "").strip()
+    if not remote_sha or not re.fullmatch(r"[0-9a-fA-F]{7,40}", remote_sha):
+        return None
+    root = project_root()
+    rc, _out, _err = _git(["cat-file", "-e", remote_sha + "^{commit}"], root, None, 15)
+    if rc != 0:
+        return None
+    head = (local_sha or "").strip() or "HEAD"
+    counts, _ = _git_out(["rev-list", "--left-right", "--count",
+                          "%s...%s" % (head, remote_sha)], root)
+    parts = counts.split()
+    if len(parts) < 2:
+        return None
+    ahead, behind = int(parts[0]), int(parts[1])
+    if ahead and behind:
+        status = "diverged"
+    elif ahead:
+        status = "ahead"
+    elif behind:
+        status = "behind"
+    else:
+        status = "identical"
+    log, _ = _git_out(["log", "%s..%s" % (head, remote_sha), "-60",
+                       "--format=%H%x1f%an%x1f%aI%x1f%s"], root)
+    commits = _split_log(log)                     # 新 → 旧
+    head_log, _ = _git_out(["log", remote_sha, "-1",
+                            "--format=%H%x1f%an%x1f%aI%x1f%s"], root)
+    remote = _split_log(head_log)
+    return {
+        "ahead": ahead,
+        "behind": behind,
+        "status": status,
+        "commits": list(reversed(commits))[:60],  # 旧 → 新
+        "remote": remote[0] if remote else None,
+    }
+
+
 def _relation_hint(result):
     """按 ahead / behind 生成一句人类可读的提示。"""
     if result.get("status") == "ahead":
@@ -601,7 +654,7 @@ def _check_git(cfg, repo, branch, local):
     result = {
         "remote": {"sha": remote_sha, "short": remote_sha[:7], "author": "", "date": "", "message": ""},
         "remote_sha": remote_sha,
-        "update_available": remote_sha != local.get("sha"),
+        "update_available": False,
         "behind": 0,
         "ahead": 0,
         "status": "",
@@ -610,10 +663,12 @@ def _check_git(cfg, repo, branch, local):
     }
     if remote_sha == local.get("sha"):
         result["status"] = "identical"
-        result["update_available"] = False
         return result, None
 
-    rel = _git_relations(cfg, repo, branch)
+    # 远端 SHA 已在本地对象库时先纯本地判断（如本地领先远端），避免不必要的 fetch 与误报
+    rel = _local_relations(remote_sha, local.get("sha"))
+    if not rel:
+        rel = _git_relations(cfg, repo, branch)
     if rel:
         result["ahead"] = rel["ahead"]
         result["behind"] = rel["behind"]
@@ -626,8 +681,9 @@ def _check_git(cfg, repo, branch, local):
         result["hint"] = _relation_hint(result)
     else:
         _rc2, out2, err2 = _git(["fetch", "--quiet", url, branch], project_root(), cfg, 180)
-        result["hint"] = "已拿到远端最新 commit（%s），但读取提交详情失败：%s" % (
-            remote_sha[:7], ((err2 or out2) or "").strip()[:300])
+        result["hint"] = ("已拿到远端最新 commit（%s），但无法比较两端差异，为避免误报"
+                          "暂不提示更新：%s" % (
+                              remote_sha[:7], ((err2 or out2) or "").strip()[:300]))
     return result, None
 
 
@@ -1973,8 +2029,14 @@ def _load_auto_from_db():
             if isinstance(cached, dict) and cached.get("checked_at"):
                 _save_auto_to_db(cached)
             return
-        data = json.loads(raw)
-        if not isinstance(data, dict) or not data.get("checked_at"):
+        try:
+            data = json.loads(raw)
+        except (TypeError, ValueError):
+            data = None
+        if not isinstance(data, dict) or not data.get("checked_at") or \
+                data.get("schema") != _AUTO_RESULT_VER:
+            # 旧版缓存（可能含误报）直接丢弃，等待新一轮检测覆盖
+            set_meta(_AUTO_KEY, "")
             return
         with _AUTO_LOCK:
             if _AUTO["result"] is None:
@@ -2027,6 +2089,7 @@ def _compact_auto_result(res):
         })
     remote_sha = res.get("remote_sha") or ""
     return {
+        "schema": _AUTO_RESULT_VER,
         "ok": bool(res.get("ok")),
         "checked_at": res.get("checked_at") or _now(),
         "repo": res.get("repo") or "",
@@ -2067,6 +2130,7 @@ def _auto_check_worker(gen=0):
         with _AUTO_LOCK:
             if int(_AUTO.get("gen") or 0) == gen:
                 _AUTO["result"] = {
+                    "schema": _AUTO_RESULT_VER,
                     "ok": False,
                     "checked_at": _now(),
                     "update_available": False,

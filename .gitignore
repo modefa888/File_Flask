@@ -42,3 +42,6 @@ plugins/
 .ide-workspace-tools/
 .ide-ai-chat/
 media/
+.pytest_cache/
+.workbuddy/
+.zcode/

@@ -977,6 +977,9 @@ CREATE TABLE IF NOT EXISTS tgbot_bots (
     status        TEXT NOT NULL DEFAULT '',
     last_error    TEXT NOT NULL DEFAULT '',
     msg_count     INTEGER NOT NULL DEFAULT 0,
+    enabled_at    REAL NOT NULL DEFAULT 0,
+    fail_count    INTEGER NOT NULL DEFAULT 0,
+    avatar        TEXT NOT NULL DEFAULT '',
     created_at    REAL NOT NULL DEFAULT 0,
     updated_at    REAL NOT NULL DEFAULT 0,
     last_run_at   REAL NOT NULL DEFAULT 0
@@ -993,6 +996,25 @@ CREATE TABLE IF NOT EXISTS tgbot_logs (
     created_at REAL NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_tgbot_logs_bot_time ON tgbot_logs(bot_id, created_at DESC);
+
+-- TG Bot 用户列表：真实使用过机器人的 Telegram 用户（轮询 / webhook 收到的消息自动登记）。
+-- 每个 bot + user_id 一行，upsert 累计操作次数；模拟区测试不登记。
+CREATE TABLE IF NOT EXISTS tgbot_users (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    bot_id      TEXT NOT NULL,
+    user_id     TEXT NOT NULL,
+    first_name  TEXT NOT NULL DEFAULT '',
+    username    TEXT NOT NULL DEFAULT '',
+    chat_id     TEXT NOT NULL DEFAULT '',
+    chat_type   TEXT NOT NULL DEFAULT '',
+    msg_count   INTEGER NOT NULL DEFAULT 0,
+    last_action TEXT NOT NULL DEFAULT '',
+    last_text   TEXT NOT NULL DEFAULT '',
+    first_seen  REAL NOT NULL DEFAULT 0,
+    last_seen   REAL NOT NULL DEFAULT 0,
+    UNIQUE(bot_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_tgbot_users_bot ON tgbot_users(bot_id, last_seen DESC);
 -- TG Bot 节点「保存」类卡片落库记录：保存用户消息 / 自定义信息 / 写入数据库的结果留痕。
 -- kind: user_message / custom / database；extra 存媒体、命令、字段映射等 JSON 元数据。
 CREATE TABLE IF NOT EXISTS tgbot_saved (
@@ -1267,6 +1289,10 @@ def _migrate_ai_columns(conn):
         ("api_token", "scopes", "TEXT NOT NULL DEFAULT ''"),
         # 播放器流量：本次播放已覆盖字节区间位图（老库补列）
         ("video_traffic_stats", "coverage", "TEXT DEFAULT ''"),
+        # TG Bot：本次启用时刻与累计失败次数（日志区展示启用时长 / 失败次数）
+        ("tgbot_bots", "enabled_at", "REAL NOT NULL DEFAULT 0"),
+        ("tgbot_bots", "fail_count", "INTEGER NOT NULL DEFAULT 0"),
+        ("tgbot_bots", "avatar", "TEXT NOT NULL DEFAULT ''"),
     ):
         try:
             cols = {r["name"] for r in conn.execute("PRAGMA table_info(%s)" % table)}

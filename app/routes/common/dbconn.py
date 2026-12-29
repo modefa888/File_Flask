@@ -31,10 +31,15 @@ from flask import Blueprint, jsonify, request
 from ...log import get_logger
 from ...services.ide import ailive
 from ...services.common import secret
+from ...services.common import bot_db
 from ...services.common.store_db import store_conn, store_tx
 
 bp = Blueprint("dbconn", __name__)
 _log = get_logger()
+
+# TG Bot 每 Bot 独立 sqlite 的虚拟连接 id 前缀（只做只读浏览，不进 db_conns 表）
+BOT_VIRTUAL_PREFIX = "__tgbot__"
+_BOT_ID_RE = re.compile(r"^[0-9a-f]{12}$")
 
 _MAX_ROWS = 500                  # 单次浏览 / 查询返回的最大行数
 _PAGE_DEFAULT = 100
@@ -149,6 +154,15 @@ def _load_conf(cid: str, with_password: bool = True):
     """按 id 读一条配置（默认含明文密码），不存在返回 None"""
     if not cid:
         return None
+    # TG Bot 独立 sqlite：虚拟连接 id = "__tgbot__<bot_id>"，只读浏览，不落 db_conns 表
+    if cid.startswith(BOT_VIRTUAL_PREFIX):
+        bid = cid[len(BOT_VIRTUAL_PREFIX):]
+        if not _BOT_ID_RE.match(bid):
+            return None
+        bot_db.ensure_bot_db(bid)
+        return {"id": cid, "name": "Bot 独立数据库", "kind": "sqlite",
+                "dbname": bot_db.bot_db_path(bid), "bot_virtual": True,
+                "created_at": 0, "updated_at": 0, "password": ""}
     try:
         conn = store_conn()
         try:
@@ -667,6 +681,8 @@ def _open(conf, writable=False):
 
     writable=True 只用于「编辑行 → 保存」；浏览 / 查询一律走默认的只读连接。
     """
+    if conf.get("bot_virtual") and writable:
+        raise RuntimeError("Bot 独立数据库仅支持只读浏览，不能在此直接编辑")
     kind = conf.get("kind") or "sqlite"
     if kind == "sqlite":
         return _open_sqlite(conf, writable), kind
@@ -743,7 +759,7 @@ def _timeout_guard(conn, kind):
 def _pick(conf, dbname=None):
     """复制一份配置（可覆盖库名），用于「同一个连接换库浏览」"""
     c = dict(conf)
-    if dbname:
+    if dbname and not c.get("bot_virtual"):   # Bot 独立库锁定到自己的文件，禁止换库
         c["dbname"] = dbname
     return c
 

@@ -1,0 +1,74 @@
+{
+ "nodes": [
+  {
+   "id": "c1",
+   "type": "trigger.command",
+   "x": 60.0,
+   "y": 150.0,
+   "label": "命令触发",
+   "params": {
+    "command": "/start",
+    "match": "exact"
+   }
+  },
+  {
+   "id": "c2",
+   "type": "action.reply",
+   "x": 344.0,
+   "y": 153.0,
+   "label": "发送消息",
+   "params": {
+    "keyboard": "帮助:/help",
+    "parse_mode": "",
+    "text": "你好 {{first_name}}！我是 {{bot_name}}。\n发送 /help 查看可用命令。"
+   }
+  },
+  {
+   "id": "c3",
+   "type": "trigger.command",
+   "x": 60.0,
+   "y": 340.0,
+   "label": "命令触发",
+   "params": {
+    "command": "/help",
+    "match": "exact"
+   }
+  },
+  {
+   "id": "c4",
+   "type": "action.reply",
+   "x": 360.0,
+   "y": 340.0,
+   "label": "发送消息",
+   "params": {
+    "parse_mode": "",
+    "text": "可用命令：\n/start — 开始使用\n/help — 查看帮助"
+   }
+  },
+  {
+   "id": "n545rzz7",
+   "type": "action.setmenu",
+   "x": 58.0,
+   "y": 28.0,
+   "label": "菜单设置",
+   "params": {
+    "commands": "/start 😀欢迎命令\n/mediagroups 查看多媒体消息列表（管理员）\n/single-videos 查看单视频消息列表（管理员）\n/addchannel 将频道添加到管理（频道内使用）",
+    "scope": "所有聊天"
+   }
+  }
+ ],
+ "edges": [
+  {
+   "id": "14d53e7e17",
+   "from": "c1",
+   "to": "c2",
+   "branch": ""
+  },
+  {
+   "id": "b76e8f293f",
+   "from": "c3",
+   "to": "c4",
+   "branch": ""
+  }
+ ]
+}

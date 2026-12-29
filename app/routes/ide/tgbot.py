@@ -10,7 +10,12 @@ PUT    /api/tgbot/bots/<id>            保存 bot 配置 / 节点图
 DELETE /api/tgbot/bots/<id>            删除 bot 及其日志
 POST   /api/tgbot/bots/<id>/toggle     启用 / 停用 getUpdates 轮询
 POST   /api/tgbot/bots/<id>/duplicate  复制 bot
+POST   /api/tgbot/bots/<id>/export     按勾选内容导出 Bot 配置 JSON（附件下载）
+POST   /api/tgbot/bots/<id>/export_py  导出可独立运行的 Python 项目包 zip（附件下载）
+GET    /api/tgbot/bots/<id>/avatar          Bot 真实头像代理
+GET    /api/tgbot/bots/<id>/media           模拟聊天窗口读取 Bot 媒体目录内的图片/视频/音频/文件
 POST   /api/tgbot/bots/<id>/test       模拟一条消息 / 回调 / Webhook，推演或真实发送
+POST   /api/tgbot/bots/<id>/menu       把「菜单设置」卡片的命令列表注册到 Telegram 底部菜单
 POST   /api/tgbot/bots/<id>/verify     校验 Token → getMe，并回填 bot 用户名
 GET    /api/tgbot/logs                 运行日志（?bot_id=&limit=）
 GET    /api/tgbot/saved                保存类节点落库记录（?bot_id=&limit=）
@@ -20,7 +25,7 @@ POST   /api/tgbot/start                手动唤醒所有已启用 bot 的轮询
 
 约定：成功 {"ok": true, ...}，失败 {"error": "..."} + 4xx/5xx。
 """
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, Response, jsonify, request, send_file
 
 from ...log import get_logger
 from ...services.ide import tgbot as tb
@@ -106,18 +111,124 @@ def api_tgbot_duplicate(bot_id):
     return jsonify({"ok": True, "bot": bot, "workers": tb.worker_status()})
 
 
+@bp.route("/api/tgbot/bots/<bot_id>/export", methods=["POST"])
+def api_tgbot_export(bot_id):
+    """按勾选内容导出 Bot 配置 JSON（附件下载）。
+
+    parts 可选值：base（基础信息）/ token（明文 Token）/ graph（节点图）/ data（运行数据）。
+    """
+    import json as _json
+    import datetime as _dt
+    from ...services.ide import tgbot_export as tge
+    data = _body()
+    parts = data.get("parts") if isinstance(data.get("parts"), list) else ["base", "graph"]
+    payload = tge.build_export_payload(bot_id, [str(p) for p in parts])
+    if not payload:
+        return _fail("Bot 不存在", 404)
+    raw = _json.dumps(payload, ensure_ascii=False, indent=2)
+    stamp = _dt.datetime.now().strftime("%Y%m%d-%H%M")
+    name = tge.safe_name((payload.get("base") or {}).get("name") or bot_id, bot_id)
+    fname = "tgbot-%s-%s.json" % (name, stamp)
+    return Response(raw, mimetype="application/json; charset=utf-8",
+                    headers={"Content-Disposition": 'attachment; filename="%s"' % fname})
+
+
+@bp.route("/api/tgbot/bots/<bot_id>/export_py", methods=["POST"])
+def api_tgbot_export_py(bot_id):
+    """导出可独立运行的 Python 项目包 zip（bot.py 引擎 + 配置 + 说明）。"""
+    from ...services.ide import tgbot_export as tge
+    data = _body()
+    fname, blob = tge.build_python_package(bot_id,
+                                           include_token=bool(data.get("include_token", True)))
+    if not blob:
+        return _fail("Bot 不存在", 404)
+    return Response(blob, mimetype="application/zip",
+                    headers={"Content-Disposition": 'attachment; filename="%s"' % fname})
+
+
+@bp.route("/api/tgbot/bots/<bot_id>/menu", methods=["POST"])
+def api_tgbot_menu(bot_id):
+    """把「菜单设置」卡片的命令列表注册为 Telegram 底部菜单（setMyCommands）。"""
+    bot = tb.get_bot(bot_id, include_token=True)
+    if not bot:
+        return _fail("Bot 不存在", 404)
+    data = _body()
+    raw = data.get("commands", "")
+    cmds = tb._parse_bot_commands(raw)
+    if not cmds:
+        return _fail("命令列表为空，请按「/命令 说明」格式填写，每行一条")
+    scope = str(data.get("scope") or "").strip()
+    res = tb.register_menu(bot, raw, scope)
+    if not res.get("ok"):
+        return jsonify({"ok": False, "commands": cmds,
+                        "error": res.get("error") or "设置命令菜单失败"})
+    tb.add_log(bot_id, "log", "已注册底部命令菜单（%d 条）：%s" % (
+        len(cmds), "、".join("/" + c["command"] for c in cmds[:6])), "", "菜单设置")
+    return jsonify({"ok": True, "commands": cmds, "count": len(cmds)})
+
+
 @bp.route("/api/tgbot/bots/<bot_id>/verify", methods=["POST"])
 def api_tgbot_verify(bot_id):
     """用当前 Token 调 getMe 验证连通性，成功返回 bot 用户信息。"""
     bot = tb.get_bot(bot_id, include_token=True)
     if not bot:
         return _fail("Bot 不存在", 404)
-    res = tb.call_api(bot["token"], "getMe", {}, bot["api_base"], bot["proxy"])
+    from app.services.common import secret
+    res = tb.call_api(secret.decrypt(bot["token"]), "getMe", {}, bot["api_base"], bot["proxy"])
     if not res.get("ok"):
         return jsonify({"ok": False, "error": res.get("error") or "验证失败"})
     info = res.get("result") or {}
     return jsonify({"ok": True, "username": info.get("username", ""),
                     "first_name": info.get("first_name", ""), "bot": info})
+
+
+@bp.route("/api/tgbot/bots/<bot_id>/avatar", methods=["GET"])
+def api_tgbot_avatar(bot_id):
+    """返回 Bot 真实头像图片（自定义头像 URL 优先，否则从 Telegram 拉取）。"""
+    bot = tb.get_bot(bot_id, include_token=True)
+    if not bot:
+        return _fail("Bot 不存在", 404)
+    custom = str(bot.get("avatar") or "").strip()
+    if custom.startswith(("http://", "https://")) and "api.telegram.org" not in custom:
+        import urllib.request
+        from ...services.common import proxyutil
+        try:
+            req = urllib.request.Request(custom, headers={"User-Agent": "Mozilla/5.0"})
+            opener = proxyutil.build_opener(bot.get("proxy") or "")
+            with opener.open(req, timeout=8) as resp:
+                data = resp.read()
+                ctype = (resp.headers.get("Content-Type") or "image/png").split(";")[0].strip()
+            if data and ctype.startswith("image/"):
+                return Response(data, mimetype=ctype,
+                                headers={"Cache-Control": "private, max-age=600"})
+        except Exception:
+            pass
+    got = tb.fetch_bot_avatar(bot)
+    if got:
+        data, ctype = got
+        return Response(data, mimetype=ctype,
+                        headers={"Cache-Control": "private, max-age=600"})
+    return _fail("暂无可用头像（可配置头像 URL 或验证 Token 后自动获取 Telegram 头像）", 404)
+
+
+@bp.route("/api/tgbot/bots/<bot_id>/media", methods=["GET"])
+def api_tgbot_media(bot_id):
+    """模拟聊天窗口读取媒体：仅允许读取该 Bot 节点配置的媒体目录内的文件，支持 Range（视频进度拖动）。"""
+    import mimetypes
+    bot = tb.get_bot(bot_id, include_token=True)
+    if not bot:
+        return _fail("Bot 不存在", 404)
+    fp = tb.resolve_bot_media(bot, request.args.get("path", ""))
+    if not fp:
+        return _fail("文件不存在或不在该 Bot 配置的媒体目录内", 404)
+    ctype = mimetypes.guess_type(fp)[0] or "application/octet-stream"
+    try:
+        resp = send_file(fp, mimetype=ctype, conditional=True, max_age=3600)
+    except Exception as e:
+        _log.warning("读取 Bot 媒体失败：%s", e)
+        return _fail("读取媒体文件失败", 500)
+    resp.headers["Cache-Control"] = "private, max-age=3600"
+    return resp
 
 
 @bp.route("/api/tgbot/bots/<bot_id>/test", methods=["POST"])
@@ -166,6 +277,11 @@ def api_tgbot_test(bot_id):
         }, dry_run=bool(dry))
     tb.add_log(bot_id, "test", text, str(data.get("chat_id") or ""),
                "推演完成" if dry else "真实发送完成")
+    # 真实发送同步写入收发消息，供「消息列表」查看（推演只留 test 日志，不污染消息列表）
+    if not dry:
+        tb.add_log(bot_id, "in", text, str(data.get("chat_id") or ""), "测试区真实发送 · 模拟入站")
+        for reply in res.get("replies") or []:
+            tb.add_log(bot_id, "out", reply, str(data.get("chat_id") or ""), "测试区真实发送 · 节点流输出")
     return jsonify({"ok": True, "dry_run": bool(dry), **res})
 
 
@@ -174,6 +290,58 @@ def api_tgbot_logs():
     return jsonify({"ok": True,
                     "logs": tb.list_logs(request.args.get("bot_id", ""),
                                          request.args.get("limit", 80))})
+
+
+@bp.route("/api/tgbot/users", methods=["GET"])
+def api_tgbot_users():
+    bot_id = request.args.get("bot_id", "")
+    d = tb.list_bot_users(bot_id, request.args.get("limit", 200))
+    return jsonify({"ok": True, "users": d["users"], "total": d["total"],
+                    "admins": tb.list_bot_admins(bot_id),
+                    "blocks": tb.list_bot_blocks(bot_id)})
+
+
+@bp.route("/api/tgbot/users/manage", methods=["POST"])
+def api_tgbot_users_manage():
+    """底部用户统计页的管理操作：设/删管理员、拉黑/解封。"""
+    d = _body()
+    bot_id = str(d.get("bot_id") or "")
+    uid = str(d.get("user_id") or "").strip()
+    op = str(d.get("op") or "")
+    if not bot_id or not uid:
+        return _fail("缺少 bot_id 或 user_id")
+    fn = str(d.get("first_name") or "")[:80]
+    un = str(d.get("username") or "")[:80]
+    ops = {
+        "set_admin": lambda: tb.set_bot_admin(bot_id, uid, fn, un),
+        "remove_admin": lambda: tb.remove_bot_admin(bot_id, uid),
+        "set_block": lambda: tb.set_bot_block(bot_id, uid, fn, un, str(d.get("reason") or "")[:200]),
+        "remove_block": lambda: tb.remove_bot_block(bot_id, uid),
+    }
+    if op not in ops:
+        return _fail("未知操作：" + op)
+    if not ops[op]():
+        return _fail("操作失败，请稍后重试", 500)
+    labels = {"set_admin": "设为管理员", "remove_admin": "取消管理员",
+              "set_block": "拉黑用户", "remove_block": "解封用户"}
+    tb.add_log(bot_id, "log", "用户管理（后台）：%s %s" % (labels[op], uid), "", "用户管理")
+    return jsonify({"ok": True, "op": op, "user_id": uid,
+                    "admins": tb.list_bot_admins(bot_id),
+                    "blocks": tb.list_bot_blocks(bot_id)})
+
+
+@bp.route("/api/tgbot/messages", methods=["GET", "DELETE"])
+def api_tgbot_messages():
+    bot_id = request.args.get("bot_id", "")
+    if request.method == "DELETE":
+        return jsonify({"ok": True, "deleted": tb.clear_messages(bot_id)})
+    return jsonify({"ok": True,
+                    "total": tb.count_messages(bot_id),
+                    "new_count": tb.count_messages(bot_id, request.args.get("after_ts", 0)),
+                    "messages": tb.list_messages(bot_id,
+                                                 request.args.get("limit", 100),
+                                                 request.args.get("direction", ""),
+                                                 request.args.get("q", ""))})
 
 
 @bp.route("/api/tgbot/saved", methods=["GET"])

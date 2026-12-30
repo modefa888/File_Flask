@@ -700,6 +700,56 @@ def ai_reply(p, ctx):
 # 触发器匹配 / 权限 / 条件
 # ---------------------------------------------------------------------------
 
+def cb_values(raw):
+    """按钮回调触发器支持多个回调值：换行 / 逗号 / 竖线 / 分号分隔。"""
+    return [s.strip() for s in re.split(r"[\r\n,，;；|]+", str(raw or "")) if s.strip()]
+
+def cb_dynamic_vars(cb):
+    """从 callback_data 提取动态参数：如 del:123 -> cb_key=del, cb_arg=123, cb_p1=123。"""
+    out = {"cb_key": "", "cb_arg": "", "cb_p1": "", "cb_p2": "", "cb_p3": ""}
+    s = str(cb or "").strip()
+    if not s:
+        return out
+    parts = [x.strip() for x in re.split(r"[:|#\s]+", s) if x.strip()]
+    if parts:
+        out["cb_key"] = parts[0]
+        out["cb_arg"] = s[len(parts[0]):].lstrip(":|# \t")
+        for i in range(1, 4):
+            out["cb_p%d" % i] = parts[i] if len(parts) > i else ""
+    return out
+
+def match_callback(node, event):
+    """按钮回调匹配：多值任一命中即可；返回 (是否命中, 正则捕获变量)。"""
+    if event.get("type") != "callback":
+        return False, {}
+    p = node.get("params") or {}
+    pats = cb_values(p.get("callback"))
+    if not pats:
+        return True, {}
+    got = str(event.get("callback") or "")
+    mode = str(p.get("mode") or "exact").strip().lower()
+    for pat in pats:
+        if mode == "starts":
+            if got.startswith(pat):
+                return True, {}
+        elif mode == "contains":
+            if pat.lower() in got.lower():
+                return True, {}
+        elif mode == "regex":
+            try:
+                m = re.search(pat, got)
+            except re.error:
+                continue
+            if m:
+                g = m.groups()
+                return True, {"cb_m1": str(g[0] or "") if len(g) > 0 else "",
+                              "cb_m2": str(g[1] or "") if len(g) > 1 else "",
+                              "cb_m3": str(g[2] or "") if len(g) > 2 else ""}
+        else:
+            if got == pat:
+                return True, {}
+    return False, {}
+
 def match_trigger(node, event):
     t = node["type"]
     p = node.get("params") or {}
@@ -728,10 +778,7 @@ def match_trigger(node, event):
                 return False
         return False
     if t == "trigger.callback":
-        if event.get("type") != "callback":
-            return False
-        cb = str(p.get("callback") or "").strip()
-        return (not cb) or cb == str(event.get("callback") or "")
+        return match_callback(node, event)[0]
     if t == "trigger.webhook":
         return event.get("source") == "webhook"
     if t == "trigger.media":
@@ -749,6 +796,27 @@ def match_trigger(node, event):
         return event.get("type") == "newmember"
     if t == "trigger.join_request":
         return event.get("type") == "join_request"
+    if t == "trigger.left_member":
+        return event.get("type") == "left_member"
+    if t in ("trigger.channel_post", "trigger.edited_message"):
+        want_type = "channel_post" if t == "trigger.channel_post" else "edited_message"
+        if event.get("type") != want_type:
+            return False
+        mode = p.get("mode") or "all"
+        kw = str(p.get("keyword") or "").strip()
+        text = str(event.get("text") or "")
+        if mode == "all" or not kw:
+            return mode == "all"
+        if mode == "contains":
+            return kw.lower() in text.lower()
+        if mode == "starts":
+            return text.lower().startswith(kw.lower())
+        if mode == "regex":
+            try:
+                return bool(re.search(kw, text, re.I))
+            except re.error:
+                return False
+        return False
     return False
 
 
@@ -1390,6 +1458,7 @@ def run_graph(event):
               "user_id", "media_type", "file_id", "file_name", "caption",
               "member_names", "message_id", "chat_type", "source"):
         ctx[k] = str(event.get(k) or "")
+    ctx.update(cb_dynamic_vars(ctx["callback"]))
 
     token = CONFIG.get("_token") or ""
     api_base = (CONFIG.get("api_base") or "https://api.telegram.org")
@@ -1406,6 +1475,12 @@ def run_graph(event):
         else:
             kept.append(n)
     matched = kept
+    for n in matched:
+        if str(n.get("type") or "") == "trigger.callback":
+            hit, cap = match_callback(n, event)
+            if hit and cap:
+                ctx.update(cap)
+                break
     cb_evt = str(event.get("callback") or "")
     self_nodes = []
     for n in nodes.values():
@@ -1419,7 +1494,7 @@ def run_graph(event):
             self_nodes.append(n)
         elif nt == "action.user_manage" and cb_evt.startswith("uman:" + n["id"] + ":"):
             self_nodes.append(n)
-    if self_nodes:
+    if self_nodes and not (event.get("type") == "join_request" and matched):
         matched = self_nodes
     if not matched:
         for s in denied_steps:
@@ -1503,10 +1578,11 @@ def run_graph(event):
                 step["detail"] = "等待 %.1f 秒" % sec
             elif ntype in ("action.reply", "action.keyboard"):
                 if ntype == "action.reply":
-                    text = render_vars(p.get("text", ""), ctx)
+                    parse_mode = (p.get("parse_mode") or "").strip() or None
+                    tkey = {"HTML": "text_html", "Markdown": "text_md", "MarkdownV2": "text_md2"}.get(parse_mode or "", "text")
+                    text = render_vars(p.get(tkey, p.get("text", "")), ctx)
                     kb = parse_keyboard(render_vars(p.get("keyboard", ""), ctx),
                                         layout=p.get("layout", "auto"))
-                    parse_mode = p.get("parse_mode")
                 else:
                     text = render_vars(p.get("text", ""), ctx)
                     kb = parse_keyboard(render_vars(p.get("buttons", ""), ctx),
@@ -1777,6 +1853,338 @@ def run_graph(event):
                 user_manage_run(node, event, ctx, token, add_reply, step)
                 if step.get("status") == "err":
                     error = step.get("detail", "")
+            elif ntype == "action.edit_message":
+                mid = render_vars(str(p.get("message_id") or ""), ctx).strip() or str(ctx.get("message_id") or "")
+                new_text = render_vars(p.get("text", ""), ctx)
+                kb_raw = render_vars(p.get("keyboard", ""), ctx)
+                markup = parse_keyboard(kb_raw, inline=True) if kb_raw.strip() else {}
+                if not mid:
+                    step["status"] = "err"; step["detail"] = "缺少消息 ID"
+                    error = step["detail"]
+                elif not new_text.strip() and not markup:
+                    step["status"] = "err"; step["detail"] = "请填写新的消息内容或新内联按钮"
+                    error = step["detail"]
+                else:
+                    method = "editMessageText" if new_text.strip() else "editMessageReplyMarkup"
+                    payload = {"chat_id": ctx["chat_id"] or "",
+                               "message_id": int(mid) if mid.isdigit() else mid}
+                    if new_text.strip():
+                        payload["text"] = new_text or " "
+                        if markup:
+                            payload["reply_markup"] = markup
+                    else:
+                        payload["reply_markup"] = markup
+                    res = call_api(token, method, payload)
+                    step["detail"] = "编辑消息 #" + mid + ("：" + new_text[:120] if new_text.strip() else "")
+                    if not res.get("ok"):
+                        step["status"] = "err"; step["detail"] = res.get("error", "编辑消息失败")
+                        error = step["detail"]
+            elif ntype == "action.delete_message":
+                mid = render_vars(str(p.get("message_id") or ""), ctx).strip() or str(ctx.get("message_id") or "")
+                if not mid:
+                    step["status"] = "err"; step["detail"] = "缺少消息 ID"
+                    error = step["detail"]
+                else:
+                    res = call_api(token, "deleteMessage",
+                                   {"chat_id": ctx["chat_id"] or "",
+                                    "message_id": int(mid) if mid.isdigit() else mid})
+                    step["detail"] = "删除消息 #" + mid
+                    if not res.get("ok"):
+                        step["status"] = "err"; step["detail"] = res.get("error", "删除消息失败")
+                        error = step["detail"]
+            elif ntype == "action.answer_callback":
+                alert = str(p.get("show_alert") or "否") == "是"
+                tip = render_vars(p.get("text", ""), ctx) or "已处理"
+                cb_id = ""
+                try:
+                    upd = event.get("update") if isinstance(event.get("update"), dict) else {}
+                    cb_id = str((upd.get("callback_query") or {}).get("id") or "")
+                except Exception:
+                    cb_id = ""
+                step["detail"] = "回调应答：" + tip[:120]
+                if cb_id:
+                    res = call_api(token, "answerCallbackQuery",
+                                   {"callback_query_id": cb_id, "text": tip, "show_alert": alert})
+                    if not res.get("ok"):
+                        step["status"] = "err"; step["detail"] = res.get("error", "回调应答失败")
+                        error = step["detail"]
+            elif ntype == "action.poll":
+                question = render_vars(p.get("question", ""), ctx).strip()
+                opts = [x.strip() for x in render_vars(p.get("options", ""), ctx).splitlines() if x.strip()]
+                if not question or len(opts) < 2 or len(opts) > 10:
+                    step["status"] = "err"; step["detail"] = "投票需要问题和 2-10 个选项"
+                    error = step["detail"]
+                else:
+                    text = "📊 投票：" + question + "\n" + "\n".join(
+                        "%d. %s" % (i + 1, o) for i, o in enumerate(opts))
+                    add_reply(text)
+                    res = call_api(token, "sendPoll", {
+                        "chat_id": ctx["chat_id"] or "", "question": question, "options": opts,
+                        "is_anonymous": str(p.get("anonymous") or "匿名") != "实名",
+                        "allows_multiple_answers": str(p.get("multiple") or "单选") == "多选"})
+                    step["detail"] = "发送投票：" + question[:80]
+                    if not res.get("ok"):
+                        step["status"] = "err"; step["detail"] = res.get("error", "投票发送失败")
+                        error = step["detail"]
+            elif ntype == "action.location":
+                try:
+                    lat = float(render_vars(p.get("latitude") or "0", ctx) or 0)
+                    lng = float(render_vars(p.get("longitude") or "0", ctx) or 0)
+                    bad = not (-90 <= lat <= 90 and -180 <= lng <= 180)
+                except (ValueError, TypeError):
+                    lat, lng, bad = 0.0, 0.0, True
+                if bad:
+                    step["status"] = "err"; step["detail"] = "经纬度格式不正确"
+                    error = step["detail"]
+                else:
+                    title = render_vars(p.get("title", ""), ctx).strip()
+                    add_reply("📍 位置" + ("：" + title if title else "") + "\n%.6f, %.6f" % (lat, lng))
+                    res = call_api(token, "sendLocation",
+                                   {"chat_id": ctx["chat_id"] or "", "latitude": lat, "longitude": lng})
+                    step["detail"] = "发送位置：" + (title or "%.5f, %.5f" % (lat, lng))
+                    if not res.get("ok"):
+                        step["status"] = "err"; step["detail"] = res.get("error", "位置发送失败")
+                        error = step["detail"]
+            elif ntype == "action.contact":
+                phone = render_vars(p.get("phone_number", ""), ctx).strip()
+                fn = render_vars(p.get("first_name", ""), ctx).strip() or "联系人"
+                ln = render_vars(p.get("last_name", ""), ctx).strip()
+                if not phone:
+                    step["status"] = "err"; step["detail"] = "请填写联系人电话号码"
+                    error = step["detail"]
+                else:
+                    add_reply("👤 联系人：" + (fn + " " + ln).strip() + "\n📞 " + phone)
+                    res = call_api(token, "sendContact",
+                                   {"chat_id": ctx["chat_id"] or "", "phone_number": phone,
+                                    "first_name": fn, "last_name": ln})
+                    step["detail"] = "发送联系人：" + phone
+                    if not res.get("ok"):
+                        step["status"] = "err"; step["detail"] = res.get("error", "联系人发送失败")
+                        error = step["detail"]
+            elif ntype == "action.member_manage":
+                act = str(p.get("action") or "禁言").strip()
+                chat = render_vars(p.get("chat_id", ""), ctx).strip() or str(ctx.get("chat_id") or "")
+                uid = render_vars(p.get("user_id", ""), ctx).strip() or str(ctx.get("user_id") or "")
+                admins = admin_ids(render_vars(str(p.get("admin_ids") or ""), ctx))
+                if admins and str(ctx.get("user_id") or "") not in admins:
+                    step["status"] = "blocked"; step["detail"] = "权限拦截：仅管理员可操作群成员"
+                    add_reply("⛔ 仅管理员可执行该操作", send=True)
+                elif not chat or not uid:
+                    step["status"] = "err"; step["detail"] = "缺少群 / 频道 ID 或目标用户 ID"
+                    error = step["detail"]
+                else:
+                    try:
+                        minutes = max(0, int(float(p.get("minutes") or 10)))
+                    except (ValueError, TypeError):
+                        minutes = 10
+                    chat_v = int(chat) if chat.lstrip("-").isdigit() else chat
+                    uid_v = int(uid) if uid.lstrip("-").isdigit() else uid
+                    until = 0 if minutes <= 0 else int(time.time()) + minutes * 60
+                    if act == "禁言":
+                        method = "restrictChatMember"
+                        payload = {"chat_id": chat_v, "user_id": uid_v,
+                                   "permissions": {"can_send_messages": False}, "until_date": until}
+                    elif act == "解除禁言":
+                        method = "restrictChatMember"
+                        payload = {"chat_id": chat_v, "user_id": uid_v, "permissions": {
+                            "can_send_messages": True, "can_send_audios": True,
+                            "can_send_documents": True, "can_send_photos": True,
+                            "can_send_videos": True, "can_send_video_notes": True,
+                            "can_send_voice_notes": True, "can_send_polls": True,
+                            "can_send_other_messages": True, "can_add_web_page_previews": True}}
+                    elif act == "封禁":
+                        method = "banChatMember"
+                        payload = {"chat_id": chat_v, "user_id": uid_v, "until_date": 0}
+                    elif act == "解除封禁":
+                        method = "unbanChatMember"
+                        payload = {"chat_id": chat_v, "user_id": uid_v, "only_if_banned": True}
+                    elif act == "设为管理员":
+                        method = "promoteChatMember"
+                        payload = {"chat_id": chat_v, "user_id": uid_v,
+                                   "can_manage_chat": True, "can_delete_messages": True,
+                                   "can_manage_video_chats": True, "can_restrict_members": True,
+                                   "can_promote_members": False, "can_change_info": True,
+                                   "can_invite_users": True, "can_pin_messages": True,
+                                   "can_manage_topics": True}
+                    else:
+                        method = "promoteChatMember"
+                        payload = {"chat_id": chat_v, "user_id": uid_v,
+                                   "can_manage_chat": False, "can_delete_messages": False,
+                                   "can_manage_video_chats": False, "can_restrict_members": False,
+                                   "can_promote_members": False, "can_change_info": False,
+                                   "can_invite_users": False, "can_pin_messages": False,
+                                   "can_manage_topics": False}
+                    if act == "移出群聊":
+                        res = call_api(token, "banChatMember",
+                                       {"chat_id": chat_v, "user_id": uid_v, "until_date": 0})
+                        if res.get("ok"):
+                            call_api(token, "unbanChatMember",
+                                     {"chat_id": chat_v, "user_id": uid_v, "only_if_banned": True})
+                    else:
+                        res = call_api(token, method, payload)
+                    step["detail"] = "群成员管理：" + act + " · 用户 " + uid
+                    if not res.get("ok"):
+                        step["status"] = "err"; step["detail"] = res.get("error", act + "失败")
+                        error = step["detail"]
+            elif ntype == "action.pin_message":
+                act = str(p.get("action") or "置顶").strip()
+                chat = render_vars(p.get("chat_id", ""), ctx).strip() or str(ctx.get("chat_id") or "")
+                mid = render_vars(str(p.get("message_id") or ""), ctx).strip() or str(ctx.get("message_id") or "")
+                if not chat or not mid:
+                    step["status"] = "err"; step["detail"] = "缺少群 / 频道 ID 或消息 ID"
+                    error = step["detail"]
+                else:
+                    chat_v = int(chat) if chat.lstrip("-").isdigit() else chat
+                    mid_v = int(mid) if mid.isdigit() else mid
+                    if act == "置顶":
+                        res = call_api(token, "pinChatMessage",
+                                       {"chat_id": chat_v, "message_id": mid_v,
+                                        "disable_notification": str(p.get("silent") or "否") == "是"})
+                    else:
+                        res = call_api(token, "unpinChatMessage",
+                                       {"chat_id": chat_v, "message_id": mid_v})
+                    step["detail"] = ("置顶消息 #" if act == "置顶" else "取消置顶消息 #") + mid
+                    if not res.get("ok"):
+                        step["status"] = "err"; step["detail"] = res.get("error", act + "失败")
+                        error = step["detail"]
+            elif ntype == "action.chat_info":
+                chat = render_vars(p.get("chat_id", ""), ctx).strip() or str(ctx.get("chat_id") or "")
+                uid = render_vars(p.get("user_id", ""), ctx).strip()
+                save_as = str(p.get("save_as") or "chat_info").strip() or "chat_info"
+                if not chat:
+                    step["status"] = "err"; step["detail"] = "缺少群 / 频道 ID"
+                    error = step["detail"]
+                else:
+                    chat_v = int(chat) if chat.lstrip("-").isdigit() else chat
+                    if uid:
+                        uid_v = int(uid) if uid.lstrip("-").isdigit() else uid
+                        r = call_api(token, "getChatMember",
+                                     {"chat_id": chat_v, "user_id": uid_v})
+                        info = "" if not r.get("ok") else "群 %s 成员 %s 身份：%s" % (
+                            chat, uid, (r.get("result") or {}).get("status") or "unknown")
+                        if not r.get("ok"):
+                            step["status"] = "err"; step["detail"] = r.get("error", "查询成员身份失败")
+                            error = step["detail"]
+                    else:
+                        r = call_api(token, "getChat", {"chat_id": chat_v})
+                        r2 = call_api(token, "getChatMemberCount", {"chat_id": chat_v})
+                        title = ((r.get("result") or {}).get("title") or
+                                 (r.get("result") or {}).get("username") or chat) if r.get("ok") else chat
+                        cnt = r2.get("result") if r2.get("ok") else "未知"
+                        info = "群 / 频道 %s：%s · 成员数 %s" % (chat, title, cnt)
+                    if info:
+                        ctx.setdefault("vars", {})[save_as] = info
+                        add_reply("ℹ️ " + info)
+                        step["detail"] = "信息写入 vars." + save_as + "：" + info[:120]
+            elif ntype == "action.query_messages":
+                kw = render_vars(p.get("keyword", ""), ctx).strip()
+                direction = {"收到": "in", "发出": "out"}.get(
+                    str(p.get("direction") or "全部").strip(), "")
+                try:
+                    limit = max(1, min(int(float(p.get("limit") or 10)), 50))
+                except (ValueError, TypeError):
+                    limit = 10
+                rows = []
+                try:
+                    with db() as c:
+                        sql = ("SELECT direction, chat_id, text, created_at FROM tgbot_logs "
+                               "WHERE direction IN ('in','out')")
+                        args = []
+                        if direction:
+                            sql += " AND direction=?"
+                            args.append(direction)
+                        if kw:
+                            sql += " AND (text LIKE ? OR chat_id LIKE ? OR detail LIKE ?)"
+                            like = "%" + kw + "%"
+                            args.extend([like, like, like])
+                        sql += " ORDER BY created_at DESC LIMIT ?"
+                        args.append(limit)
+                        cols = [d[0] for d in c.execute(sql, args).description]
+                        rows = [dict(zip(cols, r)) for r in c.execute(sql, args).fetchall()]
+                except Exception:
+                    rows = []
+                lines = []
+                for r in rows:
+                    mark = "⇦" if r.get("direction") == "in" else "⇧"
+                    try:
+                        tm = time.strftime("%H:%M", time.localtime(float(r.get("created_at") or 0)))
+                    except (ValueError, TypeError, OSError):
+                        tm = "--:--"
+                    lines.append("%s %s [%s] %s" % (
+                        mark, tm, r.get("chat_id") or "-", (r.get("text") or "")[:120]))
+                summary = ("共 %d 条匹配消息\n" % len(rows) + "\n".join(lines)) if rows else "没有匹配的消息记录"
+                save_as = str(p.get("save_as") or "").strip()
+                if save_as:
+                    ctx.setdefault("vars", {})[save_as] = summary
+                add_reply("🔎 " + summary[:3600])
+                step["detail"] = "消息查询：命中 %d 条" % len(rows)
+            elif ntype == "action.query_logs":
+                kw = render_vars(p.get("keyword", ""), ctx).strip().lower()
+                try:
+                    limit = max(1, min(int(float(p.get("limit") or 10)), 50))
+                except (ValueError, TypeError):
+                    limit = 10
+                logs = []
+                try:
+                    with db() as c:
+                        cols = [d[0] for d in c.execute(
+                            "SELECT * FROM tgbot_logs ORDER BY created_at DESC LIMIT 200").description]
+                        logs = [dict(zip(cols, r)) for r in c.execute(
+                            "SELECT * FROM tgbot_logs ORDER BY created_at DESC LIMIT 200").fetchall()]
+                except Exception:
+                    logs = []
+                if kw:
+                    logs = [l for l in logs if kw in (
+                        str(l.get("text") or "") + " " + str(l.get("detail") or "") + " " +
+                        str(l.get("direction") or "")).lower()]
+                logs = logs[:limit]
+                lines = []
+                for l in logs:
+                    try:
+                        tm = time.strftime("%m-%d %H:%M", time.localtime(float(l.get("created_at") or 0)))
+                    except (ValueError, TypeError, OSError):
+                        tm = "--"
+                    lines.append("%s [%s] %s" % (tm, l.get("direction") or "-",
+                                                 (l.get("text") or l.get("detail") or "")[:120]))
+                summary = ("共 %d 条匹配日志\n" % len(logs) + "\n".join(lines)) if logs else "没有匹配的运行日志"
+                save_as = str(p.get("save_as") or "").strip()
+                if save_as:
+                    ctx.setdefault("vars", {})[save_as] = summary
+                add_reply("📋 " + summary[:3600])
+                step["detail"] = "日志查询：命中 %d 条" % len(logs)
+            elif ntype == "action.db_query":
+                sql = render_vars(p.get("sql", ""), ctx).strip()
+                try:
+                    qlimit = max(1, min(int(float(p.get("limit") or 20)), 100))
+                except (ValueError, TypeError):
+                    qlimit = 20
+                if not sql:
+                    step["status"] = "err"; step["detail"] = "请填写只读 SQL 查询语句"
+                    error = step["detail"]
+                elif not re.match(r"^\s*(select|with|pragma)\b", sql, re.I):
+                    step["status"] = "err"; step["detail"] = "只允许只读查询（SELECT / WITH / PRAGMA）"
+                    error = step["detail"]
+                else:
+                    try:
+                        with db() as c:
+                            qs = sql[:2000]
+                            if "limit" not in qs.lower():
+                                qs += " LIMIT %d" % (qlimit + 1)
+                            cur = c.execute(qs)
+                            cols = [d[0] for d in (cur.description or [])]
+                            rows = cur.fetchmany(qlimit)
+                        lines = [" | ".join(str(x) for x in cols)] if cols else []
+                        for r in rows:
+                            lines.append(" | ".join(str(x) for x in tuple(r))[:300])
+                        summary = ("查询返回 %d 行\n" % len(rows) + "\n".join(lines)) if rows else "查询没有返回数据"
+                        save_as = str(p.get("save_as") or "").strip()
+                        if save_as:
+                            ctx.setdefault("vars", {})[save_as] = summary
+                        add_reply("🗄 " + summary[:3600])
+                        step["detail"] = "数据库查询：返回 %d 行" % len(rows)
+                    except Exception as ex:
+                        step["status"] = "err"; step["detail"] = "SQL 执行失败：" + str(ex)[:120]
+                        error = step["detail"]
             elif ntype.startswith("trigger."):
                 step["detail"] = "触发器命中，开始执行下游节点"
             else:
@@ -1812,16 +2220,23 @@ def event_from_update(upd):
         frm = cq.get("from") or {}
         msg = cq.get("message") or {}
         chat = msg.get("chat") or {}
+        cb_data = str(cq.get("data") or "")
+        # 内联按钮的 callback_data 写成 /命令 时视同发送该命令（与后台引擎一致）
+        cmd, args = "", ""
+        if cb_data.startswith("/"):
+            parts = cb_data.split(None, 1)
+            cmd = parts[0].split("@")[0].lower()
+            args = parts[1] if len(parts) > 1 else ""
         return {"type": "callback", "source": "telegram",
-                "callback": str(cq.get("data") or ""),
-                "text": str(msg.get("text") or cq.get("data") or ""),
+                "callback": cb_data,
+                "text": str(msg.get("text") or cb_data or ""),
                 "message_id": str(msg.get("message_id") or ""),
                 "chat_id": str(chat.get("id") or ""),
                 "chat_type": str(chat.get("type") or ""),
                 "user_id": str(frm.get("id") or ""),
                 "first_name": str(frm.get("first_name") or ""),
                 "username": str(frm.get("username") or ""),
-                "command": "", "args": "", "update": upd}
+                "command": cmd, "args": args, "update": upd}
     if "chat_join_request" in upd:
         jr = upd.get("chat_join_request") or {}
         frm = jr.get("from") or {}
@@ -1833,16 +2248,21 @@ def event_from_update(upd):
                 "username": str(frm.get("username") or ""), "command": "", "args": "",
                 "text": "加群申请：" + nm, "media_type": "", "file_id": "", "file_name": "",
                 "caption": "", "member_names": "", "update": upd}
-    msg = upd.get("message") or upd.get("edited_message") or upd.get("channel_post") or {}
-    if not isinstance(msg, dict):
-        msg = {}
-    frm = msg.get("from") or {}
+    if isinstance(upd.get("message"), dict):
+        msg, upd_type = upd["message"], "message"
+    elif isinstance(upd.get("edited_message"), dict):
+        msg, upd_type = upd["edited_message"], "edited_message"
+    elif isinstance(upd.get("channel_post"), dict):
+        msg, upd_type = upd["channel_post"], "channel_post"
+    else:
+        msg, upd_type = {}, "message"
+    frm = msg.get("from") or msg.get("sender_chat") or {}
     chat = msg.get("chat") or {}
     base = {"source": "telegram", "chat_id": str(chat.get("id") or ""),
             "chat_type": str(chat.get("type") or ""),
             "message_id": str(msg.get("message_id") or ""),
             "user_id": str(frm.get("id") or ""),
-            "first_name": str(frm.get("first_name") or ""),
+            "first_name": str(frm.get("first_name") or frm.get("title") or ""),
             "username": str(frm.get("username") or ""),
             "command": "", "args": "", "media_type": "", "file_id": "",
             "file_name": "", "caption": "", "member_names": "", "update": upd}
@@ -1852,6 +2272,15 @@ def event_from_update(upd):
                  for u in newcomers if isinstance(u, dict)]
         base.update({"type": "newmember", "member_names": ", ".join(x for x in names if x),
                      "text": "新成员：" + ", ".join(x for x in names if x)})
+        return base
+    left = msg.get("left_chat_member")
+    if isinstance(left, dict):
+        nm = str(left.get("first_name") or left.get("username") or "成员").strip()
+        base.update({"type": "left_member",
+                     "user_id": str(left.get("id") or base.get("user_id") or ""),
+                     "first_name": str(left.get("first_name") or "").strip() or nm,
+                     "username": str(left.get("username") or ""),
+                     "text": "成员退群：" + nm})
         return base
     media_type, media_obj = "", None
     for key in ("photo", "document", "video", "audio", "voice", "sticker"):
@@ -1870,7 +2299,7 @@ def event_from_update(upd):
         base.update({"media_type": media_type,
                      "file_id": str(media_obj.get("file_id") or ""),
                      "file_name": str(media_obj.get("file_name") or media_obj.get("file_unique_id") or "")})
-    base.update({"type": "message", "text": text, "caption": caption})
+    base.update({"type": upd_type, "text": text, "caption": caption})
     return base
 
 
@@ -1896,7 +2325,18 @@ def handle_update(upd):
                "audio": "发送音频", "voice": "发送语音", "sticker": "发送表情"}.get(
             str(ev["media_type"]), "发送媒体")
     remember_user(ev, act)
-    return run_graph(ev)
+    res = run_graph(ev)
+    # 内联按钮自动应答，避免真实 Telegram 客户端一直转圈；已有「回调应答」节点则不重复
+    if ev.get("type") == "callback":
+        cb_id = str(((upd.get("callback_query") or {}).get("id") or ""))
+        if cb_id and not any(s.get("type") == "action.answer_callback"
+                             for s in (res.get("steps") or [])):
+            try:
+                call_api(CONFIG.get("token", ""), "answerCallbackQuery",
+                         {"callback_query_id": cb_id})
+            except Exception:
+                pass
+    return res
 
 
 # ---------------------------------------------------------------------------

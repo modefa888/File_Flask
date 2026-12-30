@@ -239,9 +239,11 @@ def api_tgbot_test(bot_id):
     data = _body()
     text = str(data.get("text") or "你好")
     dry = data.get("dry_run", True)
+    req_type = str(data.get("type") or "").strip()
+    ev_types = ("newmember", "join_request", "channel_post", "edited_message", "left_member")
     if data.get("source") == "webhook":
-        res = tb.run_graph(bot, {"type": "newmember" if data.get("type") == "newmember" else "message",
-                                 "source": "webhook", "text": text,
+        wt = req_type if req_type in ev_types else "message"
+        res = tb.run_graph(bot, {"type": wt, "source": "webhook", "text": text,
                                  "chat_id": str(data.get("chat_id") or ""),
                                  "message_id": str(data.get("message_id") or ""),
                                  "first_name": "Tester", "username": "tester",
@@ -253,14 +255,13 @@ def api_tgbot_test(bot_id):
                                  "member_names": str(data.get("member_names") or "")},
                            dry_run=bool(dry))
     else:
-        is_cb = data.get("type") == "callback" or str(data.get("callback") or "") != ""
+        is_cb = req_type == "callback" or str(data.get("callback") or "") != ""
         cmd, args = "", ""
         if text.startswith("/"):
             parts = text.split(None, 1)
             cmd = parts[0].split("@")[0].lower()
             args = parts[1] if len(parts) > 1 else ""
-        ev_type = "callback" if is_cb else (
-            "newmember" if data.get("type") == "newmember" else "message")
+        ev_type = "callback" if is_cb else (req_type if req_type in ev_types else "message")
         res = tb.run_graph(bot, {
             "type": ev_type,
             "source": "test", "text": text, "chat_id": str(data.get("chat_id") or ""),

@@ -106,9 +106,124 @@ function tgbTime(ts) {
 }
 
 /* ---------------- 数据加载 ---------------- */
+/* 前端兜底：后端未重启时 meta 仍是旧卡片目录，这里补齐「群设置」卡片 / 群管理类型，
+   保证硬刷新即可在卡片库看到新卡片、在新建 Bot 里可选群管理机器人（重启后端后以服务端为准）。 */
+function tgbLotteryFallbackFields() {
+  const W_CAMP = [{flow: ["发起抽奖"]}];
+  const W_BTN = [{flow: ["发起抽奖"], join_mode: ["点击按钮参与", "按钮+关键词"]}];
+  const W_KW = [{flow: ["发起抽奖"], join_mode: ["发送关键词参与", "按钮+关键词"]}];
+  const W_MSG = [{flow: ["发起抽奖"], join_mode: ["群消息计数参与"]}];
+  const W_CNT = [{flow: ["发起抽奖"], draw_trigger: ["满足人数开奖", "时间或人数先到"]}];
+  const W_TIME = [{flow: ["发起抽奖"], draw_trigger: ["指定时间开奖", "时间或人数先到"]}];
+  return [
+    {key: "flow", label: "抽奖模式", type: "select", options: ["即时开奖", "发起抽奖"], value: "即时开奖"},
+    {key: "title", label: "活动标题", type: "text", value: "🎉 抽奖结果",
+     placeholder: "发起抽奖时作为活动公告标题展示给群成员"},
+    {key: "desc", label: "活动说明 / 奖品", type: "textarea", rows: 2,
+     placeholder: "如：一等奖 1 名 · 奖励 100 元红包；支持 {{变量}}", when: W_CAMP},
+    {key: "join_mode", label: "参与方式", type: "select",
+     options: ["点击按钮参与", "发送关键词参与", "按钮+关键词", "群消息计数参与", "按名单参与"],
+     value: "点击按钮参与", when: W_CAMP},
+    {key: "keyword", label: "参与关键词（多个用逗号/换行）", type: "text", value: "我要抽奖",
+     placeholder: "全员发送关键词即报名，多个关键词用逗号分隔", when: W_KW},
+    {key: "keyword_match", label: "关键词匹配方式", type: "select",
+     options: ["包含", "精确", "开头", "正则"], value: "包含", when: W_KW},
+    {key: "min_messages", label: "群消息数量门槛（条）", type: "number", value: "10",
+     placeholder: "用户在本群发满该条数自动获得参与资格", when: W_MSG},
+    {key: "join_btn", label: "参与按钮文字", type: "text", value: "🎉 我要参与", when: W_BTN},
+    {key: "draw_trigger", label: "开奖条件", type: "select",
+     options: ["满足人数开奖", "指定时间开奖", "时间或人数先到", "手动开奖"],
+     value: "满足人数开奖", when: W_CAMP},
+    {key: "target_count", label: "开奖参与人数", type: "number", value: "10",
+     placeholder: "报名人数达到该值自动开奖", when: W_CNT},
+    {key: "draw_time", label: "开奖时间", type: "text", value: "+30分钟",
+     placeholder: "支持 +30分钟 / 2小时 / 2026-12-31 20:00 / 20:00", when: W_TIME},
+    {key: "draw_btn", label: "开奖按钮文字", type: "text", value: "🏁 立即开奖", when: W_CAMP},
+    {key: "admin_only_draw", label: "仅管理员可点开奖按钮", type: "select",
+     options: ["是", "否"], value: "是", when: W_CAMP},
+    {key: "allow_rejoin", label: "允许重复报名", type: "select",
+     options: ["否", "是"], value: "否", when: W_CAMP},
+    {key: "session_tag", label: "活动标识（同群多活动）", type: "text", value: "",
+     placeholder: "可选，留空为默认活动；不同标识可在同群并行多个抽奖", when: W_CAMP},
+    {key: "mode", label: "抽奖算法（发起抽奖从报名者中抽取，随机数字仅即时开奖可用）", type: "select",
+     options: ["随机抽取", "可重复抽取", "权重抽取", "顺序轮流", "全员中奖", "随机数字"], value: "随机抽取"},
+    {key: "participants", label: "参与者名单（每行一个）", type: "textarea", rows: 5,
+     value: "张三\n李四\n王五\n赵六",
+     placeholder: "每行一个，也支持逗号 / 顿号分隔；权重抽取可写「名字:3」；支持 {{vars.member_names}}",
+     when: [{flow: ["即时开奖"]}, {flow: ["发起抽奖"], join_mode: ["按名单参与"]}]},
+    {key: "count", label: "中奖人数 / 个数", type: "number", value: "1"},
+    {key: "range", label: "数字范围（随机数字算法）", type: "text", value: "1-100",
+     placeholder: "如 1-100 或 1~100", when: [{mode: ["随机数字"]}]},
+    {key: "shuffle", label: "打乱中奖顺序", type: "select", options: ["否", "是"], value: "否"},
+    {key: "save_as", label: "结果存入变量名", type: "text", value: "lottery",
+     placeholder: "下游可用 {{vars.lottery}} / {{vars.lottery.winner}} 读取"}
+  ];
+}
+function tgbPatchMetaFallback(d) {
+  if (!d || !d.ok) return;
+  const nodes = d.nodes || (d.nodes = []);
+  if (!nodes.some(function (x) { return x.type === "action.group_settings"; })) {
+    nodes.push({type: "action.group_settings", name: "群设置", group: "action",
+      icon: "bi-gear-wide-connected", color: "#f59e0b",
+      desc: "修改群名称 / 群简介、生成邀请链接、全员禁言 / 解禁、设置管理员头衔、查看管理员列表",
+      fields: [
+        {key: "action", label: "操作", type: "select",
+         options: ["修改群名称", "修改群简介", "生成邀请链接", "全员禁言", "解除全员禁言",
+                   "设置管理员头衔", "管理员列表"], value: "修改群名称"},
+        {key: "chat_id", label: "群 ID", type: "text", placeholder: "留空 = 当前聊天"},
+        {key: "value", label: "名称 / 简介 / 头衔", type: "text", placeholder: "支持 {{变量}}"},
+        {key: "user_id", label: "目标管理员 ID", type: "text", placeholder: "设置头衔时填写"},
+        {key: "admin_ids", label: "允许操作的管理员 ID", type: "text", placeholder: "可选，逗号分隔"},
+        {key: "save_as", label: "结果存入变量名", type: "text", value: "group_settings"}
+      ]});
+  }
+  const lotSpec = {type: "action.lottery", name: "抽奖", group: "action",
+    icon: "bi-gift", color: "#ec4899",
+    desc: "发起抽奖（按钮 / 关键词 / 群消息数报名，定时或满人数开奖）或即时抽取名单；支持 {{变量}} 与结果写入变量",
+    fields: tgbLotteryFallbackFields()};
+  const lotIdx = nodes.findIndex(function (x) { return x.type === "action.lottery"; });
+  if (lotIdx >= 0) nodes[lotIdx] = lotSpec; else nodes.push(lotSpec);
+  const setupSpec = {type: "action.lottery_setup", name: "抽奖设置", group: "action",
+    icon: "bi-sliders2", color: "#db2777",
+    desc: "在 Telegram 聊天里用按钮/对话自定义设置抽奖条件（参与方式、开奖条件、名额、标题等）并一键发起，建议接在 /抽奖 命令后",
+    fields: [
+      {key: "title", label: "默认活动标题", type: "text", value: "🎉 群抽奖活动",
+       placeholder: "进入设置时的默认标题，用户可在 TG 里改"},
+      {key: "desc", label: "默认活动说明 / 奖品", type: "textarea", rows: 2,
+       placeholder: "如：一等奖 100 元红包；支持 {{变量}}"},
+      {key: "join_mode", label: "默认参与方式", type: "select",
+       options: ["点击按钮参与", "发送关键词参与", "按钮+关键词", "群消息计数参与", "按名单参与"],
+       value: "点击按钮参与"},
+      {key: "keyword", label: "默认参与关键词", type: "text", value: "我要抽奖"},
+      {key: "min_messages", label: "默认发言门槛（条）", type: "number", value: "10"},
+      {key: "draw_trigger", label: "默认开奖条件", type: "select",
+       options: ["满足人数开奖", "指定时间开奖", "时间或人数先到", "手动开奖"],
+       value: "满足人数开奖"},
+      {key: "target_count", label: "默认开奖人数", type: "number", value: "10"},
+      {key: "draw_time", label: "默认开奖时间", type: "text", value: "+30分钟",
+       placeholder: "支持 +30分钟 / 2小时 / 2026-12-31 20:00 / 20:00"},
+      {key: "count", label: "默认中奖名额", type: "number", value: "1"},
+      {key: "admin_only_draw", label: "仅管理员可点开奖按钮", type: "select",
+       options: ["是", "否"], value: "是"},
+      {key: "admin_only_setup", label: "仅管理员可设置抽奖", type: "select",
+       options: ["是", "否"], value: "是",
+       placeholder: "设为「是」时普通用户点设置/输入参数会被拦截"},
+      {key: "allow_rejoin", label: "允许重复报名", type: "select",
+       options: ["否", "是"], value: "否"},
+      {key: "save_as", label: "结果存入变量名", type: "text", value: "lottery"}
+    ]};
+  const setupIdx = nodes.findIndex(function (x) { return x.type === "action.lottery_setup"; });
+  if (setupIdx >= 0) nodes[setupIdx] = setupSpec; else nodes.push(setupSpec);
+  const types = d.bot_types || (d.bot_types = []);
+  if (!types.some(function (x) { return x.id === "group"; })) {
+    types.push({id: "group", name: "群管理机器人", icon: "bi-shield-lock", color: "#fb923c",
+      desc: "入群欢迎、加群审批、禁言/踢人、置顶/删消息、群设置与关键词过滤，开箱即用的群管闭环"});
+  }
+}
 function tgbLoadMeta() {
   return tgbApi("/api/tgbot/meta").then(function (d) {
     if (d && d.ok) {
+      tgbPatchMetaFallback(d);
       TGB.meta = d;
       tgbBadge(d.workers);
       // 会话恢复可能抢在 meta 返回前就打开了工作台，这里补画节点库与类型下拉
@@ -387,7 +502,10 @@ function tgbBuildApp() {
     "</div></div>" +
     '<div class="tgb-main">' +
     '<div class="tgb-palette" id="tgbPalette">' +
+    '<div class="tgb-pal-search-wrap">' +
     '<input class="tgb-pal-search" id="tgbPalSearch" type="text" placeholder="搜索功能卡片…" autocomplete="off">' +
+    '<button class="tgb-pal-all-btn" id="tgbPalAllBtn" title="查看全部功能卡片（大悬浮框）"><i class="bi bi-grid-3x3-gap"></i></button>' +
+    '</div>' +
     '<div id="tgbPalList"></div></div>' +
     '<div class="tgb-stage" id="tgbStage">' +
     '<div class="tgb-canvas" id="tgbCanvas">' +
@@ -488,6 +606,114 @@ function tgbTokenFieldHtml() {
     "</div>";
 }
 
+/* ---------------- Bot 连接设置内的「当前机器人全局管理员账号」 ---------------- */
+function tgbAdmParse(raw) {
+  const out = [];
+  String(raw || "").replace(/[，,；;\s]+/g, ",").split(",").forEach(function (x) {
+    x = x.trim().replace(/^@/, "");
+    if (x && out.indexOf(x) < 0) out.push(x);
+  });
+  return out;
+}
+function tgbAdmStatus(cls, text) {
+  const st = $("tgbAdmStatus");
+  if (!st) return;
+  st.className = "tgb-status" + (cls ? " " + cls : "");
+  st.textContent = text || "";
+  st.title = text || "";
+}
+function tgbAdmRender() {
+  const ui = TGB.admUI;
+  if (!ui || !$("tgbAdmChips")) return;
+  const cnt = $("tgbAdmCount");
+  if (cnt) cnt.textContent = ui.admins.length ? "已配置 " + ui.admins.length + " 人" : "未配置";
+  const uMap = Object.create(null);
+  (ui.users || []).forEach(function (u) { uMap[String(u.user_id)] = u; });
+  const chips = $("tgbAdmChips");
+  chips.innerHTML = ui.admins.length ? ui.admins.map(function (a) {
+    const uid = String(a.user_id || "");
+    const u = uMap[uid] || {};
+    const nm = a.first_name || u.first_name || a.username || u.username || "";
+    const label = uid + (nm ? " · " + nm : "");
+    return '<span class="tgb-cfg-adm-chip" title="全局管理员 ' + tgbEsc(label) + '">' +
+      '<i class="bi bi-shield-check"></i>' + tgbEsc(label) +
+      '<button type="button" class="tgb-cfg-adm-x" data-adm-uid="' + tgbEsc(uid) + '" title="移除该管理员"><i class="bi bi-x"></i></button></span>';
+  }).join("") : '<span class="tgb-cfg-adm-empty">暂无全局管理员，管理类节点将使用各自的管理员 ID 设置</span>';
+
+  const pick = $("tgbAdmPick");
+  if (pick && !pick.classList.contains("hidden")) {
+    const cur = Object.create(null);
+    ui.admins.forEach(function (a) { cur[String(a.user_id)] = 1; });
+    const cand = (ui.users || []).filter(function (u) { return !cur[String(u.user_id)]; });
+    pick.innerHTML = cand.length ? cand.slice(0, 40).map(function (u) {
+      const uid = String(u.user_id || "");
+      const nm = u.first_name || u.username || "未知用户";
+      const un = u.username ? " @" + tgbEsc(u.username) : "";
+      return '<button type="button" class="tgb-cfg-adm-opt" data-pick-uid="' + tgbEsc(uid) +
+        '" data-pick-name="' + tgbEsc(u.first_name || "") + '" data-pick-un="' + tgbEsc(u.username || "") +
+        '" title="设为当前 Bot 全局管理员"><span><b>' + tgbEsc(nm) + "</b>" + un +
+        ' <small>' + tgbEsc(uid) + '</small></span><i class="bi bi-plus-lg"></i></button>';
+    }).join("") : '<span class="tgb-cfg-adm-empty">用户列表暂无可添加的用户（Bot 收到消息后会自动记录）</span>';
+  }
+}
+function tgbAdmInit(botId) {
+  TGB.admUI = { botId: botId || "", admins: [], users: [] };
+  tgbAdmStatus("", "");
+  tgbAdmRender();
+  if (!botId) { tgbAdmStatus("", "保存 Bot 后可设置"); return; }
+  tgbApi("/api/tgbot/users?bot_id=" + encodeURIComponent(botId) + "&limit=200").then(function (res) {
+    if (!TGB.admUI || TGB.admUI.botId !== botId || !$("tgbAdmChips")) return;
+    if (!res || !res.ok) { tgbAdmStatus("err", tgbErr(res && res.error, "加载管理员列表失败")); return; }
+    TGB.admUI.admins = res.admins || [];
+    TGB.admUI.users = res.users || [];
+    tgbAdmRender();
+  });
+}
+function tgbAdmAddRaw(raw) {
+  const ui = TGB.admUI;
+  if (!ui || !ui.botId) { tgbAdmStatus("err", "请先保存 Bot"); return Promise.resolve(false); }
+  const ids = tgbAdmParse(raw).filter(function (x) { return /^-?\d+$/.test(x); });
+  const bad = tgbAdmParse(raw).filter(function (x) { return !/^-?\d+$/.test(x); });
+  if (bad.length) {
+    tgbAdmStatus("err", "管理员须为 Telegram 数字用户 ID：" + bad.join("、"));
+    return Promise.resolve(false);
+  }
+  if (!ids.length) { tgbAdmStatus("", ""); return Promise.resolve(true); }
+  tgbAdmStatus("", "添加中…");
+  const inp = $("tgbAdmInput");
+  if (inp) inp.value = "";
+  return Promise.all(ids.map(function (uid) {
+    return tgbApi("/api/tgbot/users/manage",
+      { bot_id: ui.botId, user_id: uid, op: "set_admin" }, "POST");
+  })).then(function (results) {
+    const last = results[results.length - 1] || {};
+    if (!last.ok) {
+      tgbAdmStatus("err", tgbErr(last.error, "添加管理员失败"));
+      return false;
+    }
+    ui.admins = last.admins || ui.admins;
+    tgbAdmStatus("ok", "已添加 " + ids.length + " 位全局管理员");
+    tgbAdmRender();
+    return true;
+  });
+}
+function tgbAdmRemove(uid) {
+  const ui = TGB.admUI;
+  if (!ui || !ui.botId) return;
+  tgbAdmStatus("", "移除中…");
+  tgbApi("/api/tgbot/users/manage",
+    { bot_id: ui.botId, user_id: uid, op: "remove_admin" }, "POST").then(function (res) {
+    if (!res || !res.ok) { tgbAdmStatus("err", tgbErr(res && res.error, "移除失败")); return; }
+    ui.admins = res.admins || [];
+    tgbAdmStatus("ok", "已移除管理员 " + uid);
+    tgbAdmRender();
+  });
+}
+function tgbAdmCommitPending() {
+  const inp = $("tgbAdmInput");
+  if (inp && inp.value.trim()) tgbAdmAddRaw(inp.value);
+}
+
 function tgbOpenSettings() {
   const d = TGB.draft;
   uiModal({
@@ -504,13 +730,27 @@ function tgbOpenSettings() {
       '<input id="tgbProxy" type="text" placeholder="http:// / socks5://"></div>' +
       '<div class="tgb-cfg-row"><label for="tgbAvatar">Bot 头像链接（可选）</label>' +
       '<input id="tgbAvatar" type="text" placeholder="留空则自动获取 Telegram 真实头像"></div>' +
+      '<div class="tgb-cfg-adm">' +
+      '<div class="tgb-cfg-row"><label for="tgbAdmInput"><i class="bi bi-shield-check"></i> 当前机器人全局管理员账号' +
+      '<span class="tgb-cfg-adm-count" id="tgbAdmCount"></span></label>' +
+      '<div class="tgb-cfg-adm-input">' +
+      '<input id="tgbAdmInput" type="text" placeholder="输入 Telegram 数字用户 ID，多个用逗号 / 空格分隔">' +
+      '<button type="button" class="tgb-btn" id="tgbAdmAddBtn" title="添加输入的管理员"><i class="bi bi-plus-lg"></i> 添加</button>' +
+      "</div></div>" +
+      '<div class="tgb-cfg-adm-bar">' +
+      '<button type="button" class="tgb-btn" id="tgbAdmPickBtn" title="从该 Bot 的用户列表勾选"><i class="bi bi-people"></i> 从用户列表选择</button>' +
+      '<span class="tgb-status" id="tgbAdmStatus"></span></div>' +
+      '<div class="tgb-cfg-adm-chips" id="tgbAdmChips"></div>' +
+      '<div class="tgb-cfg-adm-pick hidden" id="tgbAdmPick"></div>' +
+      '<div class="tgb-cfg-adm-tip">全局管理员对该 Bot 的所有管理类操作（群设置、成员管理、仅管理员命令、视频 / 频道管理等）始终放行，无需在每个节点重复填写管理员 ID。用户 ID 可在「用户列表」中查看，或让成员私聊 Bot 发送 <code>/setadmin 你的ID</code> 添加。</div>' +
+      "</div>" +
       '<div class="tgb-cfg-foot">' +
       '<button class="tgb-btn" id="tgbVerify" title="调用 getMe 验证 Token"><i class="bi bi-patch-check"></i> 验证 Token</button>' +
       '<span class="tgb-status" id="tgbCfgStatus"></span></div>' +
       '<div class="tgb-cfg-err" id="tgbCfgErr" style="display:none"></div>' +
       '<div class="tgb-cfg-tip">API 地址须为 Telegram Bot API 入口（默认 https://api.telegram.org，或自建反代），不要填本系统网站地址；需科学上网时把本地代理填到「代理」栏。头像链接留空时会自动拉取 Telegram 上该 Bot 的真实头像。Token 加密落库，留空或掩码表示不修改。</div>' +
       "</div>",
-  });
+  }).then(function () { tgbAdmCommitPending(); });
   const set = function (id, val) { const e = $(id); if (e) e.value = val || ""; };
   if (d) {
     set("tgbToken", d.token);
@@ -525,6 +765,43 @@ function tgbOpenSettings() {
     cfgSt.title = topSt.textContent || "";
   }
   if (TGB.lastVerifyErr) tgbCfgErrSet("验证失败（完整信息）：" + TGB.lastVerifyErr);
+  /* 管理员区块事件 */
+  tgbAdmInit(d && d.id);
+  const admInp = $("tgbAdmInput"), admAdd = $("tgbAdmAddBtn"), admPick = $("tgbAdmPickBtn");
+  if (admInp) admInp.addEventListener("keydown", function (e) {
+    if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); tgbAdmAddRaw(admInp.value); }
+  });
+  if (admAdd) admAdd.addEventListener("click", function () { tgbAdmAddRaw(admInp ? admInp.value : ""); });
+  if (admPick) admPick.addEventListener("click", function () {
+    const box = $("tgbAdmPick");
+    if (!box) return;
+    const willShow = box.classList.contains("hidden");
+    box.classList.toggle("hidden", !willShow);
+    admPick.classList.toggle("tab-active", willShow);
+    if (willShow) tgbAdmRender();
+  });
+  const chipsBox = $("tgbAdmChips");
+  if (chipsBox) chipsBox.addEventListener("click", function (e) {
+    const btn = e.target && e.target.closest ? e.target.closest("[data-adm-uid]") : null;
+    if (btn) tgbAdmRemove(btn.getAttribute("data-adm-uid"));
+  });
+  const pickBox = $("tgbAdmPick");
+  if (pickBox) pickBox.addEventListener("click", function (e) {
+    const btn = e.target && e.target.closest ? e.target.closest("[data-pick-uid]") : null;
+    if (!btn) return;
+    const uid = btn.getAttribute("data-pick-uid");
+    const ui = TGB.admUI;
+    if (!ui || !ui.botId) return;
+    tgbApi("/api/tgbot/users/manage",
+      { bot_id: ui.botId, user_id: uid, op: "set_admin",
+        first_name: btn.getAttribute("data-pick-name") || "",
+        username: btn.getAttribute("data-pick-un") || "" }, "POST").then(function (res) {
+      if (!res || !res.ok) { tgbAdmStatus("err", tgbErr(res && res.error, "添加失败")); return; }
+      ui.admins = res.admins || [];
+      tgbAdmStatus("ok", "已设为全局管理员：" + uid);
+      tgbAdmRender();
+    });
+  });
   setTimeout(function () { const t = $("tgbToken"); if (t) t.focus(); }, 0);
 }
 
@@ -638,12 +915,13 @@ function tgbSelectBot(id, keepUndo) {
   if (bot) {
     TGB.draft = {
       id: bot.id, name: bot.name, bot_type: bot.bot_type, token: bot.token || "",
+      has_token: !!bot.has_token,
       api_base: bot.api_base || "https://api.telegram.org", proxy: bot.proxy || "",
       avatar: bot.avatar || "", enabled: !!bot.enabled,
       graph: JSON.parse(JSON.stringify(bot.graph || { nodes: [], edges: [] })),
     };
   } else {
-    TGB.draft = { id: "", name: "", bot_type: "flow", token: "",
+    TGB.draft = { id: "", name: "", bot_type: "flow", token: "", has_token: false,
       api_base: "https://api.telegram.org", proxy: "", enabled: false,
       graph: { nodes: [], edges: [] } };
   }
@@ -695,7 +973,7 @@ function tgbRenderPalette() {
         (String(n.name || "") + " " + String(n.desc || "") + " " + String(n.type || "")).toLowerCase().indexOf(kw) >= 0);
     });
     if (!items.length) return "";
-    return '<div class="tgb-pal-title">' + g[1] + "（" + items.length + "）</div>" + items.map(function (n) {
+      return '<div class="tgb-pal-title">' + g[1] + "（" + items.length + "）</div>" + items.map(function (n) {
       return '<div class="tgb-pal-item" data-type="' + tgbEsc(n.type) +
         '" title="' + tgbEsc(n.desc) + " · 拖到画布或直接单击添加" +
         '" style="--tgb-color:' + tgbEsc(n.color) + '">' +
@@ -704,6 +982,133 @@ function tgbRenderPalette() {
         tgbEsc(n.desc) + "</small></span></div>";
     }).join("");
   }).join("");
+}
+
+/* ---------------- 全部功能卡片大悬浮框（搜索栏右侧图标按钮打开） ---------------- */
+const TGB_CAT_GROUPS = [["", "全部"], ["trigger", "触发器"], ["logic", "逻辑控制"], ["action", "动作节点"]];
+function tgbCatalogBox() {
+  let el = $("tgbCatalogFloat");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "tgbCatalogFloat";
+    el.className = "tgb-node-float tgb-catalog-float";
+    el.style.display = "none";
+    (document.body || document.documentElement).appendChild(el);
+    let dragging = null;
+    el.addEventListener("mousedown", function (e) {
+      const it = e.target.closest(".tgb-cat-item");
+      if (it && e.button === 0) {
+        e.preventDefault();
+        TGB.palDrag = { type: it.dataset.type, sx: e.clientX, sy: e.clientY, started: false, fromCatalog: true };
+        return;
+      }
+      if (!e.target.closest("#tgbCatHd") || e.target.closest("button") || e.target.closest("input")) return;
+      const r = el.getBoundingClientRect();
+      dragging = { dx: e.clientX - r.left, dy: e.clientY - r.top };
+      e.preventDefault();
+    });
+    document.addEventListener("mousemove", function (e) {
+      if (!dragging) return;
+      el.style.left = Math.max(0, Math.min(e.clientX - dragging.dx, window.innerWidth - 120)) + "px";
+      el.style.top = Math.max(0, Math.min(e.clientY - dragging.dy, window.innerHeight - 40)) + "px";
+    });
+    document.addEventListener("mouseup", function () {
+      if (!dragging) return;
+      dragging = null;
+      const r = el.getBoundingClientRect();
+      TGB.catalogPos = { left: Math.round(r.left), top: Math.round(r.top) };
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && TGB.catalogOpen && !TGB.kbViz) {
+        e.preventDefault(); tgbCatalogClose();
+      }
+    });
+    el.addEventListener("click", function (e) {
+      if (e.target.closest("#tgbCatClose") || e.target.closest("#tgbCatDone")) { tgbCatalogClose(); return; }
+      const tab = e.target.closest(".tgb-cat-tab");
+      if (tab) { TGB.catGroup = tab.dataset.g || ""; tgbCatalogRender(); return; }
+    });
+    el.addEventListener("input", function (e) {
+      if (e.target.id === "tgbCatSearch") { TGB.catKeyword = e.target.value || ""; tgbCatalogRender(); }
+    });
+  }
+  return el;
+}
+function tgbCatalogOpen() {
+  const el = tgbCatalogBox();
+  const all = (TGB.meta && TGB.meta.nodes) || [];
+  el.innerHTML =
+    '<div class="tgb-nf-hd" id="tgbCatHd">' +
+      '<span class="tgb-nf-ico" style="background:rgba(82,182,255,.18);color:#52b6ff"><i class="bi bi-grid-3x3-gap"></i></span>' +
+      '<div class="tgb-nf-hd-tx"><span class="tgb-nf-title">全部功能卡片</span>' +
+        '<span class="tgb-nf-sub">共 ' + all.length + ' 张卡片 · 单击或拖入画布即可添加</span></div>' +
+      '<span class="tgb-nf-tip"><i class="bi bi-arrows-move"></i> 拖动移动 · 右下角缩放</span>' +
+      '<button class="tgb-nf-x" id="tgbCatClose" title="关闭"><i class="bi bi-x-lg"></i></button>' +
+    '</div>' +
+    '<div class="tgb-cat-tools">' +
+      '<div class="tgb-cat-tabs">' + TGB_CAT_GROUPS.map(function (g) {
+        return '<button class="tgb-cat-tab' + ((TGB.catGroup || "") === g[0] ? " active" : "") + '" data-g="' + g[0] + '">' + g[1] + '</button>';
+      }).join("") + '</div>' +
+      '<input class="tgb-cat-search" id="tgbCatSearch" type="text" placeholder="搜索卡片名称 / 说明 / 类型…"' +
+        ' value="' + tgbEsc(TGB.catKeyword || "") + '" autocomplete="off">' +
+      '<span class="tgb-cat-count" id="tgbCatCount"></span>' +
+    '</div>' +
+    '<div class="tgb-cat-body scroll-thin" id="tgbCatBody"></div>' +
+    '<div class="tgb-nf-foot"><span class="tgb-nf-desc">按 Esc 关闭 · 支持单击快速添加与鼠标拖拽定位</span>' +
+      '<button class="tgb-btn primary" id="tgbCatDone"><i class="bi bi-check-lg"></i> 完成</button></div>';
+  el.style.display = "flex";
+  if (TGB.catalogPos) {
+    el.style.left = Math.max(0, Math.min(TGB.catalogPos.left, window.innerWidth - 120)) + "px";
+    el.style.top = Math.max(0, Math.min(TGB.catalogPos.top, window.innerHeight - 40)) + "px";
+  } else {
+    const w = Math.min(1040, window.innerWidth - 60), h = Math.min(680, window.innerHeight - 60);
+    el.style.width = w + "px";
+    el.style.height = h + "px";
+    el.style.left = Math.max(16, Math.round((window.innerWidth - w) / 2)) + "px";
+    el.style.top = Math.max(16, Math.round((window.innerHeight - h) / 2)) + "px";
+    TGB.catalogPos = { left: parseInt(el.style.left, 10), top: parseInt(el.style.top, 10) };
+  }
+  TGB.catalogOpen = true;
+  tgbCatalogRender();
+}
+function tgbCatalogClose() {
+  const el = $("tgbCatalogFloat");
+  if (el) el.style.display = "none";
+  TGB.catalogOpen = false;
+}
+function tgbCatalogRender() {
+  const body = $("tgbCatBody");
+  if (!body) return;
+  const kw = (TGB.catKeyword || "").trim().toLowerCase();
+  const grp = TGB.catGroup || "";
+  const box = $("tgbCatalogFloat");
+  if (box) box.querySelectorAll(".tgb-cat-tab").forEach(function (b) {
+    b.classList.toggle("active", (b.dataset.g || "") === grp);
+  });
+  const groups = [["trigger", "触发器"], ["logic", "逻辑控制"], ["action", "动作节点"]];
+  const all = (TGB.meta && TGB.meta.nodes) || [];
+  let shown = 0;
+  body.innerHTML = groups.map(function (g) {
+    if (grp && grp !== g[0]) return "";
+    const items = all.filter(function (n) {
+      return n.group === g[0] && (!kw ||
+        (String(n.name || "") + " " + String(n.desc || "") + " " + String(n.type || "")).toLowerCase().indexOf(kw) >= 0);
+    });
+    if (!items.length) return "";
+    shown += items.length;
+    return '<div class="tgb-cat-group"><div class="tgb-cat-group-hd"><i class="bi bi-grid-1x2"></i> ' + g[1] +
+      '<span>' + items.length + ' 张</span></div><div class="tgb-cat-grid">' + items.map(function (n) {
+      return '<div class="tgb-cat-item" data-type="' + tgbEsc(n.type) + '"' +
+        ' title="单击或拖入画布添加：' + tgbEsc(n.name) + '"' +
+        ' style="--tgb-color:' + tgbEsc(n.color) + '">' +
+        '<span class="tgb-cat-ic"><i class="bi ' + tgbEsc(n.icon) + '"></i></span>' +
+        '<span class="tgb-cat-tx"><b>' + tgbEsc(n.name) + '</b><small>' + tgbEsc(n.desc) + '</small>' +
+        '<code>' + tgbEsc(n.type) + '</code></span>' +
+        '<span class="tgb-cat-add"><i class="bi bi-plus-lg"></i></span></div>';
+    }).join("") + '</div></div>';
+  }).join("") || '<div class="tgb-cat-empty"><i class="bi bi-search"></i> 没有匹配的卡片</div>';
+  const cnt = $("tgbCatCount");
+  if (cnt) cnt.textContent = "显示 " + shown + " / " + all.length + " 张";
 }
 function tgbRenderApp() {
   const d = TGB.draft;
@@ -989,13 +1394,19 @@ function tgbDrawWiresOnly() {
     const p = from[e.branch || "out"] || from.out;
     if (!p) return "";
     const sel = TGB.selectedEdge === e.id;
+    const hasData = !!String(e.data || "").trim();
     const cls = "tgb-wire" + (e.branch === "yes" ? " yes" : e.branch === "no" ? " no" : "") +
-      (sel ? " sel" : "");
+      (hasData ? " has-data" : "") + (sel ? " sel" : "");
     const d = tgbWireD(p, to.in);
     const mx = ((p.x + to.in.x) / 2).toFixed(1), my = ((p.y + to.in.y) / 2).toFixed(1);
+    const by = (Number(my) - 15).toFixed(1);
     return '<g class="tgb-edge' + (sel ? " sel" : "") + '" data-edge="' + tgbEsc(e.id) + '">' +
       '<path class="' + cls + '" d="' + d + '"></path>' +
       '<path class="tgb-wire-hit" data-edge="' + tgbEsc(e.id) + '" d="' + d + '"></path>' +
+      (hasData ? '<g class="tgb-wire-data" title="此连线带自定义数据，点击编辑">' +
+        '<circle class="tgb-wire-data-bg" cx="' + mx + '" cy="' + by + '" r="9"></circle>' +
+        '<text class="tgb-wire-data-tx" x="' + mx + '" y="' + (Number(by) + 3.8).toFixed(1) +
+        '" text-anchor="middle">⇢</text></g>' : "") +
       '<g class="tgb-wire-del" data-del-edge="' + tgbEsc(e.id) + '" title="删除连线">' +
       '<circle class="tgb-del-bg" cx="' + mx + '" cy="' + my + '" r="9"></circle>' +
       '<path class="tgb-del-x" d="M ' + (Number(mx) - 3) + " " + (Number(my) - 3) +
@@ -2020,6 +2431,176 @@ function tgbNfVarBarHtml(active) {
   }
   return '<div class="tgb-nfp-varbar"><i class="bi bi-braces"></i> 点击 {{变量}} 切换 · 实时效果同步</div>';
 }
+/* ---------------- 抽奖卡片：前端预览 / 模拟窗口重抽（与后端算法一致） ---------------- */
+const TGB_LOTTERY_JOIN_TIPS = {
+  "点击按钮参与": "活动公告附带「我要参与」内联按钮，群成员点击按钮即报名（推荐）。",
+  "发送关键词参与": "<b>群抽奖</b>：全员发送指定关键词即自动报名，支持「包含 / 精确 / 开头 / 正则」匹配。",
+  "按钮+关键词": "点击参与按钮<b>或</b>发送参与关键词都可报名，覆盖更多参与习惯。",
+  "群消息计数参与": "自动统计群成员在本群的消息条数，<b>发言满指定条数</b>即自动获得抽奖资格。",
+  "按名单参与": "用下方「参与者名单」作为初始报名名单（支持权重写法），开奖时从中抽取。"
+};
+const TGB_LOTTERY_TRIGGER_TIPS = {
+  "满足人数开奖": "报名人数达到「开奖参与人数」时<b>自动开奖</b>并公布结果。",
+  "指定时间开奖": "到达「开奖时间」后<b>自动开奖</b>，支持相对时间（+30分钟 / 2小时）与绝对时间（2026-12-31 20:00）。",
+  "时间或人数先到": "人数达标或到点<b>任一条件先满足即开奖</b>，适合人气与时长双控。",
+  "手动开奖": "由管理员点击活动公告上的「立即开奖」按钮开奖（可限制仅管理员可点）。"
+};
+const TGB_LOTTERY_TIPS = {
+  "随机抽取": "从参与者名单中<b>不重复</b>随机抽取指定人数，每人最多中一次（最适合群内抽奖）。",
+  "可重复抽取": "每个中奖名额都独立随机抽取，<b>同一人可能多次中奖</b>，适合「幸运号码轮抽」等场景。",
+  "权重抽取": "按权重高低决定中奖概率，写的权重越大越容易中签（<b>不放回</b>）。参与者写 <code>名字:权重</code>，如 <code>张三:5</code>、<code>李四:1</code>；未写权重默认 1，权重 0 不会中奖。",
+  "顺序轮流": "按名单顺序依次中奖，并自动记住进度，<b>下次触发接着往下轮</b>（适合值班 / 排队 / 轮流点名）。真实运行时进度保存在本 Bot 独立数据中。",
+  "全员中奖": "所有参与者全部中奖，可配合「打乱中奖顺序」随机排位（适合分组 / 排座）。",
+  "随机数字": "在「数字范围」内随机抽取不重复的号码，中奖名单填不填都可以（适合群内抢楼层 / 猜数字）。"
+};
+function tgbLotteryParse(raw, weighted) {
+  const items = [];
+  String(raw || "").replace(/\r/g, "").split(/[\n,，、;；|]+/).forEach(function (seg) {
+    let s = seg.trim();
+    if (!s) return;
+    let w = 1;
+    if (weighted) {
+      const m = /^(.+?)\s*[:：=]\s*([0-9]+(?:\.[0-9]+)?)\s*$/.exec(s);
+      if (m) { s = m[1].trim(); w = Math.max(0, parseFloat(m[2]) || 0); }
+    }
+    if (s) items.push({ name: s.slice(0, 120), w: w });
+  });
+  return items;
+}
+function tgbLotteryDraw(p, cursor) {
+  p = p || {};
+  const mode = TGB_LOTTERY_TIPS[p.mode] ? p.mode : "随机抽取";
+  const count = Math.max(1, Math.min(parseInt(p.count, 10) || 1, 100));
+  const shuffle = p.shuffle === "是";
+  let lo = 1, hi = 100;
+  const mr = /^\s*(-?\d+)\s*[-~—至]\s*(-?\d+)\s*$/.exec(String(p.range || "1-100").trim());
+  if (mr) { lo = parseInt(mr[1], 10); hi = parseInt(mr[2], 10); if (lo > hi) { const t = lo; lo = hi; hi = t; } }
+  if (hi - lo > 100000) hi = lo + 100000;
+  // 预览 / 模拟时对未解析的 {{变量}} 用示例名单占位，便于直观看到效果
+  const raw = String(p.participants || "").replace(/\{\{[^}]+\}\}/g, "张三\n李四\n王五\n赵六");
+  const entries = tgbLotteryParse(raw, mode === "权重抽取");
+  const names = entries.map(function (x) { return x.name; });
+  let winners = [], total = names.length, nextCursor = cursor || 0;
+  const rnd = function (n) { return Math.floor(Math.random() * n); };
+  const fisher = function (a, k) {
+    for (let i = 0; i < Math.min(k, a.length); i++) {
+      const j = i + rnd(a.length - i), t = a[i]; a[i] = a[j]; a[j] = t;
+    }
+    return a.slice(0, Math.min(k, a.length));
+  };
+  if (mode === "随机数字") {
+    const span = Math.max(0, hi - lo + 1);
+    const pool = [];
+    for (let i = 0; i < span; i++) pool.push(lo + i);
+    winners = fisher(pool, count).map(String);
+    total = span;
+  } else if (names.length) {
+    total = names.length;
+    if (mode === "可重复抽取") {
+      for (let i = 0; i < count; i++) winners.push(names[rnd(total)]);
+    } else if (mode === "权重抽取") {
+      const pool = entries.filter(function (x) { return x.w > 0; }).slice();
+      while (pool.length && winners.length < count) {
+        const tw = pool.reduce(function (a, b) { return a + b.w; }, 0);
+        let r = Math.random() * tw, pick = pool.length - 1, acc = 0;
+        for (let i = 0; i < pool.length; i++) { acc += pool[i].w; if (r < acc) { pick = i; break; } }
+        winners.push(pool[pick].name); pool.splice(pick, 1);
+      }
+    } else if (mode === "顺序轮流") {
+      const start = ((cursor || 0) % total + total) % total;
+      const n = Math.min(count, total);
+      for (let i = 0; i < n; i++) winners.push(names[(start + i) % total]);
+      nextCursor = (start + n) % total;
+    } else if (mode === "全员中奖") {
+      winners = names.slice();
+    } else {
+      winners = fisher(names.slice(), count);
+    }
+    if (shuffle) {
+      for (let i = winners.length - 1; i > 0; i--) {
+        const j = rnd(i + 1), t = winners[i]; winners[i] = winners[j]; winners[j] = t;
+      }
+    }
+  }
+  return { mode: mode, title: p.title || "🎉 抽奖结果", winners: winners, total: total,
+           lo: lo, hi: hi, count: count, entries: names, nextCursor: nextCursor,
+           shuffle: shuffle, ok: winners.length > 0 };
+}
+function tgbNfLotteryCampaignHtml(p, active, cls) {
+  const title = tgbNfRenderMarkup(p.title || "🎉 抽奖活动", active);
+  const desc = tgbNfRenderMarkup(p.desc || "", active);
+  const jm = p.join_mode || "点击按钮参与";
+  const dt = p.draw_trigger || "满足人数开奖";
+  let joinTxt = "点击下方「" + (p.join_btn || "🎉 我要参与") + "」报名";
+  if (jm === "发送关键词参与") joinTxt = "发送「" + (p.keyword || "我要抽奖") + "」报名";
+  else if (jm === "按钮+关键词") joinTxt = "点「" + (p.join_btn || "🎉 我要参与") + "」或发送「" + (p.keyword || "我要抽奖") + "」报名";
+  else if (jm === "群消息计数参与") joinTxt = "群内发言满 " + (p.min_messages || 10) + " 条自动获得资格";
+  else if (jm === "按名单参与") joinTxt = "按预设名单参与";
+  let drawTxt = "满 " + (p.target_count || 10) + " 人自动开奖";
+  if (dt === "指定时间开奖") drawTxt = (p.draw_time || "+30分钟") + " 自动开奖";
+  else if (dt === "时间或人数先到") drawTxt = "满 " + (p.target_count || 10) + " 人或 " + (p.draw_time || "+30分钟") + " 先到即开奖";
+  else if (dt === "手动开奖") drawTxt = "管理员点「" + (p.draw_btn || "🏁 立即开奖") + "」开奖";
+  const adminOnly = String(p.admin_only_draw || "是") === "是";
+  const rows = [];
+  if (jm === "点击按钮参与" || jm === "按钮+关键词") rows.push([p.join_btn || "🎉 我要参与"]);
+  if (!adminOnly) rows.push([p.draw_btn || "🏁 立即开奖", "📋 查看进度"]);
+  const kb = rows.length
+    ? '<div class="tgb-nfp-lot-kb">' + rows.map(function (r) {
+        return '<div class="tgb-nfp-lot-kb-row">' + r.map(function (b) {
+          return '<span class="tgb-nfp-lot-kb-btn">' + tgbEsc(b) + "</span>";
+        }).join("") + "</div>";
+      }).join("") + "</div>"
+    : "";
+  const adminNote = adminOnly
+    ? '<div class="tgb-nfp-lot-adminnote"><i class="bi bi-shield-lock"></i> 「' +
+      tgbEsc(p.draw_btn || "🏁 立即开奖") + '」「📋 查看进度」仅管理员可见（单独私聊管理卡），普通用户公告不显示</div>'
+    : "";
+  return '<div class="tgb-nfp-card tgb-nfp-lot tgb-nfp-lot-camp">' +
+    '<div class="tgb-nfp-card-hd"><i class="bi bi-gift" style="color:' + cls +
+    '"></i> ' + title + ' <span class="tgb-nfp-lot-badge">发起抽奖</span></div>' +
+    (desc ? '<div class="tgb-nfp-lot-desc">' + desc + "</div>" : "") +
+    '<div class="tgb-nfp-lot-meta">📌 ' + tgbEsc(joinTxt) + "</div>" +
+    '<div class="tgb-nfp-lot-meta">⏰ ' + tgbEsc(drawTxt) + "</div>" +
+    '<div class="tgb-nfp-lot-meta">🎁 抽取 ' + tgbEsc(p.count || "1") + " 位中奖者（从报名名单中抽取）</div>" +
+    '<div class="tgb-nfp-lot-label">👥 当前报名：0 人</div>' + kb + adminNote +
+    '<div class="tgb-nfp-lot-vars">报名与开奖由本卡片自动接管 · 模拟窗口可直接点按钮测试</div></div>';
+}
+/* 「抽奖设置」卡片：实时效果展示 TG 里出现的交互式设置主菜单 */
+function tgbNfLotterySetupHtml(p, active, cls) {
+  const title = tgbNfRenderMarkup(p.title || "🎉 群抽奖活动", active);
+  const jm = p.join_mode || "点击按钮参与";
+  const dt = p.draw_trigger || "满足人数开奖";
+  let joinTxt = "点击下方「" + (p.join_btn || "🎉 我要参与") + "」报名";
+  if (jm === "发送关键词参与") joinTxt = "发送「" + (p.keyword || "我要抽奖") + "」报名";
+  else if (jm === "按钮+关键词") joinTxt = "点按钮或发送「" + (p.keyword || "我要抽奖") + "」报名";
+  else if (jm === "群消息计数参与") joinTxt = "群内发言满 " + (p.min_messages || 10) + " 条自动获得资格";
+  else if (jm === "按名单参与") joinTxt = "按预设名单参与";
+  let drawTxt = "满 " + (p.target_count || 10) + " 人自动开奖";
+  if (dt === "指定时间开奖") drawTxt = (p.draw_time || "+30分钟") + " 自动开奖";
+  else if (dt === "时间或人数先到") drawTxt = "满 " + (p.target_count || 10) + " 人或 " + (p.draw_time || "+30分钟") + " 先到即开奖";
+  else if (dt === "手动开奖") drawTxt = "管理员手动开奖";
+  const adminSetup = String(p.admin_only_setup || "是") === "是";
+  const kbRows = [
+    ["👥 参与方式：" + jm, "⏰ 开奖条件：" + dt],
+    ["🎁 中奖名额：" + (p.count || "1"), "⚙️ 更多设置"],
+    ["✅ 立即发起抽奖", "❌ 取消"],
+  ];
+  const kb = '<div class="tgb-nfp-lot-kb">' + kbRows.map(function (r) {
+    return '<div class="tgb-nfp-lot-kb-row">' + r.map(function (b) {
+      return '<span class="tgb-nfp-lot-kb-btn">' + tgbEsc(b) + "</span>";
+    }).join("") + "</div>";
+  }).join("") + "</div>";
+  return '<div class="tgb-nfp-card tgb-nfp-lot tgb-nfp-lot-setup">' +
+    '<div class="tgb-nfp-card-hd"><i class="bi bi-sliders2" style="color:' + cls +
+    '"></i> ⚙️ 抽奖设置 <span class="tgb-nfp-lot-badge">TG 内交互</span></div>' +
+    '<div class="tgb-nfp-lot-meta">📌 ' + tgbEsc(joinTxt) + "</div>" +
+    '<div class="tgb-nfp-lot-meta">⏰ ' + tgbEsc(drawTxt) + "</div>" +
+    '<div class="tgb-nfp-lot-meta">🎁 抽取 ' + tgbEsc(p.count || "1") + ' 位中奖者</div>' +
+    '<div class="tgb-nfp-lot-meta">🔐 仅管理员开奖：' + (String(p.admin_only_draw || "是") === "是" ? "是" : "否") + "</div>" +
+    kb +
+    '<div class="tgb-nfp-lot-adminnote"><i class="bi bi-info-circle"></i> 用户在 Telegram 里点按钮 / 发消息自定义条件，点「✅ 立即发起抽奖」即创建活动' +
+    (adminSetup ? " · 仅管理员可设置" : "") + "</div></div>";
+}
 function tgbNfPreviewHtml(n) {
   const spec = tgbNodeSpec(n.type);
   const p = n.params || {};
@@ -2062,6 +2643,31 @@ function tgbNfPreviewHtml(n) {
       '<div class="tgb-nfp-poll-opts">' + (opts.length ? opts.map(function (o) {
         return '<div class="tgb-nfp-poll-opt"><i class="bi bi-circle"></i>' + tgbNfRenderMarkup(o, active) + "</div>";
       }).join("") : '<div class="tgb-nfp-empty">未配置选项</div>') + "</div></div>";
+  } else if (t === "action.lottery_setup") {
+    body = tgbNfLotterySetupHtml(p, active, cls);
+  } else if (t === "action.lottery") {
+    if (p.flow === "发起抽奖") {
+      body = tgbNfLotteryCampaignHtml(p, active, cls);
+    } else {
+    const r = tgbLotteryDraw(p, 0);
+    const isNum = r.mode === "随机数字";
+    const sv = String(p.save_as || "lottery").trim() || "lottery";
+    const wins = r.winners.length
+      ? r.winners.map(function (w) {
+          return '<span class="tgb-nfp-lot-win">' + tgbNfRenderMarkup(w, active) + "</span>";
+        }).join("")
+      : '<span class="tgb-nfp-ph">' + (isNum ? "（数字范围无效）" : "（参与者名单为空）") + "</span>";
+    body = '<div class="tgb-nfp-card tgb-nfp-lot"><div class="tgb-nfp-card-hd"><i class="bi bi-gift" style="color:' + cls +
+      '"></i> ' + tgbNfRenderMarkup(r.title, active) + " · " + tgbEsc(r.mode) + "</div>" +
+      '<div class="tgb-nfp-lot-meta">' + (isNum
+        ? "范围 " + r.lo + "-" + r.hi + " · 抽取 " + r.winners.length + " 个"
+        : "参与 " + r.total + " 人 · 抽取 " + r.winners.length + " 位" +
+          (r.mode === "权重抽取" ? "（按权重）" : "")) + "</div>" +
+      '<div class="tgb-nfp-lot-label">' + (isNum ? "🔢 中奖号码" : "🏆 中奖名单") + "</div>" +
+      '<div class="tgb-nfp-lot-wins">' + wins + "</div>" +
+      '<div class="tgb-nfp-lot-vars">结果存入 <code>{{vars.' + tgbEsc(sv) +
+      '}}</code> · <code>{{vars.' + tgbEsc(sv) + '.winner}}</code></div></div>';
+    }
   } else if (t === "action.location") {
     body = '<div class="tgb-nfp-card"><div class="tgb-nfp-card-hd"><i class="bi bi-geo-alt" style="color:' + cls +
       '"></i> 位置预览</div><div class="tgb-nfp-loc"><i class="bi bi-geo-alt-fill"></i><div>' +
@@ -2072,6 +2678,29 @@ function tgbNfPreviewHtml(n) {
       '"></i> 联系人预览</div><div class="tgb-nfp-contact"><i class="bi bi-person-circle"></i><div>' +
       "<b>" + tgbNfRenderMarkup(p.first_name || "联系人", active) + "</b><span>" +
       tgbNfRenderMarkup(p.phone_number || "", active) + "</span></div></div></div>";
+  } else if (t === "action.group_settings") {
+    const act = p.action || "修改群名称";
+    const icon = (act === "全员禁言" || act === "解除全员禁言") ? "bi-volume-mute" :
+      act === "生成邀请链接" ? "bi-link-45deg" :
+      act === "管理员列表" ? "bi-people" :
+      act === "修改群简介" ? "bi-card-text" :
+      act === "设置管理员头衔" ? "bi-patch-check" : "bi-gear";
+    const val = tgbNfRenderMarkup(p.value || "", active);
+    let detail = "";
+    if (act === "修改群名称" || act === "修改群简介" || act === "设置管理员头衔") {
+      detail = '<div class="tgb-nfp-cap">' + (val || '<span class="tgb-nfp-ph">（在「名称 / 简介 / 头衔」中填写内容）</span>') + "</div>";
+    } else if (act === "生成邀请链接") {
+      detail = '<div class="tgb-nfp-cap">🔗 https://t.me/+<b>示例邀请链接</b>（真实运行时生成）</div>';
+    } else if (act === "管理员列表") {
+      detail = '<div class="tgb-nfp-cap">👑 群主 · 管理员 …（真实运行时读取）</div>';
+    } else {
+      detail = '<div class="tgb-nfp-cap">' + (act === "全员禁言" ? "🔇 全员将无法发送消息" : "🔊 恢复全员发言权限") + "</div>";
+    }
+    const target = p.user_id ? '<div class="tgb-nfp-cap" style="opacity:.75">目标用户：' + tgbEsc(p.user_id) + "</div>" : "";
+    body = '<div class="tgb-nfp-card"><div class="tgb-nfp-card-hd"><i class="bi ' + icon +
+      '" style="color:' + cls + '"></i> 群设置 · ' + tgbEsc(act) + "</div>" +
+      (p.chat_id ? '<div class="tgb-nfp-cap" style="opacity:.75">群 ID：' + tgbEsc(p.chat_id) + "</div>" : "") +
+      detail + target + "</div>";
   } else if (t === "action.chataction") {
     body = '<div class="tgb-nfp-typing"><i class="bi bi-three-dots"></i> 对方正在输入 · ' +
       tgbEsc(p.action || "typing") + "</div>";
@@ -2742,6 +3371,46 @@ function tgbCbGuideBind(root) {
 }
 
 /* 节点表单主体：右侧属性面板与大悬浮编辑框共用，scope 区分内部 id 防止冲突 */
+function tgbWhenMatch(when, p) {
+  if (!when || !when.length) return true;
+  return when.some(function (branch) {
+    return Object.keys(branch).every(function (k) {
+      const vals = branch[k];
+      return (Array.isArray(vals) ? vals : [vals]).indexOf(String(p[k] == null ? "" : p[k])) >= 0;
+    });
+  });
+}
+function tgbBindCondFields(root) {
+  if (!root) return;
+  const refresh = function () {
+    // 发起抽奖是从报名者名单中抽奖，「随机数字」是无名单摇号，仅即时开奖可用；
+    // 禁用该选项并把历史误选值纠正为「随机抽取」，避免 0 人也开出随机号码。
+    const flowSel = root.querySelector('select[data-k="flow"]');
+    const modeSel = root.querySelector('select[data-k="mode"]');
+    if (flowSel && modeSel) {
+      const camp = flowSel.value === "发起抽奖";
+      Array.prototype.forEach.call(modeSel.options, function (opt) {
+        if (opt.value === "随机数字") opt.disabled = camp;
+      });
+      if (camp && modeSel.value === "随机数字") {
+        modeSel.value = "随机抽取";
+        modeSel.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    }
+    const cur = {};
+    root.querySelectorAll("[data-k]").forEach(function (el) { cur[el.dataset.k] = el.value; });
+    root.querySelectorAll(".tgb-field-cond").forEach(function (box) {
+      let when;
+      try { when = JSON.parse(box.dataset.when || "[]"); } catch (_) { when = []; }
+      box.style.display = tgbWhenMatch(when, cur) ? "" : "none";
+    });
+  };
+  root.querySelectorAll("[data-k]").forEach(function (el) {
+    el.addEventListener("change", refresh);
+    if (el.tagName !== "SELECT") el.addEventListener("input", refresh);
+  });
+  refresh();
+}
 function tgbNodeFormHtml(n, scope) {
   const d = TGB.draft || { graph: { nodes: [] } };
   const spec = tgbNodeSpec(n.type);
@@ -2782,8 +3451,11 @@ function tgbNodeFormHtml(n, scope) {
       ? '<button type="button" class="tgb-kbv-open" data-kbv-open="1" title="可视化选择 / 设置按钮">' +
         '<i class="bi bi-grid-3x3-gap"></i> 可视化选择</button>'
       : "";
-    return '<div class="tgb-field"><label' + (vizBtn ? ' class="tgb-field-has-viz"' : "") + ">" +
+    const html = '<div class="tgb-field"><label' + (vizBtn ? ' class="tgb-field-has-viz"' : "") + ">" +
       tgbEsc(f.label) + vizBtn + "</label>" + ctl + "</div>";
+    if (!f.when) return html;
+    return '<div class="tgb-field-cond" data-when="' + tgbEsc(JSON.stringify(f.when)) + '"' +
+      (tgbWhenMatch(f.when, p) ? "" : ' style="display:none"') + ">" + html + "</div>";
   }).join("");
   const kbPrev = (n.type === "action.reply" || n.type === "action.keyboard")
     ? '<div class="tgb-field"><label>按钮预览（实时）</label>' +
@@ -2807,21 +3479,29 @@ function tgbNodeFormHtml(n, scope) {
       '<div id="' + F("tgbDbPreviewOut") + '" style="margin-top:6px"></div></div>'
     : "";
   const setMenuTip = n.type === "action.setmenu"
-    ? '<div class="tgb-field"><label>底部命令菜单</label>' +
-      '<div class="tgb-ins-desc" style="margin:0 0 6px">每行一条「/命令 说明」（支持空格、冒号或竖线分隔，可按 <code>{{变量}}</code> 动态生成）。配置后模拟窗口左下会出现蓝色「菜单」按钮，点击即可按列表测试命令；点下方按钮可立即把菜单注册到真实 Telegram Bot（setMyCommands），或连线后由触发节点执行时自动注册。</div>' +
-      '<button class="tgb-btn" id="' + F("tgbMenuReg") + '"><i class="bi bi-list-task"></i> 注册菜单到 Telegram</button>' +
+    ? '<div class="tgb-field"><label>底部命令菜单（无需连线自动创建）</label>' +
+      '<div class="tgb-ins-desc" style="margin:0 0 6px">每行一条「/命令 说明」（支持空格、冒号或竖线分隔，可按 <code>{{变量}}</code> 动态生成）。<b>无需连线</b>：保存或启用 Bot 时会自动扫描本卡片创建菜单，模拟窗口左下也会自动生成蓝色「菜单」按钮直接点选测试；未连接 Telegram（无 Token）时本地菜单照常可用，配置 Token 后会自动同步为真实底部菜单。下方按钮可立即手动注册（setMyCommands）。</div>' +
+      '<div id="' + F("tgbMenuAutoSt") + '" style="font-size:10.5px;margin:0 0 6px"></div>' +
+      '<button class="tgb-btn" id="' + F("tgbMenuReg") + '"><i class="bi bi-list-task"></i> 立即注册到 Telegram</button>' +
       '<div id="' + F("tgbMenuRegOut") + '" style="margin-top:6px"></div></div>'
     : "";
   const cbTip = n.type === "trigger.callback" ? tgbCbGuideHtml() : "";
+  const lotteryTip = n.type === "action.lottery"
+    ? '<div class="tgb-field"><label>抽奖玩法与试抽</label>' +
+      '<div id="' + F("tgbLotTip") + '" class="tgb-lot-tip"></div>' +
+      '<button class="tgb-btn" id="' + F("tgbLotTry") + '" style="margin-top:6px"><i class="bi bi-dice-5"></i> 试抽一次</button>' +
+      '<div id="' + F("tgbLotTryOut") + '" style="margin-top:6px"></div></div>'
+    : "";
   return '<div class="tgb-node-form" data-scope="' + tgbEsc(scope) + '">' +
     '<div class="tgb-field"><label>节点标题</label><input data-node-label="1" value="' +
-      tgbEsc(n.label || spec.name) + '"></div>' + fields + cbTip + kbPrev + hookTip + saveDbTip + setMenuTip +
+      tgbEsc(n.label || spec.name) + '"></div>' + fields + cbTip + kbPrev + hookTip + saveDbTip + setMenuTip + lotteryTip +
     "</div>";
 }
 
 /* 节点表单里的功能按钮（Webhook 复制/模拟、数据库字段预览、菜单注册）按容器作用域绑定 */
 function tgbBindFormExtras(root, n, scope) {
   if (!root) return;
+  tgbBindCondFields(root);
   const F = function (id) { return root.querySelector("#" + tgbFid(id, scope)); };
   if (n.type === "trigger.callback") {
     tgbCbGuideBind(root);
@@ -2894,6 +3574,21 @@ function tgbBindFormExtras(root, n, scope) {
     };
   }
   if (n.type === "action.setmenu") {
+    const autoSt = F("tgbMenuAutoSt"), cmdEl0 = root.querySelector('textarea[data-k="commands"]');
+    const updAuto = function () {
+      if (!autoSt) return;
+      const cs = tgbSimMenuCommands();
+      const hasTok = !!(TGB.draft && TGB.draft.has_token);
+      const light = document.documentElement.classList.contains("theme-light");
+      const okC = light ? "#0f8a5f" : "#7ee0c0", infoC = light ? "#0b7fd4" : "#8bc6f5";
+      autoSt.innerHTML = '<span style="color:' + okC + '"><i class="bi bi-check-circle"></i> 已自动生成菜单：' +
+        cs.length + ' 条命令</span>' +
+        '<span style="color:' + infoC + ';margin-left:6px">' +
+        (hasTok ? "已连接 Token，保存/启用时自动注册到 Telegram" :
+                  "未配置 Token，本地模拟菜单可用，连接后自动注册") + "</span>";
+    };
+    if (cmdEl0) cmdEl0.addEventListener("input", function () { setTimeout(updAuto, 0); });
+    updAuto();
     const regBtn = F("tgbMenuReg");
     if (regBtn) regBtn.onclick = function () {
       const out = F("tgbMenuRegOut");
@@ -2902,7 +3597,12 @@ function tgbBindFormExtras(root, n, scope) {
       const commands = (cmdEl && cmdEl.value) || "";
       const menuScope = (scopeEl && scopeEl.value) || "";
       if (!TGB.draft || !TGB.draft.id) {
-        if (out) out.innerHTML = '<span style="color:#fbbf24">请先保存 Bot 并配置 Token 后再注册菜单。</span>';
+        if (out) out.innerHTML = '<span style="color:#fbbf24">请先保存 Bot，保存后会自动创建菜单。</span>';
+        return;
+      }
+      if (!TGB.draft.has_token) {
+        if (out) out.innerHTML = '<span style="color:#fbbf24">尚未配置有效 Bot Token，本地模拟菜单已自动生成（' +
+          tgbSimMenuCommands().length + ' 条）；在顶部齿轮「Bot 连接设置」填入 Token 后会自动注册到 Telegram。</span>';
         return;
       }
       if (out) out.innerHTML = '<span style="color:#8bc6f5">正在注册到 Telegram…</span>';
@@ -2927,8 +3627,98 @@ function tgbBindFormExtras(root, n, scope) {
       });
     };
   }
+  if (n.type === "action.lottery") {
+    const tip = F("tgbLotTip"), tryBtn = F("tgbLotTry");
+    const getP = function () {
+      const p = {};
+      root.querySelectorAll("[data-k]").forEach(function (el) { p[el.dataset.k] = el.value; });
+      return p;
+    };
+    const refreshTip = function () {
+      if (!tip) return;
+      const p = getP();
+      const camp = p.flow === "发起抽奖";
+      const mode = p.mode || "随机抽取";
+      const sv = String(p.save_as || "lottery").replace(/[^A-Za-z0-9_.]/g, "") || "lottery";
+      let desc;
+      if (camp) {
+        desc = '<div class="tgb-lot-tip-hd"><i class="bi bi-megaphone"></i> 发起抽奖 · 完整闭环</div>' +
+          '<div class="tgb-lot-tip-desc"><b>参与：</b>' +
+          (TGB_LOTTERY_JOIN_TIPS[p.join_mode] || "") + "</div>" +
+          '<div class="tgb-lot-tip-desc"><b>开奖：</b>' +
+          (TGB_LOTTERY_TRIGGER_TIPS[p.draw_trigger] || "") + "</div>" +
+          '<div class="tgb-lot-tip-desc"><b>算法：</b>从报名者名单中抽取中奖用户（「随机数字」仅限即时开奖，发起抽奖自动使用名单抽取）</div>' +
+          '<div class="tgb-lot-tip-vars">活动开始时发送公告卡片（含参与/开奖按钮）；后续报名、定时/满人数开奖均由本卡片自动接管，无需额外连线。可用 <code>{{vars.' +
+          tgbEsc(sv) + '.id}}</code> 读取活动 ID，开奖结果写入 <code>{{vars.' + tgbEsc(sv) +
+          '.winner}}</code> 等变量。右侧「实时效果」与模拟窗口可直接点按钮测试报名/开奖。</div>';
+      } else {
+        desc = '<div class="tgb-lot-tip-desc">' + (TGB_LOTTERY_TIPS[mode] || "") + "</div>" +
+          '<div class="tgb-lot-tip-vars">下游读取：<code>{{vars.' + tgbEsc(sv) +
+          '}}</code>（中奖名单）、<code>{{vars.' + tgbEsc(sv) + '.winner}}</code>（第一位）' +
+          '、<code>{{vars.' + tgbEsc(sv) + '.count}}</code>（人数）</div>';
+      }
+      tip.innerHTML = desc;
+      if (tryBtn) tryBtn.style.display = camp ? "none" : "";
+    };
+    root.querySelectorAll("[data-k]").forEach(function (el) {
+      if (el.tagName === "SELECT") el.addEventListener("change", function () { setTimeout(refreshTip, 0); });
+      else el.addEventListener("input", function () { setTimeout(refreshTip, 0); });
+    });
+    refreshTip();
+    if (tryBtn) tryBtn.onclick = function () {
+      const out = F("tgbLotTryOut");
+      const p = getP();
+      const r = tgbLotteryDraw(p, 0);
+      if (!out) return;
+      if (!r.ok) {
+        out.innerHTML = '<span style="color:#fbbf24">⚠️ ' +
+          (r.mode === "随机数字" ? "数字范围无效" : "参与者名单为空") + "</span>";
+        return;
+      }
+      const isNum = r.mode === "随机数字";
+      out.innerHTML = '<div class="tgb-lot-try-res"><span>' + (isNum ? "🔢 试抽号码：" : "🏆 试抽结果：") + "</span>" +
+        r.winners.map(function (w) { return "<b>" + tgbEsc(w) + "</b>"; }).join("、") + "</div>";
+    };
+  }
 }
 
+function tgbEdgeDataParse(raw) {
+  const out = {};
+  const s = String(raw || "").trim();
+  if (!s) return out;
+  if (s.charAt(0) === "{") {
+    try {
+      const o = JSON.parse(s);
+      if (o && typeof o === "object" && !Array.isArray(o)) {
+        Object.keys(o).forEach(function (k) { out[String(k).trim()] = String(o[k]); });
+        return out;
+      }
+    } catch (_) {}
+  }
+  s.replace(/\r\n/g, "\n").split("\n").forEach(function (line) {
+    line = line.trim();
+    if (!line || line.charAt(0) === "#" || line.indexOf("//") === 0) return;
+    const eq = line.indexOf("="), col = line.indexOf(":");
+    const idx = eq >= 0 ? eq : col;
+    if (idx <= 0) return;
+    const k = line.slice(0, idx).trim();
+    if (k) out[k] = line.slice(idx + 1).trim();
+  });
+  return out;
+}
+function tgbEdgeDataHintRefresh() {
+  const ta = $("tgbEdgeData"), hint = $("tgbEdgeDataHint");
+  if (!ta || !hint) return;
+  const d = tgbEdgeDataParse(ta.value);
+  const keys = Object.keys(d);
+  const bad = !!String(ta.value || "").trim() && !keys.length;
+  hint.className = "tgb-ed-hint" + (bad ? " warn" : "");
+  hint.innerHTML = bad
+    ? '<i class="bi bi-exclamation-triangle"></i> 未识别到键值对，请按「键=值」每行一条填写'
+    : (keys.length ? '<i class="bi bi-check-circle"></i> 已设置 ' + keys.length + ' 项：' +
+        keys.map(function (k) { return '<code>' + tgbEsc(k) + '</code>'; }).join("、")
+      : '<i class="bi bi-info-circle"></i> 未设置自定义数据（可选）');
+}
 function tgbRenderInspector() {
   const box = $("tgbInspector");
   if (!box) return;
@@ -2943,8 +3733,16 @@ function tgbRenderInspector() {
     box.innerHTML = '<div class="tgb-ins-hd" style="color:#ffd166"><i class="bi bi-link-45deg"></i> 连线属性</div>' +
       '<div class="tgb-ins-desc">连接：' + tgbEsc(from ? (from.label || from.type) : selEdge.from) + bt +
       " → " + tgbEsc(to ? (to.label || to.type) : selEdge.to) + "</div>" +
+      '<div class="tgb-field"><label for="tgbEdgeData"><i class="bi bi-braces"></i> 连线自定义数据（只传给下游卡片）</label>' +
+      '<textarea id="tgbEdgeData" class="tgb-edge-data" spellcheck="false"' +
+      ' placeholder="每行一条 键=值，例如：&#10;tag=VIP&#10;source={{command}}">' +
+      tgbEsc(selEdge.data || "") + '</textarea>' +
+      '<div class="tgb-ed-hint" id="tgbEdgeDataHint"></div>' +
+      '<div class="tgb-ins-desc" style="margin:6px 0 0">下游卡片在文本、条件、按钮等输入框里用 <code>{{vars.键名}}</code> 读取；' +
+      '值中支持 <code>{{变量}}</code> 动态取值。不同分支可设置不同的值、互不干扰（也支持 JSON 对象格式）。</div></div>' +
       '<div class="tgb-ins-desc">也可将鼠标移到连线上，点击中部的红色 × 直接删除。</div>' +
       '<button class="tgb-btn danger" id="tgbDelEdge" style="margin-top:6px"><i class="bi bi-trash"></i> 删除该连线</button>';
+    tgbEdgeDataHintRefresh();
     return;
   }
   if (!n) {
@@ -3181,6 +3979,7 @@ function tgbBindWorkbench() {
     TGB.palKeyword = e.target.value || "";
     tgbRenderPalette();
   });
+  on("tgbPalAllBtn", "click", tgbCatalogOpen);
   on("tgbTestDry", "click", function () { tgbTest(true); });
   on("tgbTestReal", "click", function () { tgbTest(false); });
   tgbBindSim();
@@ -3316,6 +4115,20 @@ function tgbBindWorkbench() {
 
   tgbBindNodeForm($("tgbInspector"));
   tgbBindNodeForm($("tgbNodeFloat"));
+  const insp = $("tgbInspector");
+  if (insp && insp.dataset.edgeDataBound !== "1") {
+    insp.dataset.edgeDataBound = "1";
+    insp.addEventListener("input", function (e) {
+      if (e.target.id !== "tgbEdgeData") return;
+      const edge = (tgbGraph().edges || []).find(function (x) { return x.id === TGB.selectedEdge; });
+      if (!edge) return;
+      edge.data = e.target.value;
+      tgbEdgeDataHintRefresh();
+      tgbDrawWiresOnly();
+      tgbVarHintCheck(e.target);
+      tgbMarkDirty("edge:" + edge.id);
+    });
+  }
 }
 
 /* ---------------- 节点表单：右侧属性面板 + 可拖动大悬浮框双向同步 ---------------- */
@@ -3497,6 +4310,8 @@ function tgbBindNodeForm(root) {
   }, true);
   root.addEventListener("change", function (e) {
     if (e.target.dataset.syncing) { delete e.target.dataset.syncing; return; }
+    // 连线自定义数据由独立监听处理，避免失焦 change 重绘画布吞掉下一次点击
+    if (e.target.id === "tgbEdgeData") return;
     applyField(e.target, true);
     tgbRenderCanvas(); tgbMarkDirty();
   });
@@ -3712,7 +4527,12 @@ if (!window.__tgbGlobalBound) {
                                   clientY: r.top + 120 + Math.random() * 140 });
         tgbAddNode(d.type, p.x, p.y);
       }
+      const fromCat = !!d.fromCatalog;
       tgbPalDragClean();
+      if (fromCat) {
+        tgbCatalogClose();
+        toast("已添加「" + tgbNodeSpec(d.type).name + "」到画布", "ok");
+      }
       return;
     }
     if (TGB.dragNode) {
@@ -3827,7 +4647,8 @@ function tgbSave() {
     if (!res || !res.ok) { toast(tgbErr(res && res.error, "保存失败，请稍后重试"), "err"); return null; }
     TGB.currentId = res.bot.id;
     TGB.dirty = false;
-    toast("已保存「" + name + "」", "ok");
+    const hasMenu = (tgbGraph().nodes || []).some(function (n) { return n && n.type === "action.setmenu"; });
+    toast("已保存「" + name + "」" + (hasMenu ? "，底部菜单已自动创建" : ""), "ok");
     return tgbLoadBots(true).then(function () { tgbSelectBot(TGB.currentId, true); return res.bot; });
   });
 }
@@ -4091,6 +4912,7 @@ function tgbSimPush(msg) {
     }
   }
   if (m.poll && !m._pid) { TGB._pollSeq = (TGB._pollSeq || 0) + 1; m._pid = "p" + Date.now() + "_" + TGB._pollSeq; }
+  if (m.lottery && !m._lpid) { TGB._lotSeq = (TGB._lotSeq || 0) + 1; m._lpid = "l" + Date.now() + "_" + TGB._lotSeq; }
   TGB.simMsgs.push(m);
   if (TGB.simMsgs.length > 120) TGB.simMsgs = TGB.simMsgs.slice(-120);
   tgbSimRender();
@@ -4412,6 +5234,91 @@ function tgbSimPollAct(act, pid, oi) {
   }
   tgbSimRender();
 }
+function tgbSimLotteryHtml(m, idx) {
+  const L = m.lottery || {};
+  const pid = m._lpid || ("lot" + idx);
+  if (L.kind === "setup") {
+    const lines = String(L.text || "").split("\n");
+    return '<div class="tgb-sim-lot tgb-sim-lot-setup">' +
+      '<div class="tgb-sim-lot-hd"><i class="bi bi-sliders2"></i><b>' +
+      tgbEsc(lines[0] || "⚙️ 抽奖设置") + '</b><span class="tgb-sim-lot-mode">TG 内交互</span></div>' +
+      '<div class="tgb-sim-lot-meta">' + tgbEsc(lines.slice(1).join("\n").replace(/\n/g, " · ")) + "</div>" +
+      "</div>";
+  }
+  if (L.kind === "campaign") {
+    const drawn = L.status === "drawn";
+    const wins = Array.isArray(L.winners) ? L.winners : [];
+    const chips = wins.length
+      ? wins.map(function (w) { return '<span class="tgb-sim-lot-win">' + tgbEsc(w) + "</span>"; }).join("")
+      : (drawn ? '<span class="tgb-sim-lot-empty">无人参与，抽奖已结束</span>' : "");
+    const meta = ["👥 报名 " + (L.total || 0) + " 人" + (L.target_count ? " / 满 " + L.target_count + " 人" : "")];
+    if (L.join_mode === "发送关键词参与" || L.join_mode === "按钮+关键词") {
+      meta.push("🔑 关键词「" + String(L.keyword || "我要抽奖").split(/[,，]/)[0] + "」");
+    } else if (L.join_mode === "群消息计数参与") {
+      meta.push("💬 满 " + (L.min_messages || 10) + " 条");
+    }
+    if (L.draw_trigger === "指定时间开奖" && L.draw_at) {
+      meta.push("⏰ " + new Date(L.draw_at * 1000).toLocaleString("zh-CN", { hour12: false }));
+    }
+    let baseCb = "";
+    ((m.markup && m.markup.inline_keyboard) || []).forEach(function (row) {
+      (Array.isArray(row) ? row : []).forEach(function (b) {
+        const v = b && b.callback_data;
+        if (v && v.indexOf("lot:") === 0 && !baseCb) baseCb = v;
+      });
+    });
+    const cp = baseCb.split(":");
+    const simNid = cp.length >= 3 ? cp[1] : (L.node_id || "");
+    const simTag = cp.length >= 3 ? cp[2] : (L.tag || "0");
+    const simCb = simNid ? ("lot:" + simNid + ":" + simTag + ":simjoin") : "";
+    return '<div class="tgb-sim-lot tgb-sim-lot-camp">' +
+      '<div class="tgb-sim-lot-hd"><i class="bi bi-gift"></i><b>' +
+      tgbEsc(L.title || "🎉 抽奖活动") + '</b><span class="tgb-sim-lot-mode">' +
+      (drawn ? "已开奖" : "报名中") + "</span></div>" +
+      '<div class="tgb-sim-lot-meta">' + tgbEsc(meta.join(" · ")) + "</div>" +
+      (chips ? '<div class="tgb-sim-lot-label">' + (drawn ? "🏆 中奖名单" : "👥 已报名") +
+        '</div><div class="tgb-sim-lot-wins">' + chips + "</div>" : "") +
+      (!drawn && simCb
+        ? '<div class="tgb-sim-lot-ft"><button type="button" class="tgb-sim-lot-btn" data-sim-lot="simjoin" data-cb="' +
+          tgbEsc(simCb) + '"><i class="bi bi-people"></i> 模拟 3 人报名</button></div>'
+        : "") + "</div>";
+  }
+  const isNum = L.mode === "随机数字";
+  const wins = Array.isArray(L.winners) ? L.winners : [];
+  const chips = wins.length
+    ? wins.map(function (w) { return '<span class="tgb-sim-lot-win">' + tgbEsc(w) + "</span>"; }).join("")
+    : '<span class="tgb-sim-lot-empty">' + tgbEsc(L.error || "暂无中奖者") + "</span>";
+  const meta = isNum
+    ? ("范围 " + L.lo + "-" + L.hi + " · " + wins.length + " 个号码")
+    : (L.total + " 人参与 · " + wins.length + " 位中奖" + (L.mode === "权重抽取" ? " · 按权重" : ""));
+  return '<div class="tgb-sim-lot"><div class="tgb-sim-lot-hd"><i class="bi bi-gift"></i><b>' +
+    tgbEsc(L.title || "🎉 抽奖结果") + '</b><span class="tgb-sim-lot-mode">' +
+    tgbEsc(L.mode || "随机抽取") + "</span></div>" +
+    '<div class="tgb-sim-lot-meta">' + tgbEsc(meta) + "</div>" +
+    '<div class="tgb-sim-lot-label">' + (isNum ? "🔢 中奖号码" : "🏆 中奖名单") + "</div>" +
+    '<div class="tgb-sim-lot-wins">' + chips + "</div>" +
+    '<div class="tgb-sim-lot-ft"><button type="button" class="tgb-sim-lot-btn" data-sim-lot="redraw" data-pid="' +
+    tgbEsc(pid) + '"><i class="bi bi-dice-5"></i> 再抽一次</button></div></div>';
+}
+function tgbSimLotteryRedraw(pid) {
+  const i = (TGB.simMsgs || []).findIndex(function (x, idx) {
+    return x.lottery && (x._lpid || ("lot" + idx)) === pid;
+  });
+  if (i < 0) return;
+  const m = TGB.simMsgs[i], L = m.lottery;
+  let parts = (L.entries || []).slice();
+  if (L.mode === "权重抽取" && Array.isArray(L.weights)) {
+    parts = parts.map(function (n, k) { return n + ":" + L.weights[k]; });
+  }
+  const p = { mode: L.mode, title: L.title, participants: parts.join("\n"),
+              count: L.count, range: (L.lo != null ? L.lo + "-" + L.hi : "1-100"),
+              shuffle: L.shuffle ? "是" : "否" };
+  const r = tgbLotteryDraw(p, L.nextCursor || 0);
+  L.winners = r.winners;
+  L.nextCursor = r.nextCursor;
+  m.text = (L.title || "🎉 抽奖结果") + " · " + L.mode + "\n" + (r.winners.join("、") || "（无中奖者）");
+  tgbSimRender();
+}
 function tgbSimRender() {
   const d = TGB.draft;
   const nm = $("tgbSimName"), sub = $("tgbSimSub"), av = $("tgbSimAvatar");
@@ -4448,12 +5355,13 @@ function tgbSimRender() {
     const txt = String(m.text || "");
     const kb = isUser ? "" : tgbSimMarkupHtml(m.markup);
     const poll = (!isUser && m.poll) ? tgbSimPollHtml(m, idx) : "";
-    const media = (!isUser && !poll && m.kind && m.kind !== "text") ? tgbSimMediaHtml(m) : "";
-    const showText = !poll && !(m.kind && m.kind !== "text" && txt.indexOf("[") === 0);
+    const lottery = (!isUser && m.lottery) ? tgbSimLotteryHtml(m, idx) : "";
+    const media = (!isUser && !poll && !lottery && m.kind && m.kind !== "text") ? tgbSimMediaHtml(m) : "";
+    const showText = !poll && !lottery && !(m.kind && m.kind !== "text" && txt.indexOf("[") === 0);
     const hasText = showText && !!txt;
     const check = isUser ? '<i class="bi bi-check2-all"></i>' : "";
     const tm = '<span class="tgb-sim-tm">' + tgbEsc(m.time || "") + check + "</span>";
-    const content = (poll || media || "") +
+    const content = (poll || lottery || media || "") +
       (hasText
         ? '<div class="tgb-sim-tx">' + tgbSimFmtText(txt) + tm + "</div>"
         : '<div class="tgb-sim-tm-alone">' + tm + "</div>");
@@ -4468,8 +5376,21 @@ function tgbSimRender() {
     '<span>这是一个 Bot。发送消息或点击下方命令，按当前画布流程实时测试（仅本地推演，不会真正发送到 Telegram）。</span></div>';
   if (box.dataset.richBound !== "1") {
     box.dataset.richBound = "1";
-    // 富文本卡片交互（剧透揭开 / 可展开引用 / 日期时间切换）与原生投票点选
+    // 富文本卡片交互（剧透揭开 / 可展开引用 / 日期时间切换）、原生投票点选与抽奖重抽
     box.addEventListener("mousedown", function (e) {
+      const sj = e.target.closest('[data-sim-lot="simjoin"]');
+      if (sj) {
+        e.preventDefault();
+        const cb = sj.getAttribute("data-cb") || "";
+        if (cb) tgbSimSend(cb, { kind: "callback", label: "模拟 3 人报名" });
+        return;
+      }
+      const lo = e.target.closest("[data-sim-lot]");
+      if (lo) {
+        e.preventDefault();
+        tgbSimLotteryRedraw(lo.getAttribute("data-pid") || "");
+        return;
+      }
       const po = e.target.closest("[data-sim-poll]");
       if (po) {
         e.preventDefault();
@@ -4534,7 +5455,7 @@ function tgbSimSend(text, opts) {
     if (!saved || !saved.id) { throw new Error("请先保存 Bot 再测试"); }
     const body = { text: val || (opts.mediaType ? "示例媒体" : ""), chat_id: opts.chatId || "模拟用户 10001",
       dry_run: true, type: isCb ? "callback" : (opts.type || "message"),
-      first_name: "模拟用户", username: "sim_user" };
+      first_name: "模拟用户", username: "sim_user", user_id: "10001" };
     if (isCb) body.callback = val;
     if (opts.mediaType) {
       body.media_type = opts.mediaType;
@@ -4559,7 +5480,8 @@ function tgbSimSend(text, opts) {
     cards.forEach(function (card, i) {
       const id = setTimeout(function () {
         tgbSimPush({ who: "bot", text: card.text || "", kind: card.kind || "text",
-          media: card.media, mediaItems: card.media_items, markup: card.markup, poll: card.poll });
+          media: card.media, mediaItems: card.media_items, markup: card.markup,
+          poll: card.poll, lottery: card.lottery });
       }, 320 + i * 480);
       TGB.simTimers.push(id);
     });

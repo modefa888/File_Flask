@@ -486,6 +486,1043 @@ def render_vars(text, ctx):
     return _VAR_RE.sub(rep, str(text))[:MAX_TEXT]
 
 
+def edge_data(raw, ctx):
+    """解析连线上的自定义数据：每行「键=值」（兼容 JSON 对象），值内支持 {{变量}}。"""
+    if not raw:
+        return {}
+    out = {}
+    s = str(raw)
+    t = s.strip()
+    if t.startswith("{"):
+        try:
+            obj = json.loads(t)
+            if isinstance(obj, dict):
+                for k, v in obj.items():
+                    kk = str(k or "").strip()[:60]
+                    if kk:
+                        out[kk] = render_vars(v, ctx)
+                return out
+        except (ValueError, TypeError):
+            pass
+    for line in s.replace("\r\n", "\n").split("\n"):
+        line = line.strip()
+        if not line or line.startswith("#") or line.startswith("//"):
+            continue
+        sep = "=" if "=" in line else (":" if ":" in line else "")
+        if not sep:
+            continue
+        k, v = line.split(sep, 1)
+        kk = k.strip()[:60]
+        if kk:
+            out[kk] = render_vars(v.strip(), ctx)
+    return out
+
+
+LOTTERY_MODES = ("随机抽取", "可重复抽取", "权重抽取", "顺序轮流", "全员中奖", "随机数字")
+
+
+def lottery_entries(raw, weighted=False):
+    items = []
+    for seg in re.split(r"[\r\n,，、;；|]+", str(raw or "")):
+        s = seg.strip()
+        if not s:
+            continue
+        w = 1.0
+        if weighted:
+            m = re.match(r"^(.+?)\s*[:：=]\s*([0-9]+(?:\.[0-9]+)?)\s*$", s)
+            if m:
+                s = m.group(1).strip()
+                w = max(0.0, float(m.group(2)))
+        if s:
+            items.append((s[:120], w))
+    return items
+
+
+def lottery_draw(mode, entries, count, lo, hi, shuffle, cursor=0):
+    names = [x[0] for x in entries]
+    if mode == "随机数字":
+        span = max(0, hi - lo + 1)
+        n = min(count, span)
+        nums = random.sample(range(lo, hi + 1), n) if n else []
+        return [str(x) for x in nums], span, cursor
+    if not names:
+        return [], 0, cursor
+    total = len(names)
+    next_cursor = cursor
+    if mode == "可重复抽取":
+        winners = [random.choice(names) for _ in range(count)]
+    elif mode == "权重抽取":
+        pool = [(n, w) for n, w in entries if w > 0]
+        winners = []
+        while pool and len(winners) < count:
+            tw = sum(w for _, w in pool)
+            if tw <= 0:
+                break
+            r = random.random() * tw
+            acc = 0.0
+            pick = len(pool) - 1
+            for i, (_, w) in enumerate(pool):
+                acc += w
+                if r < acc:
+                    pick = i
+                    break
+            winners.append(pool[pick][0])
+            pool.pop(pick)
+    elif mode == "顺序轮流":
+        start = (int(cursor) % total + total) % total
+        n = min(count, total)
+        winners = [names[(start + i) % total] for i in range(n)]
+        next_cursor = (start + n) % total
+        if shuffle:
+            random.shuffle(winners)
+        return winners, total, next_cursor
+    elif mode == "全员中奖":
+        winners = list(names)
+    else:
+        winners = random.sample(names, min(count, total))
+    if shuffle:
+        random.shuffle(winners)
+    return winners, total, next_cursor
+
+
+def lottery_run(p, ctx, cursor=0):
+    mode = str(p.get("mode") or "随机抽取").strip()
+    if mode not in LOTTERY_MODES:
+        mode = "随机抽取"
+    title = render_vars(p.get("title") or "🎉 抽奖结果", ctx).strip()[:120] or "🎉 抽奖结果"
+    try:
+        count = max(1, min(int(float(p.get("count") or 1)), 100))
+    except (ValueError, TypeError):
+        count = 1
+    shuffle = str(p.get("shuffle") or "否") == "是"
+    save_as = re.sub(r"[^A-Za-z0-9_.\u4e00-\u9fff]", "",
+                     str(p.get("save_as") or "lottery").strip())[:60] or "lottery"
+    rng = re.match(r"^\s*(-?\d+)\s*[-~—至]\s*(-?\d+)\s*$",
+                   str(p.get("range") or "1-100").strip())
+    lo, hi = (int(rng.group(1)), int(rng.group(2))) if rng else (1, 100)
+    if lo > hi:
+        lo, hi = hi, lo
+    if hi - lo > 100000:
+        hi = lo + 100000
+    weighted = mode == "权重抽取"
+    entries = lottery_entries(render_vars(p.get("participants", ""), ctx), weighted)
+    winners, total, next_cursor = lottery_draw(mode, entries, count, lo, hi, shuffle, cursor)
+    if mode == "随机数字":
+        ok = bool(winners)
+        err = "" if ok else "数字范围无效，请检查「数字范围」格式（如 1-100）"
+    else:
+        ok = total > 0 and bool(winners)
+        err = "" if ok else "参与者名单为空，请填写参与者名单（支持 {{vars.member_names}}）"
+    return {"ok": ok, "error": err, "mode": mode, "title": title, "winners": winners,
+            "entries": [x[0] for x in entries],
+            "weights": [x[1] for x in entries] if weighted else None,
+            "total": total, "count": count, "lo": lo, "hi": hi,
+            "shuffle": shuffle, "save_as": save_as, "next_cursor": next_cursor}
+
+
+def lottery_text(res):
+    mode, winners = res["mode"], res["winners"]
+    if mode == "随机数字":
+        head = res["title"] + " · " + mode + "\n范围 " + str(res["lo"]) + "-" + \
+               str(res["hi"]) + " · 抽取 " + str(len(winners)) + " 个"
+        return head + "\n" + ("🔢 中奖号码：" + "、".join(winners) if winners
+                              else "⚠️ " + res["error"])
+    head = res["title"] + " · " + mode + "\n参与 " + str(res["total"]) + \
+           " 人 · 抽取 " + str(len(winners)) + " 位"
+    if mode == "权重抽取":
+        head += "（按权重）"
+    return head + "\n" + ("🏆 中奖名单：" + "、".join(winners) if winners
+                          else "⚠️ " + res["error"])
+
+
+# ---------------------------------------------------------------------------
+# 发起抽奖：报名会话（按钮 / 关键词 / 群消息计数）+ 定时 / 满人数 / 手动开奖
+# ---------------------------------------------------------------------------
+
+LOTTERY_FLOWS = ("即时开奖", "发起抽奖")
+LOTTERY_JOIN_MODES = ("点击按钮参与", "发送关键词参与", "按钮+关键词", "群消息计数参与", "按名单参与")
+LOTTERY_DRAW_TRIGGERS = ("满足人数开奖", "指定时间开奖", "时间或人数先到", "手动开奖")
+_LOT_UNITS = {"分钟": 60, "分": 60, "m": 60, "min": 60, "小时": 3600, "时": 3600,
+              "h": 3600, "天": 86400, "日": 86400, "d": 86400, "秒": 1, "s": 1}
+
+
+def lottery_parse_time(raw, now=None):
+    s = str(raw or "").strip()
+    if not s:
+        return 0.0
+    now = now if now is not None else time.time()
+    m = re.match(r"^\+?\s*(\d+(?:\.\d+)?)\s*(分钟|分|m|min|小时|时|h|天|日|d|秒|s)\s*后?$", s, re.I)
+    if not m:
+        m = re.match(r"^(\d+(?:\.\d+)?)\s*(分钟|分|m|min|小时|时|h|天|日|d|秒|s)\s*后$", s, re.I)
+    if m:
+        sec = _LOT_UNITS.get(m.group(2).lower(), 60)
+        return now + max(1.0, min(float(m.group(1)) * sec, 365 * 86400))
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y/%m/%d %H:%M", "%Y-%m-%d"):
+        try:
+            return float(time.mktime(time.strptime(s, fmt)))
+        except ValueError:
+            pass
+    m = re.match(r"^(\d{1,2}):(\d{2})$", s)
+    if m:
+        lt = time.localtime(now)
+        try:
+            ts = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday,
+                              int(m.group(1)), int(m.group(2)), 0, 0, 0, -1))
+            return ts if ts > now else ts + 86400
+        except (ValueError, OverflowError):
+            pass
+    return 0.0
+
+
+def lottery_fmt_time(ts):
+    try:
+        return time.strftime("%Y-%m-%d %H:%M", time.localtime(float(ts)))
+    except (ValueError, TypeError, OverflowError):
+        return ""
+
+
+def lottery_tag_key(raw):
+    return re.sub(r"[^A-Za-z0-9_\u4e00-\u9fff]", "", str(raw or "").strip())[:10] or "0"
+
+
+def lottery_session_key(nid, chat_id, tag_key):
+    return "lot|%s|%s|%s" % (nid, chat_id or "", tag_key or "0")
+
+
+def lottery_cb(nid, tag_key, act):
+    return "lot:%s:%s:%s" % (nid, tag_key or "0", act)
+
+
+def lottery_ensure_table(c):
+    c.execute("CREATE TABLE IF NOT EXISTS tgbot_lottery_sessions "
+              "(k TEXT PRIMARY KEY, chat_id TEXT, node_id TEXT, tag TEXT, title TEXT, "
+              "status TEXT, draw_at REAL DEFAULT 0, target_count INTEGER DEFAULT 0, "
+              "params TEXT DEFAULT '{}', state TEXT DEFAULT '{}', "
+              "created_at REAL, drawn_at REAL)")
+    c.execute("CREATE INDEX IF NOT EXISTS idx_lot_sess_open "
+              "ON tgbot_lottery_sessions(status, chat_id, draw_at)")
+
+
+def lot_session_get(k):
+    try:
+        c = local_db()
+        c.row_factory = sqlite3.Row
+        lottery_ensure_table(c)
+        r = c.execute("SELECT * FROM tgbot_lottery_sessions WHERE k=?", (k,)).fetchone()
+        c.close()
+        return dict(zip(r.keys(), r)) if r else None
+    except Exception:
+        return None
+
+
+def lot_session_save(k, **kw):
+    try:
+        c = local_db()
+        c.row_factory = sqlite3.Row
+        lottery_ensure_table(c)
+        old = c.execute("SELECT created_at FROM tgbot_lottery_sessions WHERE k=?", (k,)).fetchone()
+        created = kw.get("created_at") or (old[0] if old else time.time())
+        c.execute("INSERT OR REPLACE INTO tgbot_lottery_sessions "
+                  "(k, chat_id, node_id, tag, title, status, draw_at, target_count, "
+                  "params, state, created_at, drawn_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                  (k, str(kw.get("chat_id") or ""), str(kw.get("node_id") or ""),
+                   str(kw.get("tag") or "0"), str(kw.get("title") or ""),
+                   str(kw.get("status") or "open"), float(kw.get("draw_at") or 0),
+                   int(kw.get("target_count") or 0), json.dumps(kw.get("params") or {}, ensure_ascii=False),
+                   json.dumps(kw.get("state") or {}, ensure_ascii=False),
+                   float(created), float(kw.get("drawn_at") or 0)))
+        c.commit(); c.close()
+    except Exception as e:
+        print("[抽奖会话保存失败] %s" % e, flush=True)
+
+
+def lot_sessions(chat_id="", open_only=True, due=False):
+    try:
+        c = local_db()
+        c.row_factory = sqlite3.Row
+        lottery_ensure_table(c)
+        sql = "SELECT * FROM tgbot_lottery_sessions WHERE 1=1"
+        args = []
+        if chat_id:
+            sql += " AND chat_id=?"
+            args.append(str(chat_id))
+        if open_only:
+            sql += " AND status='open'"
+        if due:
+            sql += " AND draw_at>0 AND draw_at<=?"
+            args.append(time.time())
+        sql += " ORDER BY created_at DESC"
+        rows = [dict(zip(r.keys(), r)) for r in c.execute(sql, args).fetchall()]
+        c.close()
+        return rows
+    except Exception:
+        return []
+
+
+def lottery_campaign_params(p, ctx):
+    rv = lambda k, d="": render_vars(p.get(k) or d, ctx).strip()
+    mode = rv("mode", "随机抽取")
+    # 发起抽奖从报名者名单中抽奖，「随机数字」为无名单摇号，强制回退
+    if mode not in LOTTERY_MODES or mode == "随机数字":
+        mode = "随机抽取"
+    join_mode = rv("join_mode", "点击按钮参与")
+    if join_mode not in LOTTERY_JOIN_MODES:
+        join_mode = "点击按钮参与"
+    draw_trigger = rv("draw_trigger", "满足人数开奖")
+    if draw_trigger not in LOTTERY_DRAW_TRIGGERS:
+        draw_trigger = "满足人数开奖"
+    def _num(k, d, lo, hi):
+        try:
+            return max(lo, min(int(float(rv(k, d))), hi))
+        except (ValueError, TypeError):
+            return d
+    def _yes(k, d):
+        v = rv(k, d)
+        return v == "是" if v in ("是", "否") else (d == "是")
+    return {
+        "flow": "发起抽奖",
+        "title": rv("title", "🎉 抽奖活动")[:120] or "🎉 抽奖活动",
+        "desc": rv("desc", "")[:600],
+        "join_mode": join_mode,
+        "keyword": rv("keyword", "我要抽奖")[:200],
+        "keyword_match": rv("keyword_match", "包含"),
+        "min_messages": _num("min_messages", 10, 1, 100000),
+        "draw_trigger": draw_trigger,
+        "target_count": _num("target_count", 10, 1, 100000),
+        "draw_time": rv("draw_time", "+30分钟")[:80],
+        "draw_at": lottery_parse_time(rv("draw_time", "+30分钟")),
+        "join_btn": rv("join_btn", "🎉 我要参与")[:60] or "🎉 我要参与",
+        "draw_btn": rv("draw_btn", "🏁 立即开奖")[:60] or "🏁 立即开奖",
+        "admin_only_draw": _yes("admin_only_draw", "是"),
+        "allow_rejoin": _yes("allow_rejoin", "否"),
+        "tag": lottery_tag_key(rv("session_tag", "")),
+        "mode": mode,
+        "count": _num("count", 1, 1, 100),
+        "range": rv("range", "1-100")[:40],
+        "shuffle": _yes("shuffle", "否"),
+        "save_as": re.sub(r"[^A-Za-z0-9_.\u4e00-\u9fff]", "", rv("save_as", "lottery"))[:60] or "lottery",
+        "participants": render_vars(p.get("participants") or "", ctx) if join_mode == "按名单参与" else "",
+    }
+
+
+def lottery_keyword_hit(text, keyword, match_mode):
+    raw = str(text or "").strip()
+    if not raw:
+        return False
+    keys = [x.strip() for x in re.split(r"[\r\n,，、;；|]+", str(keyword or "")) if x.strip()]
+    mm = str(match_mode or "包含")
+    for k in keys:
+        try:
+            if mm == "精确" and raw == k:
+                return True
+            if mm == "开头" and raw.startswith(k):
+                return True
+            if mm == "正则" and re.search(k, raw, re.I):
+                return True
+            if mm == "包含" and k in raw:
+                return True
+        except re.error:
+            continue
+    return False
+
+
+def lottery_desc_text(cfg, state, status="open", reason=""):
+    parts = [cfg.get("title") or "🎉 抽奖活动"]
+    if cfg.get("desc"):
+        parts.append(cfg["desc"])
+    jm = cfg.get("join_mode") or "点击按钮参与"
+    if jm == "点击按钮参与":
+        join_txt = "点击下方「" + cfg.get("join_btn", "🎉 我要参与") + "」报名"
+    elif jm == "发送关键词参与":
+        join_txt = "发送「" + cfg.get("keyword", "我要抽奖") + "」报名"
+    elif jm == "按钮+关键词":
+        join_txt = "点「" + cfg.get("join_btn", "🎉 我要参与") + "」或发送「" + \
+                   cfg.get("keyword", "我要抽奖") + "」报名"
+    elif jm == "群消息计数参与":
+        join_txt = "在本群发言满 " + str(cfg.get("min_messages", 10)) + " 条自动获得参与资格"
+    else:
+        join_txt = "按预设名单参与"
+    dt = cfg.get("draw_trigger") or "满足人数开奖"
+    if dt == "指定时间开奖":
+        draw_txt = (lottery_fmt_time(cfg.get("draw_at")) or cfg.get("draw_time") or "指定时间") + " 自动开奖"
+    elif dt == "满足人数开奖":
+        draw_txt = "满 " + str(cfg.get("target_count", 10)) + " 人自动开奖"
+    elif dt == "时间或人数先到":
+        draw_txt = "满 " + str(cfg.get("target_count", 10)) + " 人或 " + \
+                   (lottery_fmt_time(cfg.get("draw_at")) or cfg.get("draw_time") or "指定时间") + " 先到即开奖"
+    else:
+        draw_txt = "由管理员手动开奖（「" + cfg.get("draw_btn", "🏁 立即开奖") + "」）"
+    parts.append("────────────")
+    parts.append("📌 参与：" + join_txt)
+    parts.append("⏰ 开奖：" + draw_txt)
+    parts.append("🎁 名额：抽取 " + str(cfg.get("count", 1)) + " 位中奖者")
+    parts.append("👥 当前报名：" + str(len(state.get("participants") or [])) + " 人")
+    if status == "drawn":
+        winners = state.get("winners") or []
+        parts.append("🏆 开奖结果：" + ("、".join(winners) if winners else "无人参与，本次抽奖已结束"))
+        if reason:
+            parts.append("（" + reason + "）")
+    return "\n".join(parts)
+
+
+def lottery_markup(cfg, nid, admin=False, origin_chat=""):
+    """群公告（admin=False）在「仅管理员可点开奖」时不显示开奖/进度按钮；
+    管理员私聊管理卡（admin=True）含这两个按钮并附带原群 chat_id。"""
+    tag = cfg.get("tag", "0")
+    suffix = (":" + str(origin_chat)) if (admin and origin_chat) else ""
+    rows = []
+    if not admin and cfg.get("join_mode") in ("点击按钮参与", "按钮+关键词"):
+        rows.append([btn(cfg.get("join_btn", "🎉 我要参与"), lottery_cb(nid, tag, "join"))])
+    if admin or not cfg.get("admin_only_draw"):
+        rows.append([btn(cfg.get("draw_btn", "🏁 立即开奖"), lottery_cb(nid, tag, "draw") + suffix),
+                     btn("📋 查看进度", lottery_cb(nid, tag, "info") + suffix)])
+    return {"inline_keyboard": rows}
+
+
+def lottery_join_state(row, user_id, name, weight=1.0, msg_count=None):
+    cfg = json_loads(row.get("params"), {}) or {}
+    state = json_loads(row.get("state"), {}) or {}
+    entries = list(state.get("participants") or [])
+    uid = str(user_id or "")
+    disp = str(name or "").strip()[:120] or ("用户" + uid[-6:] if uid else "匿名")
+    allow = bool(cfg.get("allow_rejoin"))
+    if msg_count is not None:
+        counts = dict(state.get("msg_counts") or {})
+        counts[uid] = int(msg_count)
+        state["msg_counts"] = counts
+    found = next((x for x in entries if uid and str(x.get("id") or "") == uid
+                  and str(x.get("id") or "") != ""), None)
+    if found is not None and not allow:
+        return state, False, "您已经报名过本轮抽奖啦，请等待开奖～"
+    if found is not None:
+        found["name"] = disp
+        found["n"] = int(found.get("n") or 1) + 1
+        return state, True, "再次报名成功！当前共 %d 人参与" % len(entries)
+    entries.append({"id": uid, "name": disp, "w": float(weight), "n": 1})
+    state["participants"] = entries
+    return state, True, "✅ 报名成功！当前共 %d 人参与" % len(entries)
+
+
+def lottery_finish(row, reason, state_override=None, send_msg=True):
+    cfg = json_loads(row.get("params"), {}) or {}
+    state = state_override if state_override is not None else (json_loads(row.get("state"), {}) or {})
+    entries = [(str(x.get("name") or ""), float(x.get("w") or 1))
+               for x in (state.get("participants") or [])]
+    k = row.get("k", "")
+    # 无人报名时禁止凭空开奖：手动开奖保持 open；到时间自动开奖则结束活动
+    if not entries:
+        is_manual = "手动" in str(reason or "")
+        tip = ("⚠️ 当前 0 人报名，暂不能开奖，请等待用户参与后再试～" if is_manual
+               else "⏰ 已到开奖时间，但无人参与，本次抽奖已结束")
+        res = {"ok": False, "empty": True, "error": tip, "kind": "result",
+               "mode": cfg.get("mode", "随机抽取"), "title": cfg.get("title", "🎉 抽奖结果"),
+               "winners": [], "total": 0, "count": cfg.get("count", 1),
+               "save_as": cfg.get("save_as", "lottery"), "reason": reason,
+               "tag": cfg.get("tag", "0")}
+        state["winners"] = []
+        state["result"] = res
+        lot_session_save(k, chat_id=row.get("chat_id", ""), node_id=row.get("node_id", ""),
+                         tag=row.get("tag", "0"), title=row.get("title", ""),
+                         status="open" if is_manual else "drawn",
+                         draw_at=row.get("draw_at", 0), target_count=row.get("target_count", 0),
+                         params=cfg, state=state, created_at=row.get("created_at"),
+                         drawn_at=0 if is_manual else time.time())
+        if send_msg:
+            resp = call_api(CONFIG.get("token", ""), "sendMessage",
+                            {"chat_id": row.get("chat_id") or "", "text": tip})
+            if not resp.get("ok"):
+                print("[抽奖无人报名提示发送失败] %s" % resp.get("error", ""), flush=True)
+        return res
+    cur = 0
+    if cfg.get("mode") == "顺序轮流":
+        try:
+            c = local_db()
+            lottery_ensure_table(c)
+            rr = c.execute("SELECT v FROM tgbot_lottery_cursor WHERE k=?", (k + "|cursor",)).fetchone()
+            cur = int(rr[0]) if rr else 0
+            c.close()
+        except Exception:
+            cur = 0
+    rng = str(cfg.get("range") or "1-100")
+    m1 = re.match(r"^\s*(-?\d+)", rng)
+    m2 = re.search(r"[-~—至]\s*(-?\d+)", rng)
+    lo, hi = int(m1.group(1)) if m1 else 1, int(m2.group(1)) if m2 else 100
+    winners, total, next_cursor = lottery_draw(
+        cfg.get("mode", "随机抽取"), entries, int(cfg.get("count") or 1),
+        lo, hi, bool(cfg.get("shuffle")), cur)
+    state["winners"] = winners
+    res = {"ok": bool(winners), "error": "" if winners else "无人参与，本次抽奖已结束",
+           "kind": "result", "mode": cfg.get("mode", "随机抽取"),
+           "title": cfg.get("title", "🎉 抽奖结果"), "winners": winners,
+           "total": total, "count": cfg.get("count", 1), "save_as": cfg.get("save_as", "lottery"),
+           "reason": reason, "tag": cfg.get("tag", "0")}
+    state["result"] = res
+    lot_session_save(k, chat_id=row.get("chat_id", ""), node_id=row.get("node_id", ""),
+                     tag=row.get("tag", "0"), title=row.get("title", ""), status="drawn",
+                     draw_at=row.get("draw_at", 0), target_count=row.get("target_count", 0),
+                     params=cfg, state=state, created_at=row.get("created_at"), drawn_at=time.time())
+    if cfg.get("mode") == "顺序轮流":
+        try:
+            c = local_db()
+            lottery_ensure_table(c)
+            c.execute("INSERT INTO tgbot_lottery_cursor(k,v,updated_at) VALUES(?,?,?) "
+                      "ON CONFLICT(k) DO UPDATE SET v=excluded.v, updated_at=excluded.updated_at",
+                      (k + "|cursor", int(next_cursor), time.time()))
+            c.commit(); c.close()
+        except Exception:
+            pass
+    text = lottery_desc_text(cfg, state, "drawn", reason)
+    if send_msg:
+        resp = call_api(CONFIG.get("token", ""), "sendMessage",
+                        {"chat_id": row.get("chat_id") or "", "text": text})
+        if not resp.get("ok"):
+            print("[开奖消息发送失败] %s" % resp.get("error", ""), flush=True)
+    return res
+
+
+def lottery_handle_event(event):
+    """返回 (steps, notices, consumed_result)；按钮回调直接消费，关键词/消息计数追加通知。"""
+    chat_id = str(event.get("chat_id") or "")
+    uid = str(event.get("user_id") or "")
+    name = str(event.get("first_name") or event.get("username") or "")
+    ev_type = str(event.get("type") or "")
+    text = str(event.get("text") or "")
+    cb = str(event.get("callback") or "")
+    token = CONFIG.get("token", "")
+    api_base = CONFIG.get("api_base") or "https://api.telegram.org"
+    steps, notices = [], []
+    toast, toast_alert = "", False
+
+    def _notice(txt, status="open", reason=""):
+        return {"text": txt, "send": bool(token)}
+
+    def _done(alert=False):
+        return {"ok": True, "matched": True, "steps": steps, "error": "",
+                "toast": toast[:190], "toast_alert": bool(alert or toast_alert)}
+
+    def _target_hit(sess, cfg, state, reason):
+        tc = int(cfg.get("target_count") or 0)
+        if tc > 0 and len(state.get("participants") or []) >= tc and \
+                cfg.get("draw_trigger") in ("满足人数开奖", "时间或人数先到"):
+            return lottery_finish(sess, reason, state_override=state, send_msg=False)
+        return None
+
+    if ev_type == "callback" and cb.startswith("lot:"):
+        parts = cb.split(":")
+        if len(parts) >= 4:
+            nid, tag, act = parts[1], parts[2], parts[3]
+            origin = parts[4] if len(parts) >= 5 else ""
+            lookup_chat = origin or chat_id
+            rows = [r for r in lot_sessions(lookup_chat) if str(r.get("node_id")) == nid
+                    and str(r.get("tag") or "0") == tag]
+            if not rows:
+                rows = lot_sessions(lookup_chat)
+            if not rows and origin:
+                rows = [r for r in lot_sessions() if str(r.get("node_id")) == nid
+                        and str(r.get("tag") or "0") == tag]
+            row = rows[0] if rows else None
+            if not row:
+                steps.append({"node": "抽奖", "type": "action.lottery", "status": "err",
+                              "detail": "活动不存在"})
+                return (steps, [_notice("⚠️ 该抽奖活动不存在或已结束，请重新发起。")],
+                        {"ok": True, "matched": True, "steps": steps, "error": "",
+                         "toast": "⚠️ 抽奖活动不存在或已结束", "toast_alert": True})
+            cfg = json_loads(row.get("params"), {}) or {}
+            state = json_loads(row.get("state"), {}) or {}
+            if act == "join":
+                state, joined, msg = lottery_join_state(row, uid, name)
+                if joined:
+                    lot_session_save(row["k"], chat_id=chat_id, node_id=row.get("node_id"),
+                                     tag=row.get("tag"), title=row.get("title"), status="open",
+                                     draw_at=row.get("draw_at"), target_count=row.get("target_count"),
+                                     params=cfg, state=state, created_at=row.get("created_at"))
+                steps.append({"node": "抽奖报名", "type": "action.lottery", "id": row.get("node_id"),
+                              "status": "ok" if joined else "blocked", "detail": msg})
+                res = _target_hit(row, cfg, state, "人数达标自动开奖") if joined else None
+                toast, toast_alert = msg, not joined
+                notices.append(_notice(lottery_desc_text(cfg, state, "drawn", "人数达标自动开奖")
+                                       if res else msg, "drawn" if res else "open",
+                                       "人数达标自动开奖" if res else ""))
+                if res:
+                    toast = "🎉 报名成功，人数达标已自动开奖！"
+                    steps.append({"node": "抽奖开奖", "type": "action.lottery",
+                                  "id": row.get("node_id"), "status": "ok",
+                                  "detail": "开奖：" + "、".join(res["winners"])[:120]})
+            elif act == "draw":
+                if cfg.get("admin_only_draw") and uid not in set(
+                        str(a.get("user_id")) for a in list_admins()):
+                    msg = "⛔ 仅管理员可以开奖（当前用户：" + (name or (uid or "未知")) + "）"
+                    steps.append({"node": "抽奖开奖", "type": "action.lottery",
+                                  "status": "blocked", "detail": msg})
+                    notices.append(_notice(msg))
+                    return steps, notices, {"ok": True, "matched": True, "steps": steps, "error": "",
+                                            "toast": "⛔ 仅管理员可以开奖", "toast_alert": True}
+                res = lottery_finish(row, "管理员手动开奖", state_override=state, send_msg=False)
+                if res.get("empty"):
+                    notices.append(_notice(res["error"]))
+                    steps.append({"node": "抽奖开奖", "type": "action.lottery", "id": row.get("node_id"),
+                                  "status": "blocked", "detail": res["error"]})
+                    toast, toast_alert = res["error"], True
+                else:
+                    _result_txt = lottery_desc_text(cfg, state, "drawn", "管理员手动开奖")
+                    notices.append(_notice(_result_txt, "drawn", "管理员手动开奖"))
+                    steps.append({"node": "抽奖开奖", "type": "action.lottery", "id": row.get("node_id"),
+                                  "status": "ok", "detail": "开奖：" + "、".join(res["winners"])[:120]})
+                    toast = "🏁 开奖成功：" + ("、".join(res["winners"])[:120] or "已完成")
+                    if origin and origin != chat_id and token:
+                        try:
+                            call_api(token, "sendMessage", {"chat_id": origin, "text": _result_txt},
+                                     api_base)
+                        except Exception as _e:
+                            print("[抽奖群开奖公告发送失败] %s" % _e, flush=True)
+            elif act == "info":
+                notices.append(_notice(lottery_desc_text(cfg, state, "open")))
+                steps.append({"node": "抽奖进度", "type": "action.lottery", "id": row.get("node_id"),
+                              "status": "ok", "detail": "查看进度"})
+                toast = "📋 当前报名 %d 人（名额 %d 位）" % (
+                    len(state.get("participants") or []), int(cfg.get("count") or 1))
+            else:
+                notices.append(_notice("⚠️ 未知活动操作"))
+                toast, toast_alert = "⚠️ 未知活动操作", True
+            return steps, notices, _done()
+
+    if ev_type in ("message", "edited_message", "channel_post") and chat_id and uid:
+        for row in lot_sessions(chat_id):
+            cfg = json_loads(row.get("params"), {}) or {}
+            state = json_loads(row.get("state"), {}) or {}
+            jm = cfg.get("join_mode") or ""
+            joined, hit, msg, reason = False, False, "", ""
+            if jm in ("发送关键词参与", "按钮+关键词") and lottery_keyword_hit(
+                    text, cfg.get("keyword", ""), cfg.get("keyword_match", "包含")):
+                state, joined, msg = lottery_join_state(row, uid, name)
+                hit = True
+                reason = "关键词报名达标开奖"
+            elif jm == "群消息计数参与":
+                counts = dict(state.get("msg_counts") or {})
+                prev = int(counts.get(uid) or 0)
+                counts[uid] = prev + 1
+                need = int(cfg.get("min_messages") or 10)
+                state["msg_counts"] = counts
+                if counts[uid] >= need:
+                    state, joined, msg = lottery_join_state(row, uid, name, msg_count=counts[uid])
+                    if prev < need:
+                        msg = "🎉 发言满 " + str(need) + " 条，已自动获得抽奖资格！当前共 " + \
+                              str(len(state.get("participants") or [])) + " 人参与"
+                        hit = True
+                    reason = "消息数达标开奖"
+                else:
+                    lot_session_save(row["k"], chat_id=chat_id, node_id=row.get("node_id"),
+                                     tag=row.get("tag"), title=row.get("title"), status="open",
+                                     draw_at=row.get("draw_at"), target_count=row.get("target_count"),
+                                     params=cfg, state=state, created_at=row.get("created_at"))
+            if hit or joined:
+                lot_session_save(row["k"], chat_id=chat_id, node_id=row.get("node_id"),
+                                 tag=row.get("tag"), title=row.get("title"), status="open",
+                                 draw_at=row.get("draw_at"), target_count=row.get("target_count"),
+                                 params=cfg, state=state, created_at=row.get("created_at"))
+                steps.append({"node": "抽奖报名", "type": "action.lottery", "id": row.get("node_id"),
+                              "status": "ok" if joined else "blocked", "detail": msg})
+                res = _target_hit(row, cfg, state, reason) if joined else None
+                notices.append(_notice(lottery_desc_text(cfg, state, "drawn", reason)
+                                       if res else msg, "drawn" if res else "open",
+                                       reason if res else ""))
+                if res:
+                    steps.append({"node": "抽奖开奖", "type": "action.lottery",
+                                  "id": row.get("node_id"), "status": "ok",
+                                  "detail": "开奖：" + "、".join(res["winners"])[:120]})
+    return steps, notices, None
+
+
+def check_lottery_timers():
+    for row in lot_sessions(due=True):
+        try:
+            lottery_finish(row, "到时间自动开奖")
+        except Exception as e:
+            print("[定时开奖异常] %s" % e, flush=True)
+
+
+# ---------------------------------------------------------------------------
+# 「抽奖设置」交互向导（独立导出包同步实现）
+# ---------------------------------------------------------------------------
+
+LSET_FIELDS = (
+    "title", "desc", "join_mode", "keyword", "keyword_match", "min_messages",
+    "join_btn", "draw_trigger", "target_count", "draw_time", "draw_btn",
+    "admin_only_draw", "allow_rejoin", "count", "mode", "tag", "save_as",
+)
+LSET_ASK_FIELDS = {
+    "title": ("设置活动标题", "请直接发送新的活动标题（最多 120 字）", 120, "text"),
+    "desc": ("设置活动说明 / 奖品", "请发送活动说明或奖品描述，发送「清空」可清除", 600, "text"),
+    "keyword": ("设置参与关键词", "请发送参与关键词，多个用逗号/换行分隔（最多 200 字）", 200, "text"),
+    "target_count": ("设置开奖人数", "请发送报名达到多少人自动开奖（1-100000 的整数）", 10, "int"),
+    "draw_time": ("设置开奖时间", "请发送开奖时间，如 +30分钟 / 2小时 / 2026-12-31 20:00 / 20:00", 80, "text"),
+    "min_messages": ("设置发言门槛", "请发送需要在本群发满多少条消息才获得参与资格（1-100000）", 10, "int"),
+    "count": ("设置中奖名额", "请发送抽取几位中奖者（1-100 的整数）", 10, "int"),
+    "join_btn": ("设置参与按钮文字", "请发送参与按钮文字（最多 60 字）", 60, "text"),
+    "tag": ("设置活动标识", "请发送活动标识（同群并行多个抽奖时使用，留空为默认）", 10, "tag"),
+}
+LSET_FIELD_LABELS = {
+    "title": "活动标题", "desc": "活动说明", "join_mode": "参与方式", "keyword": "参与关键词",
+    "keyword_match": "关键词匹配", "min_messages": "发言门槛", "draw_trigger": "开奖条件",
+    "target_count": "开奖人数", "draw_time": "开奖时间", "count": "中奖名额",
+    "admin_only_draw": "仅管理员开奖", "allow_rejoin": "允许重复报名", "tag": "活动标识",
+    "mode": "抽奖算法", "save_as": "结果变量",
+}
+LSET_JM_OPTS = ("点击按钮参与", "发送关键词参与", "按钮+关键词", "群消息计数参与", "按名单参与")
+LSET_DT_OPTS = ("满足人数开奖", "指定时间开奖", "时间或人数先到", "手动开奖")
+
+
+def lset_ensure_table(c):
+    c.execute("CREATE TABLE IF NOT EXISTS tgbot_lottery_setup "
+              "(k TEXT PRIMARY KEY, chat_id TEXT, user_id TEXT, node_id TEXT, "
+              "cfg TEXT DEFAULT '{}', step TEXT DEFAULT 'menu', await_field TEXT DEFAULT '', "
+              "updated_at REAL)")
+
+
+def lset_key(nid, chat_id, uid):
+    return "lset|%s|%s|%s" % (nid, chat_id or "", uid or "")
+
+
+def lset_get(k):
+    try:
+        c = local_db()
+        c.row_factory = sqlite3.Row
+        lset_ensure_table(c)
+        r = c.execute("SELECT * FROM tgbot_lottery_setup WHERE k=?", (k,)).fetchone()
+        d = dict(zip(r.keys(), r)) if r else None
+        c.close()
+        return d
+    except Exception:
+        return None
+
+
+def lset_save(k, **kw):
+    try:
+        c = local_db()
+        lset_ensure_table(c)
+        old = lset_get(k) or {}
+        raw_cfg = kw.get("cfg")
+        if raw_cfg is None:
+            raw_cfg = json_loads(old.get("cfg"), {}) or {}
+        c.execute("INSERT OR REPLACE INTO tgbot_lottery_setup "
+                  "(k, chat_id, user_id, node_id, cfg, step, await_field, updated_at) "
+                  "VALUES(?,?,?,?,?,?,?,?)",
+                  (k, str(kw.get("chat_id", old.get("chat_id") or "")),
+                   str(kw.get("user_id", old.get("user_id") or "")),
+                   str(kw.get("node_id", old.get("node_id") or "")),
+                   json.dumps(raw_cfg, ensure_ascii=False),
+                   str(kw.get("step", old.get("step") or "menu")),
+                   str(kw.get("await_field", old.get("await_field") or "")),
+                   time.time()))
+        c.commit()
+        c.close()
+    except Exception as e:
+        print("[抽奖设置草稿保存失败] %s" % e, flush=True)
+
+
+def lset_del(k):
+    try:
+        c = local_db()
+        lset_ensure_table(c)
+        c.execute("DELETE FROM tgbot_lottery_setup WHERE k=?", (k,))
+        c.commit()
+        c.close()
+    except Exception:
+        pass
+
+
+def lset_find_await(chat_id, uid):
+    try:
+        c = local_db()
+        c.row_factory = sqlite3.Row
+        lset_ensure_table(c)
+        r = c.execute("SELECT * FROM tgbot_lottery_setup "
+                      "WHERE chat_id=? AND user_id=? AND await_field!='' "
+                      "ORDER BY updated_at DESC LIMIT 1", (str(chat_id), str(uid))).fetchone()
+        d = dict(zip(r.keys(), r)) if r else None
+        c.close()
+        return d
+    except Exception:
+        return None
+
+
+def lset_cb(nid, act, val=""):
+    s = "lset:%s:%s" % (nid, act)
+    if val:
+        s += ":" + str(val)
+    return s[:64]
+
+
+def lset_summary(cfg):
+    jm = cfg.get("join_mode") or "点击按钮参与"
+    join_txt = {
+        "点击按钮参与": "点「" + str(cfg.get("join_btn") or "🎉 我要参与") + "」报名",
+        "发送关键词参与": "发送「" + str(cfg.get("keyword") or "我要抽奖") + "」报名",
+        "按钮+关键词": "点按钮或发送「" + str(cfg.get("keyword") or "我要抽奖") + "」报名",
+        "群消息计数参与": "本群发言满 " + str(cfg.get("min_messages") or 10) + " 条",
+        "按名单参与": "按预设名单参与",
+    }.get(jm, jm)
+    dt = cfg.get("draw_trigger") or "满足人数开奖"
+    draw_txt = {
+        "满足人数开奖": "满 " + str(cfg.get("target_count") or 10) + " 人自动开奖",
+        "指定时间开奖": (lottery_fmt_time(cfg.get("draw_at")) or str(cfg.get("draw_time") or "指定时间")) + " 自动开奖",
+        "时间或人数先到": "满 " + str(cfg.get("target_count") or 10) + " 人或到点先到即开奖",
+        "手动开奖": "管理员手动开奖",
+    }.get(dt, dt)
+    return ("📌 参与：" + join_txt + "\n" +
+            "⏰ 开奖：" + draw_txt + "\n" +
+            "🎁 名额：抽取 " + str(cfg.get("count") or 1) + " 位中奖者\n" +
+            "🔐 仅管理员开奖：" + ("是" if cfg.get("admin_only_draw") else "否"))
+
+
+def lset_panel(row, prompt=""):
+    cfg = json_loads(row.get("cfg"), {}) or {}
+    step = str(row.get("step") or "menu")
+    nid = str(row.get("node_id") or "")
+    title = "⚙️ 抽奖设置"
+    rows = []
+    body = lset_summary(cfg)
+    if step == "jm":
+        title = "⚙️ 抽奖设置 · 选择参与方式"
+        rows = [[btn(x, lset_cb(nid, "set", "join_mode|" + x))] for x in LSET_JM_OPTS]
+        rows.append([btn("🔙 返回", lset_cb(nid, "menu"))])
+    elif step == "dt":
+        title = "⚙️ 抽奖设置 · 选择开奖条件"
+        rows = [[btn(x, lset_cb(nid, "set", "draw_trigger|" + x))] for x in LSET_DT_OPTS]
+        rows.append([btn("🔙 返回", lset_cb(nid, "menu"))])
+    elif step == "more":
+        title = "⚙️ 抽奖设置 · 更多选项"
+        rows = [
+            [btn("🔑 关键词：" + str(cfg.get("keyword") or "我要抽奖"), lset_cb(nid, "ask", "keyword")),
+             btn("✍️ 活动标题", lset_cb(nid, "ask", "title"))],
+            [btn("📝 活动说明", lset_cb(nid, "ask", "desc")),
+             btn("👥 开奖人数：" + str(cfg.get("target_count") or 10), lset_cb(nid, "ask", "target_count"))],
+            [btn("⏱ 开奖时间：" + str(cfg.get("draw_time") or "+30分钟"), lset_cb(nid, "ask", "draw_time")),
+             btn("🏆 中奖名额：" + str(cfg.get("count") or 1), lset_cb(nid, "ask", "count"))],
+            [btn("💬 发言门槛：" + str(cfg.get("min_messages") or 10), lset_cb(nid, "ask", "min_messages")),
+             btn("🔁 重复报名：" + ("允许" if cfg.get("allow_rejoin") else "禁止"),
+                 lset_cb(nid, "set", "allow_rejoin|" + ("是" if not cfg.get("allow_rejoin") else "否")))],
+            [btn("🛡 仅管理员开奖：" + ("是" if cfg.get("admin_only_draw") else "否"),
+                 lset_cb(nid, "set", "admin_only_draw|" + ("否" if cfg.get("admin_only_draw") else "是"))),
+             btn("🏷 活动标识", lset_cb(nid, "ask", "tag"))],
+            [btn("🔙 返回", lset_cb(nid, "menu"))],
+        ]
+    else:
+        jm = cfg.get("join_mode") or "点击按钮参与"
+        dt = cfg.get("draw_trigger") or "满足人数开奖"
+        rows = [
+            [btn("👥 参与方式：" + jm, lset_cb(nid, "jm")),
+             btn("⏰ 开奖条件：" + dt, lset_cb(nid, "dt"))],
+            [btn("🎁 中奖名额：" + str(cfg.get("count") or 1), lset_cb(nid, "ask", "count")),
+             btn("⚙️ 更多设置", lset_cb(nid, "more"))],
+            [btn("✅ 立即发起抽奖", lset_cb(nid, "go")),
+             btn("❌ 取消", lset_cb(nid, "cancel"))],
+        ]
+    return {"text": title + "\n" + body + ("\n\n" + prompt if prompt else ""),
+            "markup": {"inline_keyboard": rows},
+            "step": step, "cfg": cfg, "nid": nid}
+
+
+def lset_launch(nid, cfg_raw, ctx, token):
+    steps = []
+    cfg = lottery_campaign_params(cfg_raw, ctx)
+    chat_id = str(ctx.get("chat_id") or "")
+    k = lottery_session_key(nid, chat_id, cfg["tag"])
+    state = {"participants": [], "msg_counts": {}}
+    if cfg["join_mode"] == "按名单参与":
+        for nm, wt in lottery_entries(cfg["participants"], cfg["mode"] == "权重抽取"):
+            state["participants"].append({"id": "", "name": nm, "w": wt, "n": 1})
+    lset_del(lset_key(nid, chat_id, str(ctx.get("user_id") or "")))
+    lot_session_save(k, chat_id=chat_id, node_id=nid, tag=cfg["tag"],
+                     title=cfg["title"], status="open", draw_at=cfg["draw_at"],
+                     target_count=cfg["target_count"], params=cfg, state=state)
+    txt = lottery_desc_text(cfg, state, "open")
+    kb = lottery_markup(cfg, nid)
+    notices = [{"text": txt, "kind": "lottery", "send": True, "markup": kb}]
+    _admin_note = ""
+    if cfg.get("admin_only_draw") and token:
+        _admin_kb = lottery_markup(cfg, nid, admin=True, origin_chat=chat_id)
+        _admin_txt = "🔧 抽奖管理卡（仅管理员可见）\n" + txt
+        _admin_ids = [str(a.get("user_id")) for a in list_admins() if a.get("user_id")]
+        for _aid in _admin_ids:
+            try:
+                _adm_res = call_api(token, "sendMessage",
+                                    {"chat_id": _aid, "text": _admin_txt,
+                                     "reply_markup": _admin_kb})
+                if not _adm_res.get("ok"):
+                    print("[管理卡发送失败] %s %s" %
+                          (_aid, _adm_res.get("error", "")), flush=True)
+            except Exception as _ae:
+                print("[管理卡发送异常] %s %s" % (_aid, _ae), flush=True)
+        _admin_note = " · 管理卡已私发 %d 位管理员" % len(_admin_ids)
+    sv = cfg["save_as"]
+    ctx.setdefault("vars", {})[sv] = k
+    ctx["vars"][sv + ".id"] = k
+    ctx["vars"][sv + ".title"] = cfg["title"]
+    ctx["vars"][sv + ".status"] = "open"
+    ctx["vars"][sv + ".key"] = cfg["tag"]
+    ctx[sv] = k
+    steps.append({"node": "抽奖设置 · 发起", "type": "action.lottery_setup", "id": nid,
+                  "status": "ok", "detail": "发起抽奖：" + cfg["title"] + " · " +
+                  cfg["join_mode"] + " · " + cfg["draw_trigger"] + _admin_note})
+    return steps, notices
+
+
+def lottery_setup_handle_event(event, ctx=None):
+    """抽奖设置向导事件拦截；返回 consumed_result，非向导事件返回 None。"""
+    chat_id = str(event.get("chat_id") or "")
+    uid = str(event.get("user_id") or "")
+    name = str(event.get("first_name") or event.get("username") or "")
+    if str(event.get("source") or "") in ("test", "sim") and not uid:
+        uid = "sim:" + (name or "user")
+    ev_type = str(event.get("type") or "")
+    text = str(event.get("text") or "")
+    cb = str(event.get("callback") or "")
+    is_test = str(event.get("source") or "") in ("test", "sim")
+    admins = set(str(a.get("user_id")) for a in list_admins() if a.get("user_id"))
+    token = CONFIG.get("_token") or ""
+
+    def _res(steps, notices, message="", tip="", alert=False):
+        cards = [{"text": n["text"], "kind": n.get("kind", "text"),
+                  "markup": n.get("markup", {}), "lottery": None}
+                 for n in notices]
+        if not tip:
+            bad = any(s.get("status") in ("err", "blocked") for s in steps)
+            tip = "⚠️ 操作失败，请重试" if bad else ("✅ 已处理" if ev_type == "callback" else "")
+            alert = bad
+        return {"ok": True, "matched": True, "steps": steps,
+                "replies": [n["text"] for n in notices], "cards": cards,
+                "menus": [], "message": message,
+                "toast": tip[:190], "toast_alert": bool(alert)}
+
+    def _panel_notice(panel):
+        return {"text": panel["text"], "kind": "lottery", "send": True,
+                "markup": panel["markup"]}
+
+    if ev_type == "callback" and cb.startswith("lset:"):
+        parts = cb.split(":", 3)
+        if len(parts) < 3:
+            return None
+        nid, act = parts[1], parts[2]
+        val = parts[3] if len(parts) >= 4 else ""
+        k = lset_key(nid, chat_id, uid)
+        row = lset_get(k)
+        pnode_cfg = json_loads(row.get("cfg"), None) if row else None
+        if not isinstance(pnode_cfg, dict):
+            pnode_cfg = {}
+            try:
+                for _n in (CONFIG.get("graph") or {}).get("nodes", []):
+                    if _n.get("id") == nid:
+                        pnode_cfg = _n.get("params") or {}
+                        break
+            except Exception:
+                pass
+        admin_only = str(pnode_cfg.get("_admin_only_setup") or pnode_cfg.get("admin_only_setup") or "否") == "是"
+        if admin_only and not is_test and uid not in admins:
+            return _res([{"node": "抽奖设置", "type": "action.lottery_setup", "id": nid,
+                          "status": "blocked", "detail": "非管理员设置被拦截"}],
+                        [{"text": "⛔ 仅管理员可以设置抽奖活动。", "kind": "text", "send": True}],
+                        tip="⛔ 仅管理员可以设置抽奖活动", alert=True)
+        if not row:
+            return _res([{"node": "抽奖设置", "type": "action.lottery_setup", "id": nid,
+                          "status": "err", "detail": "设置会话已过期"}],
+                        [{"text": "⚠️ 设置会话已过期，请重新发送 /抽奖 开始设置。",
+                          "kind": "text", "send": True}],
+                        tip="⚠️ 设置会话已过期，请重新发起", alert=True)
+        if act == "cancel":
+            lset_del(k)
+            return _res([{"node": "抽奖设置 · 取消", "type": "action.lottery_setup", "id": nid,
+                          "status": "ok", "detail": "已取消设置"}],
+                        [{"text": "✅ 已取消本次抽奖设置。", "kind": "text", "send": True}],
+                        tip="✅ 已取消本次抽奖设置")
+        if act == "go":
+            launch_ctx = dict(ctx or {})
+            launch_ctx.update({"chat_id": chat_id, "user_id": uid, "first_name": name})
+            launch_ctx.setdefault("vars", {})
+            steps, notices = lset_launch(nid, pnode_cfg, launch_ctx, token)
+            return _res(steps, notices, tip="🚀 抽奖活动已发起")
+        if act == "menu":
+            lset_save(k, step="menu", await_field="")
+            return _res([], [_panel_notice(lset_panel(lset_get(k) or row))],
+                        tip="✅ 已返回抽奖设置")
+        if act in ("jm", "dt", "more"):
+            lset_save(k, step=act, await_field="")
+            return _res([], [_panel_notice(lset_panel(lset_get(k) or row))],
+                        tip="✅ 已切换设置项")
+        if act == "set" and "|" in val:
+            field, _, newv = val.partition("|")
+            if field in LSET_FIELDS:
+                if field in ("admin_only_draw", "allow_rejoin"):
+                    pnode_cfg[field] = newv == "是"
+                else:
+                    pnode_cfg[field] = newv[:600]
+                if field == "draw_time":
+                    pnode_cfg["draw_at"] = lottery_parse_time(newv)
+                if field == "draw_trigger" and newv == "指定时间开奖" and not pnode_cfg.get("draw_at"):
+                    pnode_cfg["draw_at"] = lottery_parse_time(pnode_cfg.get("draw_time") or "+30分钟")
+                lset_save(k, cfg=pnode_cfg, step="menu", await_field="")
+                tip = "✅ 已设置「" + LSET_FIELD_LABELS.get(field, field) + "」：" + newv[:60]
+                return _res([{"node": "抽奖设置", "type": "action.lottery_setup", "id": nid,
+                              "status": "ok", "detail": tip}],
+                            [_panel_notice(lset_panel(lset_get(k) or row, tip))], tip=tip)
+        if act == "ask" and val in LSET_ASK_FIELDS:
+            hd, prompt, _, _ = LSET_ASK_FIELDS[val]
+            lset_save(k, step="menu", await_field=val)
+            return _res([], [{"text": "✍️ " + hd + "\n" + prompt + "\n（发送「取消」退出本次输入）",
+                              "kind": "text", "send": True}], tip="✍️ 请发送新的" + hd)
+        return _res([], [_panel_notice(lset_panel(row, "⚠️ 未识别的操作，请重新选择。"))],
+                    tip="⚠️ 未识别的操作，请重新选择", alert=True)
+
+    if ev_type in ("message", "edited_message") and chat_id and uid and text:
+        row = lset_find_await(chat_id, uid)
+        if not row:
+            return None
+        field = str(row.get("await_field") or "")
+        if field not in LSET_ASK_FIELDS:
+            return None
+        nid = str(row.get("node_id") or "")
+        k = row["k"]
+        cfg = json_loads(row.get("cfg"), {}) or {}
+        admin_only = str(cfg.get("_admin_only_setup") or "否") == "是"
+        if admin_only and not is_test and uid not in admins:
+            return _res([{"node": "抽奖设置", "type": "action.lottery_setup", "id": nid,
+                          "status": "blocked", "detail": "非管理员输入被拦截"}],
+                        [{"text": "⛔ 仅管理员可以设置抽奖活动。", "kind": "text", "send": True}])
+        val = text.strip()
+        if val in ("取消", "/cancel", "❌ 取消"):
+            lset_save(k, await_field="", step="menu")
+            return _res([], [_panel_notice(lset_panel(lset_get(k) or row, "已取消本次输入。"))])
+        _, _, limit, kind = LSET_ASK_FIELDS[field]
+        err = ""
+        if kind == "int":
+            try:
+                n = int(float(val))
+                if n < 1:
+                    raise ValueError()
+                val = str(min(n, 100000 if field != "count" else 100))
+            except (ValueError, TypeError):
+                err = "⚠️ 请输入 1 以上的整数，请重新发送："
+        elif kind == "tag":
+            val = lottery_tag_key(val)
+        else:
+            val = val[:limit]
+        if err:
+            return _res([], [{"text": err, "kind": "text", "send": True}])
+        if field == "desc" and val in ("清空", "无", "none"):
+            val = ""
+        cfg[field] = val
+        if field == "draw_time":
+            cfg["draw_at"] = lottery_parse_time(val)
+        if field == "title" and not val:
+            cfg["title"] = "🎉 群抽奖活动"
+        lset_save(k, cfg=cfg, await_field="", step="menu")
+        tip = "✅ 已设置「" + LSET_FIELD_LABELS.get(field, field) + "」：" + (val[:60] or "（空）")
+        return _res([{"node": "抽奖设置", "type": "action.lottery_setup", "id": nid,
+                      "status": "ok", "detail": tip}],
+                    [_panel_notice(lset_panel(lset_get(k) or row, tip))])
+    return None
+
+
 def json_loads(raw, default):
     if raw in (None, ""):
         return default
@@ -626,6 +1663,13 @@ def admin_ids(raw):
         if x:
             out.add(x)
     return out
+
+
+def effective_admins(params, ctx):
+    """节点管理员 ID ∪ 当前机器人全局管理员账号（tgbot_admins 表）。"""
+    admins = admin_ids(render_vars(str((params or {}).get("admin_ids") or ""), ctx))
+    admins |= set(str(a.get("user_id")) for a in list_admins())
+    return admins
 
 
 def fhash(s):
@@ -832,8 +1876,7 @@ def trigger_denied(node, event, ctx):
     if chats == "仅群聊" and ct in ("", "private"):
         return "该命令仅在群聊 / 频道中可用（当前为私聊）"
     if roles in ("仅管理员", "仅普通用户"):
-        admins = admin_ids(render_vars(str(p.get("admin_ids") or ""), ctx))
-        admins |= set(str(a.get("user_id")) for a in list_admins())
+        admins = effective_admins(p, ctx)
         uid = str(event.get("user_id") or "")
         is_admin = bool(admins) and uid in admins
         if roles == "仅管理员" and not is_admin:
@@ -1029,7 +2072,7 @@ def video_manage_run(node, event, ctx, token, add_reply, step):
         per_page = max(1, min(int(float(p.get("per_page") or 6) or 6), 30))
     except (ValueError, TypeError):
         per_page = 6
-    admins = admin_ids(render_vars(p.get("admin_ids", ""), ctx))
+    admins = effective_admins(p, ctx)
     user_id = str(ctx.get("user_id") or "")
     is_admin = (not admins) or (user_id in admins)
     cb = str(event.get("callback") or "")
@@ -1124,7 +2167,7 @@ def channel_manage_run(node, event, ctx, token, add_reply, step):
     nid = node["id"]
     prefix = "chan:" + nid + ":"
     mode = p.get("mode") or "自动批准"
-    admins = admin_ids(render_vars(p.get("admin_ids", ""), ctx))
+    admins = effective_admins(p, ctx)
     welcome_tpl = str(p.get("welcome") or "")
     chat_filter = [x.strip() for x in str(p.get("chat_ids") or "").replace("，", ",").split(",") if x.strip()]
     ev_type = str(event.get("type") or "")
@@ -1219,7 +2262,7 @@ def user_manage_run(node, event, ctx, token, add_reply, step):
     except (ValueError, TypeError):
         per_page = 8
     allow_broadcast = str(p.get("allow_broadcast") or "允许") != "禁止"
-    super_admins = admin_ids(render_vars(str(p.get("admin_ids") or ""), ctx))
+    super_admins = effective_admins(p, ctx)
     cb = str(event.get("callback") or "")
     rest = cb[len(prefix):] if cb.startswith(prefix) else ""
     uid = str(ctx.get("user_id") or "")
@@ -1463,6 +2506,43 @@ def run_graph(event):
     token = CONFIG.get("_token") or ""
     api_base = (CONFIG.get("api_base") or "https://api.telegram.org")
 
+    def add_reply(text, kind="text", media=None, markup=None, send=False):
+        """记录回复；send=True 时真实发送带可选键盘的消息（自接管节点菜单 / 提示）。"""
+        say("out", text, ctx.get("chat_id", ""), kind)
+        if send:
+            payload = {"chat_id": ctx.get("chat_id") or "", "text": text or " "}
+            if markup:
+                payload["reply_markup"] = markup
+            res = call_api(token, "sendMessage", payload)
+            if not res.get("ok"):
+                print("[发送失败] %s" % res.get("error", ""), flush=True)
+
+    # 抽奖会话拦截：活动按钮回调直接消费；群关键词 / 消息计数报名追加通知后继续走节点流
+    try:
+        _lot_steps, _lot_notices, _lot_res = lottery_handle_event(event)
+    except Exception as _e:
+        print("[抽奖拦截异常] %s" % _e, flush=True)
+        _lot_steps, _lot_notices, _lot_res = [], [], None
+    if _lot_res:
+        _lot_res["replies"] = [n["text"] for n in _lot_notices]
+        for _n in _lot_notices:
+            add_reply(_n["text"], kind="lottery", send=_n.get("send"))
+        return _lot_res
+    for _n in _lot_notices:
+        add_reply(_n["text"], kind="lottery", send=_n.get("send"))
+
+    # 抽奖设置向导拦截
+    try:
+        _lset_res = lottery_setup_handle_event(event, ctx)
+    except Exception as _e:
+        print("[抽奖设置拦截异常] %s" % _e, flush=True)
+        _lset_res = None
+    if _lset_res:
+        for _n in _lset_res.get("cards", []):
+            add_reply(_n["text"], kind=_n.get("kind", "text"),
+                      markup=_n.get("markup"), send=True)
+        return _lset_res
+
     triggers = [n for n in nodes.values() if str(n.get("type") or "").startswith("trigger.")]
     matched = [n for n in triggers if match_trigger(n, event)]
     denied_steps = []
@@ -1499,25 +2579,16 @@ def run_graph(event):
     if not matched:
         for s in denied_steps:
             say("log", "权限拦截：" + (s.get("detail") or ""), ctx.get("chat_id", ""), s.get("node", ""))
-        return {"ok": True, "matched": bool(denied_steps), "replies": [], "error": ""}
+        return {"ok": True, "matched": bool(denied_steps), "steps": list(_lot_steps), "replies": [], "error": ""}
 
-    def add_reply(text, kind="text", media=None, markup=None, send=False):
-        """记录回复；send=True 时真实发送带可选键盘的消息（自接管节点菜单 / 提示）。"""
-        say("out", text, ctx.get("chat_id", ""), kind)
-        if send:
-            payload = {"chat_id": ctx.get("chat_id") or "", "text": text or " "}
-            if markup:
-                payload["reply_markup"] = markup
-            res = call_api(token, "sendMessage", payload)
-            if not res.get("ok"):
-                print("[发送失败] %s" % res.get("error", ""), flush=True)
-
-    q = deque([(n["id"], "") for n in matched])
+    base_ctx = dict(ctx)
+    base_ctx["vars"] = dict(ctx.get("vars") or {})
+    q = deque([(n["id"], "", base_ctx, {}) for n in matched])
     seen = set()
-    steps = list(denied_steps)
+    steps = list(_lot_steps) + list(denied_steps)
     error = ""
     while q and len(steps) < MAX_STEPS:
-        nid, via_branch = q.popleft()
+        nid, via_branch, parent_ctx, edge_vars = q.popleft()
         node = nodes.get(nid)
         if not node:
             continue
@@ -1525,6 +2596,11 @@ def run_graph(event):
         if key in seen:
             continue
         seen.add(key)
+        ctx = dict(parent_ctx)
+        ctx["vars"] = dict(parent_ctx.get("vars") or {})
+        ctx["edge_data"] = dict(edge_vars)
+        if edge_vars:
+            ctx["vars"].update(edge_vars)
         ntype = node["type"]
         p = node.get("params") or {}
         step = {"node": node.get("label") or ntype, "type": ntype, "id": nid, "status": "ok"}
@@ -1926,6 +3002,114 @@ def run_graph(event):
                     if not res.get("ok"):
                         step["status"] = "err"; step["detail"] = res.get("error", "投票发送失败")
                         error = step["detail"]
+            elif ntype == "action.lottery_setup":
+                is_test = str(event.get("source") or "") in ("test", "sim")
+                admin_only_setup = str(p.get("admin_only_setup") or "是") == "是"
+                if admin_only_setup and not is_test and \
+                        str(ctx.get("user_id") or "") not in effective_admins({}, ctx):
+                    step["status"] = "blocked"
+                    step["detail"] = "非管理员设置被拦截"
+                    add_reply("⛔ 仅管理员可以设置抽奖活动。", kind="text", send=True)
+                else:
+                    seed = lottery_campaign_params(dict(p, flow="发起抽奖"), ctx)
+                    seed["_admin_only_setup"] = "是" if admin_only_setup else "否"
+                    k = lset_key(nid, str(ctx.get("chat_id") or ""), str(ctx.get("user_id") or ""))
+                    lset_del(k)
+                    lset_save(k, chat_id=str(ctx.get("chat_id") or ""),
+                              user_id=str(ctx.get("user_id") or ""), node_id=nid,
+                              cfg=seed, step="menu", await_field="")
+                    panel = lset_panel(lset_get(k) or {},
+                                       "请点选下方按钮自定义抽奖条件，或点「✅ 立即发起抽奖」按当前设置开始。")
+                    add_reply(panel["text"], kind="lottery", markup=panel["markup"], send=True)
+                    step["detail"] = "打开抽奖设置向导：" + seed["title"]
+            elif ntype == "action.lottery":
+                if str(p.get("flow") or "即时开奖") == "发起抽奖":
+                    cfg = lottery_campaign_params(p, ctx)
+                    k = lottery_session_key(nid, ctx.get("chat_id", ""), cfg["tag"])
+                    state = {"participants": [], "msg_counts": {}}
+                    if cfg["join_mode"] == "按名单参与":
+                        for nm, wt in lottery_entries(cfg["participants"], cfg["mode"] == "权重抽取"):
+                            state["participants"].append({"id": "", "name": nm, "w": wt, "n": 1})
+                    lot_session_save(k, chat_id=ctx.get("chat_id", ""), node_id=nid,
+                                     tag=cfg["tag"], title=cfg["title"], status="open",
+                                     draw_at=cfg["draw_at"], target_count=cfg["target_count"],
+                                     params=cfg, state=state)
+                    txt = lottery_desc_text(cfg, state, "open")
+                    kb = lottery_markup(cfg, nid)
+                    add_reply(txt, kind="lottery", markup=kb, send=True)
+                    # 仅管理员可点开奖时：群公告不显示开奖/进度按钮，另给管理员私聊发管理卡
+                    _admin_note = ""
+                    if cfg.get("admin_only_draw") and token:
+                        _admin_kb = lottery_markup(cfg, nid, admin=True,
+                                                   origin_chat=str(ctx.get("chat_id") or ""))
+                        _admin_txt = "🔧 抽奖管理卡（仅管理员可见）\n" + txt
+                        _admin_ids = [str(a.get("user_id")) for a in list_admins() if a.get("user_id")]
+                        for _aid in _admin_ids:
+                            try:
+                                _adm_res = call_api(token, "sendMessage",
+                                                    {"chat_id": _aid, "text": _admin_txt,
+                                                     "reply_markup": _admin_kb})
+                                if not _adm_res.get("ok"):
+                                    print("[管理卡发送失败] %s %s" %
+                                          (_aid, _adm_res.get("error", "")), flush=True)
+                            except Exception as _ae:
+                                print("[管理卡发送异常] %s %s" % (_aid, _ae), flush=True)
+                        _admin_note = " · 管理卡已私发 %d 位管理员" % len(_admin_ids)
+                    sv = cfg["save_as"]
+                    ctx["vars"][sv] = k
+                    ctx["vars"][sv + ".id"] = k
+                    ctx["vars"][sv + ".title"] = cfg["title"]
+                    ctx["vars"][sv + ".status"] = "open"
+                    ctx[sv] = k
+                    step["detail"] = "发起抽奖：" + cfg["title"] + " · " + cfg["join_mode"] + \
+                                     " · " + cfg["draw_trigger"] + _admin_note
+                else:
+                    ckey = str(nid) + "|" + str(ctx.get("chat_id") or "")
+                    _cur_mode = str(p.get("mode") or "随机抽取") == "顺序轮流"
+                    cur = 0
+                    if _cur_mode:
+                        try:
+                            c = local_db()
+                            c.execute("CREATE TABLE IF NOT EXISTS tgbot_lottery_cursor "
+                                      "(k TEXT PRIMARY KEY, v INTEGER, updated_at REAL)")
+                            row = c.execute("SELECT v FROM tgbot_lottery_cursor WHERE k=?", (ckey,)).fetchone()
+                            cur = int(row[0]) if row else 0
+                            c.close()
+                        except Exception:
+                            cur = 0
+                    lres = lottery_run(p, ctx, cur)
+                    ltxt = lottery_text(lres)
+                    sv = lres["save_as"]
+                    if lres["ok"]:
+                        joined = "、".join(lres["winners"])
+                        ctx["vars"][sv] = joined
+                        ctx["vars"][sv + ".winners"] = joined
+                        ctx["vars"][sv + ".winner"] = lres["winners"][0]
+                        ctx["vars"][sv + ".count"] = str(len(lres["winners"]))
+                        ctx["vars"][sv + ".total"] = str(lres["total"])
+                        ctx["vars"][sv + ".mode"] = lres["mode"]
+                        ctx[sv] = joined
+                        if _cur_mode:
+                            try:
+                                c = local_db()
+                                c.execute("CREATE TABLE IF NOT EXISTS tgbot_lottery_cursor "
+                                          "(k TEXT PRIMARY KEY, v INTEGER, updated_at REAL)")
+                                c.execute("INSERT INTO tgbot_lottery_cursor(k,v,updated_at) VALUES(?,?,?) "
+                                          "ON CONFLICT(k) DO UPDATE SET v=excluded.v, updated_at=excluded.updated_at",
+                                          (ckey, int(lres["next_cursor"]), time.time()))
+                                c.commit(); c.close()
+                            except Exception:
+                                pass
+                        step["detail"] = "抽奖：" + lres["mode"] + " · " + joined[:120]
+                    else:
+                        step["status"] = "err"; step["detail"] = lres["error"]
+                        error = step["detail"]
+                    add_reply(ltxt)
+                    if token:
+                        resp = call_api(token, "sendMessage", {"chat_id": ctx["chat_id"] or "", "text": ltxt})
+                        if not resp.get("ok"):
+                            step["status"] = "err"; step["detail"] = resp.get("error", "抽奖结果发送失败")
+                            error = step["detail"]
             elif ntype == "action.location":
                 try:
                     lat = float(render_vars(p.get("latitude") or "0", ctx) or 0)
@@ -1965,7 +3149,7 @@ def run_graph(event):
                 act = str(p.get("action") or "禁言").strip()
                 chat = render_vars(p.get("chat_id", ""), ctx).strip() or str(ctx.get("chat_id") or "")
                 uid = render_vars(p.get("user_id", ""), ctx).strip() or str(ctx.get("user_id") or "")
-                admins = admin_ids(render_vars(str(p.get("admin_ids") or ""), ctx))
+                admins = effective_admins(p, ctx)
                 if admins and str(ctx.get("user_id") or "") not in admins:
                     step["status"] = "blocked"; step["detail"] = "权限拦截：仅管理员可操作群成员"
                     add_reply("⛔ 仅管理员可执行该操作", send=True)
@@ -2076,6 +3260,86 @@ def run_graph(event):
                         ctx.setdefault("vars", {})[save_as] = info
                         add_reply("ℹ️ " + info)
                         step["detail"] = "信息写入 vars." + save_as + "：" + info[:120]
+            elif ntype == "action.group_settings":
+                act = str(p.get("action") or "修改群名称").strip()
+                chat = render_vars(p.get("chat_id", ""), ctx).strip() or str(ctx.get("chat_id") or "")
+                admins = effective_admins(p, ctx)
+                save_as = str(p.get("save_as") or "group_settings").strip() or "group_settings"
+                if admins and str(ctx.get("user_id") or "") not in admins:
+                    step["status"] = "blocked"; step["detail"] = "权限拦截：仅管理员可修改群设置"
+                    add_reply("⛔ 仅管理员可执行该操作", send=True)
+                elif not chat:
+                    step["status"] = "err"; step["detail"] = "缺少群 ID"
+                    error = step["detail"]
+                else:
+                    val = render_vars(p.get("value", ""), ctx).strip()
+                    uid = render_vars(p.get("user_id", ""), ctx).strip()
+                    chat_v = int(chat) if chat.lstrip("-").isdigit() else chat
+                    result_txt = ""
+                    method = ""
+                    payload = {"chat_id": chat_v}
+                    if act == "修改群名称":
+                        if not val:
+                            step["status"] = "err"; step["detail"] = "请填写新的群名称"
+                            error = step["detail"]
+                        else:
+                            method, payload["title"] = "setChatTitle", val[:128]
+                            result_txt = "✏️ 群名称已修改为：" + val[:128]
+                    elif act == "修改群简介":
+                        method, payload["description"] = "setChatDescription", val[:255]
+                        result_txt = "✏️ 群简介已修改为：" + (val[:255] or "（清空）")
+                    elif act == "生成邀请链接":
+                        method = "exportChatInviteLink"
+                    elif act == "全员禁言":
+                        method = "setChatPermissions"
+                        payload["permissions"] = {"can_send_messages": False}
+                        result_txt = "🔇 已开启全员禁言"
+                    elif act == "解除全员禁言":
+                        method = "setChatPermissions"
+                        payload["permissions"] = {
+                            "can_send_messages": True, "can_send_audios": True,
+                            "can_send_documents": True, "can_send_photos": True,
+                            "can_send_videos": True, "can_send_video_notes": True,
+                            "can_send_voice_notes": True, "can_send_polls": True,
+                            "can_send_other_messages": True, "can_add_web_page_previews": True}
+                        result_txt = "🔊 已解除全员禁言"
+                    elif act == "设置管理员头衔":
+                        if not uid or not val:
+                            step["status"] = "err"; step["detail"] = "请填写目标管理员 ID 与头衔"
+                            error = step["detail"]
+                        else:
+                            method = "setChatAdministratorCustomTitle"
+                            payload["user_id"] = int(uid) if uid.lstrip("-").isdigit() else uid
+                            payload["custom_title"] = val[:16]
+                            result_txt = "🏷 已设置管理员 %s 的头衔为：%s" % (uid, val[:16])
+                    elif act == "管理员列表":
+                        method = "getChatAdministrators"
+                    else:
+                        step["status"] = "err"; step["detail"] = "未知的群设置操作：" + act
+                        error = step["detail"]
+                    if not step.get("status") == "err":
+                        res = call_api(token, method, payload)
+                        if not res.get("ok"):
+                            step["status"] = "err"; step["detail"] = res.get("error", act + "失败")
+                            error = step["detail"]
+                        else:
+                            data = res.get("result")
+                            if act == "生成邀请链接":
+                                result_txt = "🔗 群邀请链接：" + str(data or "")
+                            elif act == "管理员列表":
+                                arr = data if isinstance(data, list) else []
+                                lines = []
+                                for ad in arr:
+                                    au = ad.get("user") or {}
+                                    anm = str(au.get("first_name") or au.get("username") or au.get("id") or "")
+                                    role = "群主" if ad.get("status") == "creator" else \
+                                        ("管理员" + (" · " + str(ad.get("custom_title")) if ad.get("custom_title") else ""))
+                                    lines.append("• " + anm + "（" + role + "）")
+                                result_txt = "👑 管理员列表（%d 人）：\n" % len(arr) + ("\n".join(lines) if lines else "暂无")
+                            if result_txt:
+                                add_reply(result_txt)
+                                ctx.setdefault("vars", {})[save_as] = result_txt
+                            step["detail"] = "群设置：" + act
             elif ntype == "action.query_messages":
                 kw = render_vars(p.get("keyword", ""), ctx).strip()
                 direction = {"收到": "in", "发出": "out"}.get(
@@ -2189,15 +3453,21 @@ def run_graph(event):
                 step["detail"] = "触发器命中，开始执行下游节点"
             else:
                 step["detail"] = "未知节点类型：" + ntype
+            if edge_vars:
+                _ed = "，".join(str(k) + "=" + str(v)[:40] for k, v in edge_vars.items())
+                step["detail"] = (str(step.get("detail") or "") + " · 连线数据 {" + _ed[:200] + "}").lstrip(" ·")
             steps.append(step)
+            snap = dict(ctx)
+            snap["vars"] = dict(ctx.get("vars") or {})
             for e in outgoing.get(nid, []):
+                child_vars = edge_data(e.get("data"), ctx)
                 if branch:
                     b = e.get("branch") or "yes"
                     if b != branch:
                         continue
-                    q.append((e["to"], b))
+                    q.append((e["to"], b, snap, child_vars))
                 else:
-                    q.append((e["to"], ""))
+                    q.append((e["to"], "", snap, child_vars))
         except Exception as e:
             step["status"] = "err"
             step["detail"] = "节点执行出错：" + str(e)[:200]
@@ -2307,6 +3577,10 @@ def handle_update(upd):
     ev = event_from_update(upd)
     if not ev:
         return {"ok": False, "error": "无效 Update"}
+    try:
+        check_lottery_timers()
+    except Exception:
+        pass
     label = ev.get("text") or ("[按钮] " + ev.get("callback"))
     say("in", label, ev.get("chat_id", ""), "来自 Telegram")
     if is_blocked(ev.get("user_id") or ""):
@@ -2326,14 +3600,27 @@ def handle_update(upd):
             str(ev["media_type"]), "发送媒体")
     remember_user(ev, act)
     res = run_graph(ev)
-    # 内联按钮自动应答，避免真实 Telegram 客户端一直转圈；已有「回调应答」节点则不重复
+    # 内联按钮自动应答，附带成功/失败提示；已有「回调应答」节点则不重复
     if ev.get("type") == "callback":
         cb_id = str(((upd.get("callback_query") or {}).get("id") or ""))
         if cb_id and not any(s.get("type") == "action.answer_callback"
                              for s in (res.get("steps") or [])):
+            tip = str(res.get("toast") or "").strip()
+            alert = bool(res.get("toast_alert"))
+            if not tip:
+                bad = [s for s in (res.get("steps") or [])
+                       if s.get("status") in ("err", "blocked")]
+                if res.get("error") or bad:
+                    tip = "⚠️ " + str(res.get("error") or
+                                     (bad[0].get("detail") if bad else "操作失败"))[:175]
+                    alert = True
+                else:
+                    tip = "✅ 操作成功"
+            payload = {"callback_query_id": cb_id, "text": tip[:190]}
+            if alert:
+                payload["show_alert"] = True
             try:
-                call_api(CONFIG.get("token", ""), "answerCallbackQuery",
-                         {"callback_query_id": cb_id})
+                call_api(CONFIG.get("token", ""), "answerCallbackQuery", payload)
             except Exception:
                 pass
     return res
@@ -2374,9 +3661,36 @@ def poll_loop():
     print("已连接 @%s（%s），开始轮询…（Ctrl+C 退出）" % (
         info.get("username", ""), info.get("first_name", "")), flush=True)
     say("ok", "独立运行包启动成功：@" + str(info.get("username", "")))
+    # 无需连线：启动时自动扫描节点图内所有「菜单设置」卡片创建底部菜单
+    try:
+        _sm = {"仅私聊": "all_private_chats", "仅群聊": "all_group_chats",
+               "仅群管理员": "all_chat_administrators"}
+        for _n in (CONFIG.get("graph") or {}).get("nodes") or []:
+            if not isinstance(_n, dict) or _n.get("type") != "action.setmenu":
+                continue
+            _p = _n.get("params") or {}
+            _cmds = parse_bot_commands(_p.get("commands"))
+            if not _cmds:
+                continue
+            _pl = {"commands": _cmds}
+            _sc = _sm.get(str(_p.get("scope") or "").strip())
+            if _sc:
+                _pl["scope"] = {"type": _sc}
+            _mr = call_api(token, "setMyCommands", _pl)
+            if _mr.get("ok"):
+                print("已自动创建底部菜单（无需连线）：%d 条命令" % len(_cmds), flush=True)
+            else:
+                print("[菜单警告] %s" % _mr.get("error", ""), flush=True)
+    except Exception as _e:
+        print("[菜单异常] %s" % _e, flush=True)
+    try:
+        check_lottery_timers()
+    except Exception:
+        pass
     offset = load_offset()
     while True:
         try:
+            check_lottery_timers()
             res = call_api(token, "getUpdates",
                            {"offset": offset, "timeout": 10,
                             "allowed_updates": ["message", "edited_message", "channel_post",

@@ -268,6 +268,7 @@ def api_tgbot_test(bot_id):
             "message_id": str(data.get("message_id") or ""),
             "first_name": str(data.get("first_name") or "测试用户"),
             "username": str(data.get("username") or "tester"),
+            "user_id": str(data.get("user_id") or ""),
             "command": cmd, "args": args,
             "callback": str(data.get("callback") or ""),
             "media_type": str(data.get("media_type") or ""),

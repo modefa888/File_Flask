@@ -18,6 +18,8 @@
     --ugn-warn: #fbbf24;
     --ugn-err: #f87171;
     --ugn-shadow: 0 24px 70px rgba(0, 0, 0, .55);
+    --ugn-scroll-thumb: rgba(255, 255, 255, .18);
+    --ugn-scroll-thumb-hover: rgba(255, 255, 255, .32);
     position: fixed;
     inset: 0;
     z-index: 2147483000;
@@ -53,6 +55,8 @@
     --ugn-warn: #b45309;
     --ugn-err: #b91c1c;
     --ugn-shadow: 0 24px 64px rgba(15, 23, 42, .28);
+    --ugn-scroll-thumb: rgba(31, 35, 40, .16);
+    --ugn-scroll-thumb-hover: rgba(31, 35, 40, .32);
     background: rgba(15, 23, 42, .38);
 }
 
@@ -516,6 +520,57 @@
 .ugn-log-text.ugn-warn { color: var(--ugn-warn); }
 .ugn-log-text.ugn-error { color: var(--ugn-err); }
 .ugn-log-text.ugn-info { color: var(--ugn-dim); }
+
+/* ---------------- 自定义滚动条 ---------------- */
+.ugn-body::-webkit-scrollbar,
+.ugn-commits::-webkit-scrollbar,
+.ugn-log::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+}
+
+.ugn-body::-webkit-scrollbar-track,
+.ugn-commits::-webkit-scrollbar-track,
+.ugn-log::-webkit-scrollbar-track,
+.ugn-body::-webkit-scrollbar-corner,
+.ugn-commits::-webkit-scrollbar-corner,
+.ugn-log::-webkit-scrollbar-corner {
+    background: transparent;
+}
+
+.ugn-body::-webkit-scrollbar-thumb,
+.ugn-commits::-webkit-scrollbar-thumb,
+.ugn-log::-webkit-scrollbar-thumb {
+    background-color: var(--ugn-scroll-thumb);
+    border: 2px solid transparent;
+    border-radius: 999px;
+    background-clip: padding-box;
+}
+
+.ugn-body::-webkit-scrollbar-thumb:hover,
+.ugn-commits::-webkit-scrollbar-thumb:hover,
+.ugn-log::-webkit-scrollbar-thumb:hover {
+    background-color: var(--ugn-scroll-thumb-hover);
+}
+
+/* 去掉上下箭头按钮，保持细窄的胶囊滚动条 */
+.ugn-body::-webkit-scrollbar-button,
+.ugn-commits::-webkit-scrollbar-button,
+.ugn-log::-webkit-scrollbar-button {
+    display: none;
+    width: 0;
+    height: 0;
+}
+
+/* Firefox 用标准属性；Chrome 交给 ::-webkit-scrollbar 自绘（否则会退回原生带箭头的滚动条） */
+@supports not selector(::-webkit-scrollbar) {
+    .ugn-body,
+    .ugn-commits,
+    .ugn-log {
+        scrollbar-width: thin;
+        scrollbar-color: var(--ugn-scroll-thumb) transparent;
+    }
+}
 
 /* ---------------- 底部操作 ---------------- */
 .ugn-foot {

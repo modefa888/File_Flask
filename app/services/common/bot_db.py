@@ -30,6 +30,19 @@ CREATE TABLE IF NOT EXISTS tgbot_logs (
     chat_id    TEXT NOT NULL DEFAULT '',
     text       TEXT NOT NULL DEFAULT '',
     detail     TEXT NOT NULL DEFAULT '',
+    media_type TEXT NOT NULL DEFAULT '',
+    file_id    TEXT NOT NULL DEFAULT '',
+    thumb_file_id TEXT NOT NULL DEFAULT '',
+    file_name  TEXT NOT NULL DEFAULT '',
+    media_group_id TEXT NOT NULL DEFAULT '',
+    message_id TEXT NOT NULL DEFAULT '',
+    media_url  TEXT NOT NULL DEFAULT '',
+    chat_type  TEXT NOT NULL DEFAULT '',
+    chat_title TEXT NOT NULL DEFAULT '',
+    user_id    TEXT NOT NULL DEFAULT '',
+    user_name  TEXT NOT NULL DEFAULT '',
+    username   TEXT NOT NULL DEFAULT '',
+    forward_from TEXT NOT NULL DEFAULT '',
     created_at REAL NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_tgbot_logs_bot_time ON tgbot_logs(bot_id, created_at DESC);
@@ -93,6 +106,91 @@ CREATE TABLE IF NOT EXISTS tgbot_blocks (
     UNIQUE(bot_id, user_id)
 );
 CREATE INDEX IF NOT EXISTS idx_tgbot_blocks_bot ON tgbot_blocks(bot_id);
+
+-- 机器人所在群组 / 频道：Telegram my_chat_member / 群消息自动登记，
+-- 群管动作只能作用于这里记录的「已被拉入」的群或频道。
+CREATE TABLE IF NOT EXISTS tgbot_bot_chats (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    bot_id        TEXT NOT NULL,
+    chat_id       TEXT NOT NULL,
+    title         TEXT NOT NULL DEFAULT '',
+    username      TEXT NOT NULL DEFAULT '',
+    chat_type     TEXT NOT NULL DEFAULT '',
+    status        TEXT NOT NULL DEFAULT 'member',
+    is_member     INTEGER NOT NULL DEFAULT 1,
+    added_by      TEXT NOT NULL DEFAULT '',
+    added_by_name TEXT NOT NULL DEFAULT '',
+    added_at      REAL NOT NULL DEFAULT 0,
+    updated_at    REAL NOT NULL DEFAULT 0,
+    UNIQUE(bot_id, chat_id)
+);
+CREATE INDEX IF NOT EXISTS idx_tgbot_bot_chats_bot ON tgbot_bot_chats(bot_id, is_member);
+
+-- 群组 / 频道详情缓存：后台群组页读取这里，不再每次进入都实时请求 Telegram；
+-- 仅点击「刷新群列表」或首次发现新群时才调用 Telegram 并更新此表。
+CREATE TABLE IF NOT EXISTS tgbot_bot_chat_cache (
+    bot_id     TEXT NOT NULL,
+    chat_id    TEXT NOT NULL,
+    info_json  TEXT NOT NULL DEFAULT '{}',
+    synced_at  REAL NOT NULL DEFAULT 0,
+    UNIQUE(bot_id, chat_id)
+);
+CREATE INDEX IF NOT EXISTS idx_tgbot_bot_chat_cache_bot ON tgbot_bot_chat_cache(bot_id);
+
+-- 「等待用户输入」挂起会话：action.input 发出提示后记录续接节点与上下文，
+-- 用户下一条文本消息到来时写入变量并从续接节点继续执行。
+CREATE TABLE IF NOT EXISTS tgbot_input_pending (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    bot_id     TEXT NOT NULL,
+    chat_key   TEXT NOT NULL,
+    chat_id    TEXT NOT NULL DEFAULT '',
+    user_id    TEXT NOT NULL DEFAULT '',
+    node_id    TEXT NOT NULL DEFAULT '',
+    next_node  TEXT NOT NULL DEFAULT '',
+    var_name   TEXT NOT NULL DEFAULT 'input',
+    ctx_json   TEXT NOT NULL DEFAULT '{}',
+    vars_json  TEXT NOT NULL DEFAULT '{}',
+    created_at REAL NOT NULL DEFAULT 0,
+    UNIQUE(bot_id, chat_key)
+);
+
+-- 群组 / 频道消息记录：机器人加入群后收到的用户消息（后台群管理「批量删除消息」页分页展示）
+CREATE TABLE IF NOT EXISTS tgbot_group_messages (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    bot_id     TEXT NOT NULL,
+    chat_id    TEXT NOT NULL,
+    message_id TEXT NOT NULL DEFAULT '',
+    user_id    TEXT NOT NULL DEFAULT '',
+    first_name TEXT NOT NULL DEFAULT '',
+    username   TEXT NOT NULL DEFAULT '',
+    text       TEXT NOT NULL DEFAULT '',
+    media_type TEXT NOT NULL DEFAULT '',
+    file_id       TEXT NOT NULL DEFAULT '',
+    thumb_file_id TEXT NOT NULL DEFAULT '',
+    file_name  TEXT NOT NULL DEFAULT '',
+    forward_from TEXT NOT NULL DEFAULT '',
+    media_group_id TEXT NOT NULL DEFAULT '',
+    is_bot     INTEGER NOT NULL DEFAULT 0,
+    deleted    INTEGER NOT NULL DEFAULT 0,
+    created_at REAL NOT NULL DEFAULT 0,
+    UNIQUE(bot_id, chat_id, message_id)
+);
+CREATE INDEX IF NOT EXISTS idx_tgbot_group_msg_chat
+    ON tgbot_group_messages(bot_id, chat_id, created_at DESC, id DESC);
+
+-- 群主 / 管理员快照：getChatAdministrators 成功时写入，接口暂时不可用时作为身份判定回退
+CREATE TABLE IF NOT EXISTS tgbot_group_admins (
+    bot_id     TEXT NOT NULL,
+    chat_id    TEXT NOT NULL,
+    user_id    TEXT NOT NULL,
+    role       TEXT NOT NULL DEFAULT '',
+    name       TEXT NOT NULL DEFAULT '',
+    username   TEXT NOT NULL DEFAULT '',
+    is_bot     INTEGER NOT NULL DEFAULT 0,
+    title      TEXT NOT NULL DEFAULT '',
+    updated_at REAL NOT NULL DEFAULT 0,
+    PRIMARY KEY (bot_id, chat_id, user_id)
+);
 """
 
 _locks = {}
@@ -131,6 +229,33 @@ def ensure_bot_db(bot_id: str) -> bool:
     conn = _connect_raw(path)
     try:
         conn.executescript(SCHEMA)
+        # 已有数据文件的旧表补列（群消息媒体 file_id；转发来源 forward_from；相册分组 media_group_id；软删除 deleted）
+        try:
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(tgbot_group_messages)").fetchall()}
+            for col in ("file_id", "thumb_file_id", "file_name", "forward_from", "media_group_id"):
+                if col not in cols:
+                    conn.execute(
+                        "ALTER TABLE tgbot_group_messages ADD COLUMN %s TEXT NOT NULL DEFAULT ''" % col)
+            if "deleted" not in cols:
+                conn.execute(
+                    "ALTER TABLE tgbot_group_messages ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0")
+            if "is_bot" not in cols:
+                conn.execute(
+                    "ALTER TABLE tgbot_group_messages ADD COLUMN is_bot INTEGER NOT NULL DEFAULT 0")
+        except sqlite3.Error:
+            pass
+        # 消息列表旧表补列（媒体类型 / file_id / 缩略图 / 文件名 / 相册分组 / 消息 ID / 发出媒体地址）
+        try:
+            lcols = {r[1] for r in conn.execute("PRAGMA table_info(tgbot_logs)").fetchall()}
+            for col in ("media_type", "file_id", "thumb_file_id", "file_name",
+                        "media_group_id", "message_id", "media_url",
+                        "chat_type", "chat_title", "user_id", "user_name", "username",
+                        "forward_from"):
+                if col not in lcols:
+                    conn.execute(
+                        "ALTER TABLE tgbot_logs ADD COLUMN %s TEXT NOT NULL DEFAULT ''" % col)
+        except sqlite3.Error:
+            pass
         conn.commit()
     finally:
         conn.close()

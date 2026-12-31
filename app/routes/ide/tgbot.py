@@ -22,13 +22,22 @@ GET    /api/tgbot/saved                保存类节点落库记录（?bot_id=&li
 GET    /api/tgbot/db_columns           预览数据库保存卡片的按字段名自动匹配（?conn=&table=）
 POST   /api/tgbot/hook/<id>            外部 Webhook 入站（可在后台接口模块放通）
 POST   /api/tgbot/start                手动唤醒所有已启用 bot 的轮询线程
+GET    /tgbot-admin[/<bot_id>]         动态后台管理网页（按 Bot 节点图自动生成管理模块）
+GET    /api/tgbot/admin/<id>/schema    后台管理网页的模块清单与统计
+GET    /api/tgbot/admin/<id>/module/<key>  按模块读取数据（records/messages/logs/users/...）
+POST   /api/tgbot/admin/<id>/records/delete  删除保存记录（单条 / 按标签清空）
+GET    /api/tgbot/admin/<id>/records.csv     导出保存记录 CSV
+POST   /api/tgbot/admin/<id>/lotteries/draw  后台手动开奖
+GET    /api/tgbot/admin/<id>/groups/chats    机器人所在群组 / 频道列表（含身份与权限）
+POST   /api/tgbot/admin/<id>/groups/op       网页群管理操作（改名 / 简介 / 邀请 / 禁言 / 置顶 / 发消息 / 成员管理）
 
 约定：成功 {"ok": true, ...}，失败 {"error": "..."} + 4xx/5xx。
 """
-from flask import Blueprint, Response, jsonify, request, send_file
+from flask import Blueprint, Response, jsonify, render_template, request, send_file
 
 from ...log import get_logger
 from ...services.ide import tgbot as tb
+from ...services.ide import tgbot_admin as tba
 
 bp = Blueprint("tgbot", __name__)
 _log = get_logger()
@@ -240,20 +249,43 @@ def api_tgbot_test(bot_id):
     text = str(data.get("text") or "你好")
     dry = data.get("dry_run", True)
     req_type = str(data.get("type") or "").strip()
-    ev_types = ("newmember", "join_request", "channel_post", "edited_message", "left_member")
+    ev_types = ("newmember", "join_request", "channel_post", "edited_message", "left_member",
+                "chat_member", "my_chat_member", "chat_change", "pinned_message",
+                "group_migrate", "video_chat", "forum_topic",
+                "inline_query", "chosen_inline_result", "poll_answer", "message_reaction",
+                "web_app_data", "users_shared", "chat_shared",
+                "pre_checkout_query", "shipping_query",
+                "edited_channel_post", "business_connection", "business_message",
+                "edited_business_message", "deleted_business_messages",
+                "message_reaction_count", "poll", "purchased_paid_media",
+                "chat_boost", "removed_chat_boost")
+    ev_extra = {}
+    for _k in ("change", "new_title", "old_chat_id", "new_chat_id", "pinned_text",
+               "pinned_message_id", "topic_name", "old_status", "new_status",
+               "operator_id", "operator_name",
+               "query", "result_id", "poll_id", "option_ids", "emoji", "emojis",
+               "old_emojis", "web_app_data", "button_text",
+               "request_id", "user_ids", "shared_chat_id",
+               "invoice_payload", "currency", "total_amount",
+               "pre_checkout_query_id", "shipping_query_id", "shipping_country",
+               "business_connection_id", "is_enabled", "can_reply",
+               "message_ids", "poll_question", "paid_media_payload", "boost_id"):
+        if data.get(_k) not in (None, ""):
+            ev_extra[_k] = str(data.get(_k))[:1000]
     if data.get("source") == "webhook":
         wt = req_type if req_type in ev_types else "message"
-        res = tb.run_graph(bot, {"type": wt, "source": "webhook", "text": text,
-                                 "chat_id": str(data.get("chat_id") or ""),
-                                 "message_id": str(data.get("message_id") or ""),
-                                 "first_name": "Tester", "username": "tester",
-                                 "command": "", "args": "",
-                                 "media_type": str(data.get("media_type") or ""),
-                                 "file_id": str(data.get("file_id") or ""),
-                                 "file_name": str(data.get("file_name") or ""),
-                                 "caption": str(data.get("caption") or ""),
-                                 "member_names": str(data.get("member_names") or "")},
-                           dry_run=bool(dry))
+        ev_hook = {"type": wt, "source": "webhook", "text": text,
+                   "chat_id": str(data.get("chat_id") or ""),
+                   "message_id": str(data.get("message_id") or ""),
+                   "first_name": "Tester", "username": "tester",
+                   "command": "", "args": "",
+                   "media_type": str(data.get("media_type") or ""),
+                   "file_id": str(data.get("file_id") or ""),
+                   "file_name": str(data.get("file_name") or ""),
+                   "caption": str(data.get("caption") or ""),
+                   "member_names": str(data.get("member_names") or "")}
+        ev_hook.update(ev_extra)
+        res = tb.run_graph(bot, ev_hook, dry_run=bool(dry))
     else:
         is_cb = req_type == "callback" or str(data.get("callback") or "") != ""
         cmd, args = "", ""
@@ -262,7 +294,7 @@ def api_tgbot_test(bot_id):
             cmd = parts[0].split("@")[0].lower()
             args = parts[1] if len(parts) > 1 else ""
         ev_type = "callback" if is_cb else (req_type if req_type in ev_types else "message")
-        res = tb.run_graph(bot, {
+        ev_test = {
             "type": ev_type,
             "source": "test", "text": text, "chat_id": str(data.get("chat_id") or ""),
             "message_id": str(data.get("message_id") or ""),
@@ -276,7 +308,9 @@ def api_tgbot_test(bot_id):
             "file_name": str(data.get("file_name") or ""),
             "caption": str(data.get("caption") or ""),
             "member_names": str(data.get("member_names") or ""),
-        }, dry_run=bool(dry))
+        }
+        ev_test.update(ev_extra)
+        res = tb.run_graph(bot, ev_test, dry_run=bool(dry))
     tb.add_log(bot_id, "test", text, str(data.get("chat_id") or ""),
                "推演完成" if dry else "真实发送完成")
     # 真实发送同步写入收发消息，供「消息列表」查看（推演只留 test 日志，不污染消息列表）
@@ -346,6 +380,30 @@ def api_tgbot_messages():
                                                  request.args.get("q", ""))})
 
 
+@bp.route("/api/tgbot/messages/media", methods=["GET"])
+def api_tgbot_messages_media():
+    """消息列表里的图片 / 视频预览：按日志 ID 从该 Bot 记录取 file_id 并缓存下载。"""
+    bot_id = request.args.get("bot_id", "")
+    if not bot_id or not tb.get_bot(bot_id):
+        return _fail("Bot 不存在", 404)
+    try:
+        path, ctype, err = tb.log_message_media(
+            bot_id, request.args.get("log_id", ""), request.args.get("kind") or "full")
+    except Exception as e:
+        _log.warning("读取消息媒体失败（bot=%s）：%s", bot_id, e)
+        return _fail("读取消息媒体失败，请稍后重试", 500)
+    if not path:
+        return _fail(err or "媒体文件不存在", 404)
+    try:
+        resp = send_file(path, mimetype=ctype or "application/octet-stream",
+                         conditional=True, max_age=3600)
+    except Exception as e:
+        _log.warning("读取消息媒体文件失败（bot=%s）：%s", bot_id, e)
+        return _fail("读取媒体文件失败", 500)
+    resp.headers["Cache-Control"] = "private, max-age=3600"
+    return resp
+
+
 @bp.route("/api/tgbot/saved", methods=["GET"])
 def api_tgbot_saved():
     return jsonify({"ok": True,
@@ -383,3 +441,142 @@ def api_tgbot_hook(bot_id):
 @bp.route("/api/tgbot/start", methods=["POST"])
 def api_tgbot_start():
     return jsonify({"ok": True, "workers": tb.sync_workers()})
+
+
+# ---------------------------------------------------------------------------
+# 万能动态后台管理网页（根据 Bot 节点图中的功能卡片自动生成模块）
+# ---------------------------------------------------------------------------
+@bp.route("/tgbot-admin")
+@bp.route("/tgbot-admin/<bot_id>")
+def tgbot_admin_page(bot_id=""):
+    """独立的后台管理网页：不带 bot_id 为 Bot 选择页，带 bot_id 为对应 Bot 的动态后台。"""
+    bot = tb.get_bot(bot_id) if bot_id else None
+    if bot_id and not bot:
+        return render_template("tgbot/admin.html", bot_id="", bot_name="",
+                               missing_id=bot_id), 404
+    return render_template("tgbot/admin.html", bot_id=bot_id if bot else "",
+                           bot_name=(bot or {}).get("name") or "", missing_id="")
+
+
+@bp.route("/api/tgbot/admin/<bot_id>/schema", methods=["GET"])
+def api_tgbot_admin_schema(bot_id):
+    bot = tb.get_bot(bot_id)
+    if not bot:
+        return _fail("Bot 不存在", 404)
+    return jsonify(tba.build_schema(bot))
+
+
+@bp.route("/api/tgbot/admin/<bot_id>/module/<key>", methods=["GET"])
+def api_tgbot_admin_module(bot_id, key):
+    bot = tb.get_bot(bot_id)
+    if not bot:
+        return _fail("Bot 不存在", 404)
+    try:
+        data = tba.module_payload(bot, key, request.args)
+    except Exception as e:
+        _log.warning("读取 Bot 后台模块失败（bot=%s module=%s）：%s", bot_id, key, e)
+        return _fail("读取模块数据失败，请稍后重试", 500)
+    if data is None:
+        return _fail("该 Bot 未生成此管理模块", 404)
+    return jsonify(data)
+
+
+@bp.route("/api/tgbot/admin/<bot_id>/records/delete", methods=["POST"])
+def api_tgbot_admin_records_delete(bot_id):
+    if not tb.get_bot(bot_id):
+        return _fail("Bot 不存在", 404)
+    d = _body()
+    if d.get("clear"):
+        n = tba.clear_records(bot_id, str(d.get("tag") or ""))
+        tb.add_log(bot_id, "log", "后台网页清空保存记录（%d 条%s）" % (
+            n, "，标签：" + str(d.get("tag")) if d.get("tag") else ""), "", "后台管理")
+    else:
+        ids = d.get("ids") if isinstance(d.get("ids"), list) else []
+        n = tba.delete_records(bot_id, [str(x) for x in ids])
+        tb.add_log(bot_id, "log", "后台网页删除保存记录 %d 条" % n, "", "后台管理")
+    return jsonify({"ok": True, "deleted": n})
+
+
+@bp.route("/api/tgbot/admin/<bot_id>/records.csv", methods=["GET"])
+def api_tgbot_admin_records_csv(bot_id):
+    if not tb.get_bot(bot_id):
+        return _fail("Bot 不存在", 404)
+    raw = tba.records_csv(bot_id, request.args.get("tag", ""), request.args.get("q", ""))
+    fname = "tgbot-records-%s.csv" % bot_id
+    return Response(raw, mimetype="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": 'attachment; filename="%s"' % fname})
+
+
+@bp.route("/api/tgbot/admin/<bot_id>/lotteries/draw", methods=["POST"])
+def api_tgbot_admin_lottery_draw(bot_id):
+    if not tb.get_bot(bot_id):
+        return _fail("Bot 不存在", 404)
+    return jsonify(tba.draw_lottery(bot_id, str(_body().get("k") or "")))
+
+
+@bp.route("/api/tgbot/admin/<bot_id>/lotteries/publish", methods=["POST"])
+def api_tgbot_admin_lottery_publish(bot_id):
+    if not tb.get_bot(bot_id):
+        return _fail("Bot 不存在", 404)
+    return jsonify(tba.publish_lottery(bot_id, _body()))
+
+
+@bp.route("/api/tgbot/admin/<bot_id>/groups/chats", methods=["GET"])
+def api_tgbot_admin_group_chats(bot_id):
+    if not tb.get_bot(bot_id):
+        return _fail("Bot 不存在", 404)
+    try:
+        refresh = str(request.args.get("refresh") or "").strip().lower() in ("1", "true", "yes")
+        return jsonify(tba.group_chats(bot_id, refresh=refresh))
+    except Exception as e:
+        _log.warning("读取机器人所在群组 / 频道失败（bot=%s）：%s", bot_id, e)
+        return _fail("读取群组 / 频道信息失败，请稍后重试", 500)
+
+
+@bp.route("/api/tgbot/admin/<bot_id>/groups/messages", methods=["GET"])
+def api_tgbot_admin_group_messages(bot_id):
+    if not tb.get_bot(bot_id):
+        return _fail("Bot 不存在", 404)
+    try:
+        args = {"chat_id": request.args.get("chat_id") or "",
+                "limit": request.args.get("limit") or 10,
+                "offset": request.args.get("offset") or 0}
+        return jsonify(tba.group_messages(bot_id, args))
+    except Exception as e:
+        _log.warning("读取群消息记录失败（bot=%s）：%s", bot_id, e)
+        return _fail("读取群消息记录失败，请稍后重试", 500)
+
+
+@bp.route("/api/tgbot/admin/<bot_id>/groups/media", methods=["GET"])
+def api_tgbot_admin_group_media(bot_id):
+    """群消息图片 / 视频预览代理：按 chat_id + message_id 从该 Bot 记录中取文件并缓存。"""
+    if not tb.get_bot(bot_id):
+        return _fail("Bot 不存在", 404)
+    try:
+        path, ctype, err = tb.group_message_media(
+            bot_id, request.args.get("chat_id") or "",
+            request.args.get("message_id") or "", request.args.get("kind") or "full")
+    except Exception as e:
+        _log.warning("读取群消息媒体失败（bot=%s）：%s", bot_id, e)
+        return _fail("读取群消息媒体失败，请稍后重试", 500)
+    if not path:
+        return _fail(err or "媒体文件不存在", 404)
+    try:
+        resp = send_file(path, mimetype=ctype or "application/octet-stream",
+                         conditional=True, max_age=3600)
+    except Exception as e:
+        _log.warning("读取群消息媒体文件失败（bot=%s）：%s", bot_id, e)
+        return _fail("读取媒体文件失败", 500)
+    resp.headers["Cache-Control"] = "private, max-age=3600"
+    return resp
+
+
+@bp.route("/api/tgbot/admin/<bot_id>/groups/op", methods=["POST"])
+def api_tgbot_admin_group_op(bot_id):
+    if not tb.get_bot(bot_id):
+        return _fail("Bot 不存在", 404)
+    try:
+        return jsonify(tba.manage_group(bot_id, _body()))
+    except Exception as e:
+        _log.warning("网页群管理操作失败（bot=%s）：%s", bot_id, e)
+        return _fail("群管理操作失败，请稍后重试", 500)

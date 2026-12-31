@@ -17,6 +17,15 @@ const TGB = {
   filter: "all",
   keyword: "",
   palKeyword: "",       // 节点库卡片搜索词
+  catGroup: "",         // 全部功能卡片：主分组筛选（trigger / logic / action）
+  catSub: "",           // 全部功能卡片：二级子分类筛选
+  catKeyword: "",       // 全部功能卡片：搜索词
+  catalogOpen: false,
+  catalogPos: null,
+  tplOpen: false,         // 全部模板大悬浮框是否打开
+  tplPos: null,           // 全部模板大悬浮框位置
+  tplCat: "",             // 全部模板：分类筛选（"" 全部 / base / test / 自定义分类 key）
+  tplKeyword: "",         // 全部模板：搜索词
   currentId: "",
   draft: null,             // { id, name, bot_type, token, api_base, proxy, graph, enabled }
   selectedId: "",
@@ -31,6 +40,10 @@ const TGB = {
   msgQuery: "",          // 消息列表关键词筛选
   msgUnread: 0,          // 「消息列表」未读数量（底部标签右上角徽标）
   dirty: false,
+  cfgDirty: false,          // 连接设置是否有待自动保存的修改
+  cfgSaveTimer: null,       // 自动保存防抖定时器
+  cfgSaveBusy: false,       // 自动保存请求进行中
+  cfgSavePending: false,    // 请求期间又有新修改，完成后继续保存
   linkFrom: null,          // { id, branch } 正在拉线
   tmpWire: null,
   dragNode: null,
@@ -42,6 +55,11 @@ const TGB = {
   undoBase: "",              // 当前已入栈的基线 JSON
   undoMergeKey: "",          // 连续同类编辑合并键（如同一输入框连续打字）
   undoMergeAt: 0,
+  cSearchOpen: false,        // 画布搜索框是否展开
+  cSearchKeyword: "",        // 画布搜索关键词
+  cSearchResults: [],        // 画布搜索结果 [{ node, snippet }]
+  cSearchIds: [],            // 画布搜索结果节点 ID（用于节点高亮）
+  cSearchIdx: -1,            // 当前定位结果下标
   flow: { nodes: {}, edges: {}, timers: [] },  // 测试执行路径高亮 + 连线传输特效
   varHint: null,           // 输入框 {{ 模板变量自动提示状态
   nfActiveVar: "",         // 实时预览中当前点选高亮的模板变量名
@@ -147,10 +165,9 @@ function tgbLotteryFallbackFields() {
      placeholder: "可选，留空为默认活动；不同标识可在同群并行多个抽奖", when: W_CAMP},
     {key: "mode", label: "抽奖算法（发起抽奖从报名者中抽取，随机数字仅即时开奖可用）", type: "select",
      options: ["随机抽取", "可重复抽取", "权重抽取", "顺序轮流", "全员中奖", "随机数字"], value: "随机抽取"},
-    {key: "participants", label: "参与者名单（每行一个）", type: "textarea", rows: 5,
-     value: "张三\n李四\n王五\n赵六",
-     placeholder: "每行一个，也支持逗号 / 顿号分隔；权重抽取可写「名字:3」；支持 {{vars.member_names}}",
-     when: [{flow: ["即时开奖"]}, {flow: ["发起抽奖"], join_mode: ["按名单参与"]}]},
+    {key: "prizes", label: "奖项设置（每行：奖项,价值,数量）", type: "textarea", rows: 3,
+     value: "一等奖,100元,1",
+     placeholder: "每行一个奖项，如：\n一等奖,100元,1\n二等奖,50元,2\n三等奖,20元,3", when: W_CAMP},
     {key: "count", label: "中奖人数 / 个数", type: "number", value: "1"},
     {key: "range", label: "数字范围（随机数字算法）", type: "text", value: "1-100",
      placeholder: "如 1-100 或 1~100", when: [{mode: ["随机数字"]}]},
@@ -165,16 +182,57 @@ function tgbPatchMetaFallback(d) {
   if (!nodes.some(function (x) { return x.type === "action.group_settings"; })) {
     nodes.push({type: "action.group_settings", name: "群设置", group: "action",
       icon: "bi-gear-wide-connected", color: "#f59e0b",
-      desc: "修改群名称 / 群简介、生成邀请链接、全员禁言 / 解禁、设置管理员头衔、查看管理员列表",
+      desc: "修改群名称 / 群简介、生成邀请链接、默认发言权限预设（正常 / 仅文字 / 全员禁言）、设置管理员头衔、查看管理员列表",
       fields: [
         {key: "action", label: "操作", type: "select",
          options: ["修改群名称", "修改群简介", "生成邀请链接", "全员禁言", "解除全员禁言",
-                   "设置管理员头衔", "管理员列表"], value: "修改群名称"},
+                   "允许正常发言", "仅允许文字", "设置管理员头衔", "管理员列表",
+                   "查看当前权限", "同步群设置"], value: "修改群名称"},
         {key: "chat_id", label: "群 ID", type: "text", placeholder: "留空 = 当前聊天"},
         {key: "value", label: "名称 / 简介 / 头衔", type: "text", placeholder: "支持 {{变量}}"},
         {key: "user_id", label: "目标管理员 ID", type: "text", placeholder: "设置头衔时填写"},
         {key: "admin_ids", label: "允许操作的管理员 ID", type: "text", placeholder: "可选，逗号分隔"},
         {key: "save_as", label: "结果存入变量名", type: "text", value: "group_settings"}
+      ]});
+  }
+  if (!nodes.some(function (x) { return x.type === "action.group_members"; })) {
+    nodes.push({type: "action.group_members", name: "群成员列表", group: "action",
+      icon: "bi-people", color: "#f59e0b",
+      desc: "读取群已知成员（群消息记录 + 群主 / 管理员表），支持昵称 / 用户名 / ID 搜索、身份筛选与人数限制，结果可存入变量或直接回复",
+      fields: [
+        {key: "chat_id", label: "群 / 频道 ID", type: "text", placeholder: "留空 = 当前聊天"},
+        {key: "q", label: "搜索关键词", type: "text", placeholder: "昵称 / 用户名 / 用户 ID，留空 = 全部"},
+        {key: "role", label: "身份筛选", type: "select",
+         options: ["全部", "群主", "管理员", "机器人", "普通用户"], value: "全部"},
+        {key: "limit", label: "显示人数（最多 200）", type: "number", value: "50"},
+        {key: "reply", label: "直接回复列表", type: "select", options: ["是", "否"], value: "是"},
+        {key: "admin_ids", label: "允许操作的管理员 ID", type: "text", placeholder: "可选，逗号分隔"},
+        {key: "save_as", label: "结果存入变量名", type: "text", value: "group_members"}
+      ]});
+  }
+  if (!nodes.some(function (x) { return x.type === "action.chat_picker"; })) {
+    nodes.push({type: "action.chat_picker", name: "已加入群组列表", group: "action",
+      icon: "bi-list-ul", color: "#f59e0b",
+      desc: "列出机器人被用户拉入的群组 / 频道并生成选择按钮（仅能操作这些群 / 频道）；点击按钮回调为「前缀:chat_id」，后续节点可用 {{cb_p1}} 作为目标群 ID",
+      fields: [
+        {key: "prefix", label: "按钮回调前缀", type: "text", value: "gm_sel",
+         placeholder: "点击后回调数据为 前缀:chat_id，如 gm_sel:-1001234567890"},
+        {key: "title", label: "面板标题", type: "text", value: "🤖 机器人已加入的群组 / 频道"},
+        {key: "mode", label: "列表范围", type: "select", options: ["我拉入的", "全部已加入"], value: "我拉入的"},
+        {key: "save_as", label: "列表存入变量名", type: "text", value: "bot_chats"}
+      ]});
+  }
+  if (!nodes.some(function (x) { return x.type === "action.input"; })) {
+    nodes.push({type: "action.input", name: "等待用户输入", group: "action",
+      icon: "bi-keyboard", color: "#38bdf8",
+      desc: "发送提示语并等待用户下一条文本消息，把动态输入存入变量后从后续节点继续执行（/cancel 或点取消按钮放弃）",
+      fields: [
+        {key: "prompt", label: "提示语", type: "textarea", rows: 2,
+         value: "请输入内容：", placeholder: "支持 {{变量}}，如：请输入要修改的群名称"},
+        {key: "save_as", label: "输入存入变量名", type: "text", value: "user_input"},
+        {key: "cancel_text", label: "取消提示", type: "text", value: "发送 /cancel 或点击取消按钮放弃"},
+        {key: "placeholder", label: "输入框占位提示", type: "text", value: "",
+         placeholder: "可选，例如：请输入数字 ID；留空则按提示语输入"}
       ]});
   }
   const lotSpec = {type: "action.lottery", name: "抽奖", group: "action",
@@ -203,6 +261,9 @@ function tgbPatchMetaFallback(d) {
       {key: "draw_time", label: "默认开奖时间", type: "text", value: "+30分钟",
        placeholder: "支持 +30分钟 / 2小时 / 2026-12-31 20:00 / 20:00"},
       {key: "count", label: "默认中奖名额", type: "number", value: "1"},
+      {key: "prizes", label: "默认奖项设置（每行：奖项,价值,数量）", type: "textarea", rows: 3,
+       value: "一等奖,100元,1",
+       placeholder: "每行一个奖项，如：\n一等奖,100元,1\n二等奖,50元,2\n三等奖,20元,3"},
       {key: "admin_only_draw", label: "仅管理员可点开奖按钮", type: "select",
        options: ["是", "否"], value: "是"},
       {key: "admin_only_setup", label: "仅管理员可设置抽奖", type: "select",
@@ -217,7 +278,7 @@ function tgbPatchMetaFallback(d) {
   const types = d.bot_types || (d.bot_types = []);
   if (!types.some(function (x) { return x.id === "group"; })) {
     types.push({id: "group", name: "群管理机器人", icon: "bi-shield-lock", color: "#fb923c",
-      desc: "入群欢迎、加群审批、禁言/踢人、置顶/删消息、群设置与关键词过滤，开箱即用的群管闭环"});
+      desc: "私聊从机器人被拉入的群/频道里选择目标，群内 /group 管理当前群；含公告、话题、邀请链接、批量删除、成员管理与入群欢迎/审批"});
   }
 }
 function tgbLoadMeta() {
@@ -333,6 +394,7 @@ function tgbRenderSide() {
       '<span style="margin-left:auto">' + (b.msg_count || 0) + ' 条消息</span></div>' +
       '<div class="tgb-card-ops">' +
       '<button data-op="open" title="在编排工作台打开">编排</button>' +
+      '<button data-op="admin" title="打开根据当前 Bot 功能动态生成的后台管理网页">后台</button>' +
       '<button data-op="toggle" class="' + (b.enabled ? "on" : "") + '" title="' +
         (b.enabled ? "停用轮询" : "启用轮询") + '">' + (b.enabled ? "停用" : "启用") + "</button>" +
       '<button data-op="copy" title="复制 Bot">复制</button>' +
@@ -496,6 +558,7 @@ function tgbBuildApp() {
     '<button class="tgb-btn tgb-icon-btn" id="tgbSettings" title="Bot 设置（Token / API 地址 / 代理）"><i class="bi bi-gear"></i></button>' +
     "</div><div class=\"tgb-bar-right\">" +
     '<span class="tgb-status" id="tgbStatus"></span>' +
+    '<button class="tgb-btn" id="tgbAdminOpen" title="打开根据当前 Bot 功能卡片动态生成的后台管理网页"><i class="bi bi-window-stack"></i> 管理后台</button>' +
     '<button class="tgb-btn primary" id="tgbSave" title="保存配置与节点图"><i class="bi bi-save"></i> 保存</button>' +
     '<button class="tgb-btn" id="tgbToggle" title="启用 / 停用后台轮询"><i class="bi bi-power"></i> 启用</button>' +
     '<button class="tgb-btn" id="tgbNewInline" title="新建一个 Bot"><i class="bi bi-plus-lg"></i> 新建</button>' +
@@ -505,6 +568,7 @@ function tgbBuildApp() {
     '<div class="tgb-pal-search-wrap">' +
     '<input class="tgb-pal-search" id="tgbPalSearch" type="text" placeholder="搜索功能卡片…" autocomplete="off">' +
     '<button class="tgb-pal-all-btn" id="tgbPalAllBtn" title="查看全部功能卡片（大悬浮框）"><i class="bi bi-grid-3x3-gap"></i></button>' +
+    '<button class="tgb-pal-all-btn" id="tgbTplAllBtn" title="查看全部模板（大悬浮框：按分类浏览 / 自定义分类）"><i class="bi bi-collection"></i></button>' +
     '</div>' +
     '<div id="tgbPalList"></div></div>' +
     '<div class="tgb-stage" id="tgbStage">' +
@@ -513,14 +577,25 @@ function tgbBuildApp() {
     '<div class="tgb-nodes" id="tgbNodes"></div>' +
     "</div>" +
     '<div class="tgb-stage-tools">' +
+    '<button id="tgbCanvasSearch" title="搜索画布内容（Ctrl+F）"><i class="bi bi-search"></i></button>' +
     '<button id="tgbUndo" title="撤销（Ctrl+Z）"><i class="bi bi-arrow-counterclockwise"></i></button>' +
     '<button id="tgbRedo" title="重做（Ctrl+Y）"><i class="bi bi-arrow-clockwise"></i></button>' +
     '<button id="tgbZoomIn" title="放大"><i class="bi bi-plus-lg"></i></button>' +
     '<button id="tgbZoomOut" title="缩小"><i class="bi bi-dash-lg"></i></button>' +
     '<button id="tgbZoomFit" title="复位视图"><i class="bi bi-arrows-fullscreen"></i></button>' +
     '<button id="tgbAutoLayout" title="按流程自动整理节点位置"><i class="bi bi-layout-three-columns"></i></button>' +
+    '<button id="tgbAutoExpand" title="自动展开画布（隐藏左右面板，状态自动保存）"><i class="bi bi-arrows-angle-expand"></i></button>' +
     '<button id="tgbClear" title="清空画布节点"><i class="bi bi-trash"></i></button>' +
     '<button id="tgbSimToggle" title="显示 / 隐藏模拟 Telegram 聊天窗口"><i class="bi bi-telegram"></i></button>' +
+    "</div>" +
+    '<div class="tgb-csearch" id="tgbCSearch" style="display:none">' +
+    '<div class="tgb-csearch-hd">' +
+    '<i class="bi bi-search"></i>' +
+    '<input id="tgbCSearchInput" type="text" placeholder="搜索画布节点 / 参数内容…" autocomplete="off">' +
+    '<button type="button" id="tgbCSearchClose" title="关闭搜索（Esc）"><i class="bi bi-x-lg"></i></button>' +
+    "</div>" +
+    '<div class="tgb-csearch-meta" id="tgbCSearchCount"></div>' +
+    '<div class="tgb-csearch-list" id="tgbCSearchList"></div>' +
     "</div>" +
     '<div class="tgb-zoom" id="tgbZoom">100%</div>' +
     '<div class="tgb-sim" id="tgbTgSim">' +
@@ -714,11 +789,110 @@ function tgbAdmCommitPending() {
   if (inp && inp.value.trim()) tgbAdmAddRaw(inp.value);
 }
 
+/* ---------------- 连接设置自动保存（防抖，不重绘画布） ---------------- */
+function tgbCfgSavedSet(cls, text) {
+  const el = $("tgbCfgSaved");
+  if (!el) return;
+  el.className = "tgb-cfg-saved" + (cls ? " " + cls : "");
+  el.textContent = text || "";
+}
+function tgbCfgAutoSaveSchedule() {
+  TGB.cfgDirty = true;
+  tgbCfgSavedSet("", "即将自动保存…");
+  if (TGB.cfgSaveTimer) clearTimeout(TGB.cfgSaveTimer);
+  TGB.cfgSaveTimer = setTimeout(function () {
+    TGB.cfgSaveTimer = null;
+    tgbCfgAutoSaveFlush();
+  }, 600);
+}
+function tgbCfgAutoSaveFlush() {
+  if (TGB.cfgSaveTimer) { clearTimeout(TGB.cfgSaveTimer); TGB.cfgSaveTimer = null; }
+  const d = TGB.draft;
+  if (!d || !TGB.cfgDirty) return Promise.resolve(null);
+  if (TGB.cfgSaveBusy) { TGB.cfgSavePending = true; return Promise.resolve(null); }
+  const nm = (d.name || "").trim();
+  if (!d.id && !nm) {
+    tgbCfgSavedSet("", "填写 Bot 名称后自动保存");
+    return Promise.resolve(null);
+  }
+  TGB.cfgSaveBusy = true;
+  TGB.cfgSavePending = false;
+  tgbCfgSavedSet("", "自动保存中…");
+  const isNew = !d.id;
+  const oldId = d.id;
+  const body = {
+    name: nm || undefined,
+    bot_type: d.bot_type,
+    token: d.token,
+    api_base: d.api_base || "",
+    proxy: d.proxy || "",
+    avatar: d.avatar || "",
+    graph: tgbGraph(),
+  };
+  if (!body.name) delete body.name;
+  const url = isNew ? "/api/tgbot/bots"
+    : "/api/tgbot/bots/" + encodeURIComponent(oldId);
+  return tgbApi(url, body, isNew ? "POST" : "PUT").then(function (res) {
+    TGB.cfgSaveBusy = false;
+    if (!res || !res.ok || !res.bot) {
+      tgbCfgSavedSet("err", "自动保存失败");
+      return null;
+    }
+    const nb = res.bot;
+    if (isNew) {
+      if (!tgbBotById(nb.id)) TGB.bots.unshift(nb);
+      d.id = nb.id;
+      TGB.currentId = nb.id;
+      try { localStorage.setItem("ide.tgbot.currentBot", nb.id); } catch (_) {}
+    }
+    const b = tgbBotById(nb.id);
+    if (b) {
+      b.name = nb.name || b.name;
+      b.bot_type = nb.bot_type || b.bot_type;
+      b.token = nb.token || b.token;
+      b.has_token = !!nb.has_token;
+      b.api_base = nb.api_base || "";
+      b.proxy = nb.proxy || "";
+      b.avatar = nb.avatar || "";
+    }
+    if (TGB.draft === d && d.token === body.token && typeof nb.token === "string") {
+      d.token = nb.token;
+    }
+    TGB.dirty = false;
+    const st = $("tgbStatus");
+    if (st && TGB.currentId === nb.id) {
+      st.className = "tgb-status ok";
+      st.textContent = "已自动保存";
+      st.title = "连接设置已自动保存";
+    }
+    if (isNew) {
+      tgbRenderSide();
+      tgbSyncSelect();
+      const bs = $("tgbBotSelect");
+      if (bs) bs.value = nb.id;
+    }
+    if (TGB.cfgSavePending) {
+      TGB.cfgSavePending = false;
+      tgbCfgAutoSaveFlush();
+    } else {
+      TGB.cfgDirty = false;
+      tgbCfgSavedSet("ok", "已自动保存");
+    }
+    return nb;
+  }).catch(function () {
+    TGB.cfgSaveBusy = false;
+    tgbCfgSavedSet("err", "自动保存失败");
+    return null;
+  });
+}
 function tgbOpenSettings() {
   const d = TGB.draft;
+  if (TGB.cfgSaveTimer) { clearTimeout(TGB.cfgSaveTimer); TGB.cfgSaveTimer = null; }
+  TGB.cfgDirty = false;
   uiModal({
     title: "Bot 连接设置",
     icon: "bi-gear",
+    wide: true,
     hideCancel: true,
     okText: "完成",
     html: '<div class="tgb-cfg-form">' +
@@ -746,11 +920,12 @@ function tgbOpenSettings() {
       "</div>" +
       '<div class="tgb-cfg-foot">' +
       '<button class="tgb-btn" id="tgbVerify" title="调用 getMe 验证 Token"><i class="bi bi-patch-check"></i> 验证 Token</button>' +
-      '<span class="tgb-status" id="tgbCfgStatus"></span></div>' +
+      '<span class="tgb-status" id="tgbCfgStatus"></span>' +
+      '<span class="tgb-cfg-saved" id="tgbCfgSaved"></span></div>' +
       '<div class="tgb-cfg-err" id="tgbCfgErr" style="display:none"></div>' +
-      '<div class="tgb-cfg-tip">API 地址须为 Telegram Bot API 入口（默认 https://api.telegram.org，或自建反代），不要填本系统网站地址；需科学上网时把本地代理填到「代理」栏。头像链接留空时会自动拉取 Telegram 上该 Bot 的真实头像。Token 加密落库，留空或掩码表示不修改。</div>' +
+      '<div class="tgb-cfg-tip">API 地址须为 Telegram Bot API 入口（默认 https://api.telegram.org，或自建反代），不要填本系统网站地址；需科学上网时把本地代理填到「代理」栏。头像链接留空时会自动拉取 Telegram 上该 Bot 的真实头像。Token 加密落库，留空或掩码表示不修改。修改 Token / API 地址 / 代理 / 头像后会自动保存。</div>' +
       "</div>",
-  }).then(function () { tgbAdmCommitPending(); });
+  }).then(function () { tgbAdmCommitPending(); tgbCfgAutoSaveFlush(); });
   const set = function (id, val) { const e = $(id); if (e) e.value = val || ""; };
   if (d) {
     set("tgbToken", d.token);
@@ -807,6 +982,7 @@ function tgbOpenSettings() {
 
 /* ---------------- 底部面板上下拖动调整高度 ---------------- */
 const TGB_BOTTOM_H_KEY = "ide.tgbot.bottomH";
+const TGB_AUTO_EXPAND_KEY = "ide.tgbot.autoExpand";
 function tgbApplyBottomHeight() {
   const bottom = $("tgbBottom"), rz = $("tgbResizer"), root = $("tgbRoot");
   if (!bottom || !rz || !root) return;
@@ -861,6 +1037,31 @@ function tgbBindResizer() {
   }, true);
 }
 
+function tgbAutoExpandSet(on, silent) {
+  TGB.autoExpand = !!on;
+  const root = $("tgbRoot");
+  if (root) root.classList.toggle("tgb-auto-expand", TGB.autoExpand);
+  const btn = $("tgbAutoExpand");
+  if (btn) {
+    btn.classList.toggle("on", TGB.autoExpand);
+    btn.setAttribute("aria-pressed", TGB.autoExpand ? "true" : "false");
+    btn.title = TGB.autoExpand ? "自动展开画布：已开启（点击关闭）"
+      : "自动展开画布（隐藏左右面板，状态自动保存）";
+  }
+  if (!silent) {
+    try { localStorage.setItem(TGB_AUTO_EXPAND_KEY, TGB.autoExpand ? "1" : "0"); } catch (_) {}
+    toast(TGB.autoExpand ? "已开启自动展开画布" : "已关闭自动展开画布", "ok");
+    setTimeout(function () {
+      try { tgbDrawWiresOnly(); tgbApplyTransform(); } catch (_) {}
+    }, 30);
+  }
+}
+function tgbAutoExpandInit() {
+  let on = false;
+  try { on = localStorage.getItem(TGB_AUTO_EXPAND_KEY) === "1"; } catch (_) {}
+  tgbAutoExpandSet(on, true);
+}
+
 function tgbOpenWorkbench(botId, opts) {
   // 用户主动打开编排工作台时同步切到 TG Bot 侧栏（并展开被收起的侧栏）。
   // 会话恢复标签时传 { keepPanel: true }：保留刷新前用户所在的面板，
@@ -887,6 +1088,7 @@ function tgbOpenWorkbench(botId, opts) {
     tgbRenderTypeOptions();
   }
   activate(tab);
+  tgbAutoExpandInit();
   tgbSimPosApply();
   tgbApplyBottomHeight();
   tgbLoadMeta().then(function () {
@@ -903,11 +1105,50 @@ function tgbOpenWorkbench(botId, opts) {
 }
 
 function tgbSelectBot(id, keepUndo) {
+  // 切换 Bot 前若当前画布有未保存修改，先自动保存当前 Bot；保存失败则阻止切换，避免编辑丢失
+  const _curDraft = TGB.draft;
+  if (_curDraft && _curDraft.id && TGB.dirty) {
+    if (TGB._switchSaving) return;
+    if (TGB.cfgDirty) {
+      if (TGB.cfgSaveTimer) { clearTimeout(TGB.cfgSaveTimer); TGB.cfgSaveTimer = null; }
+      tgbCfgAutoSaveFlush();
+    }
+    TGB._switchSaving = true;
+    const _saveBody = {
+      name: String(_curDraft.name || "").trim(), bot_type: _curDraft.bot_type,
+      token: _curDraft.token, api_base: _curDraft.api_base, proxy: _curDraft.proxy,
+      avatar: _curDraft.avatar || "", graph: JSON.parse(JSON.stringify(tgbGraph())),
+    };
+    tgbApi("/api/tgbot/bots/" + encodeURIComponent(_curDraft.id), _saveBody, "PUT")
+      .then(function (res) {
+        TGB._switchSaving = false;
+        if (!res || !res.ok) {
+          toast(tgbErr(res && res.error, "切换前保存失败，已取消切换"), "err");
+          tgbSyncSelect();
+          return;
+        }
+        TGB.dirty = false;
+        const _oldBot = tgbBotById(_curDraft.id);
+        if (_oldBot) {
+          _oldBot.graph = _saveBody.graph;
+          if (_saveBody.name) _oldBot.name = _saveBody.name;
+          _oldBot.has_token = !!((res.bot && res.bot.has_token) || _oldBot.has_token);
+        }
+        toast("已自动保存「" + (_saveBody.name || _curDraft.name || "当前 Bot") + "」", "ok");
+        tgbSelectBot(id, keepUndo);
+      }).catch(function () {
+        TGB._switchSaving = false;
+        toast("切换前保存失败，已取消切换", "err");
+        tgbSyncSelect();
+      });
+    return;
+  }
   TGB.currentId = id || "";
   try { localStorage.setItem("ide.tgbot.currentBot", TGB.currentId); } catch (_) {}
   TGB.selectedId = "";
   TGB.selectedEdge = "";
   TGB.lastVerifyErr = "";
+  tgbCSearchReset();
   tgbFlowClear();
   tgbSimClearTimers();
   TGB.simMsgs = [];
@@ -962,24 +1203,144 @@ function tgbRenderTypeOptions() {
   }).join("");
   if (keep) sel.value = keep;
 }
+/* 功能卡片二级分类：主分组 -> 子分类（key / 名称 / 图标） */
+const TGB_CAT_TREE = {
+  trigger: [
+    ["msg", "消息与命令", "bi-chat-dots"],
+    ["button", "按钮交互", "bi-hand-index-thumb"],
+    ["member", "群组事件", "bi-people"],
+    ["external", "外部入口", "bi-globe2"],
+    ["other", "其他", "bi-grid"],
+  ],
+  logic: [
+    ["cond", "条件与时间", "bi-bezier2"],
+    ["var", "变量处理", "bi-braces"],
+    ["flow", "流程控制", "bi-hourglass-split"],
+    ["other", "其他", "bi-grid"],
+  ],
+  action: [
+    ["send", "消息发送", "bi-send"],
+    ["media", "媒体与位置", "bi-images"],
+    ["interact", "互动与抽奖", "bi-gift"],
+    ["groupmgr", "群组管理", "bi-shield-lock"],
+    ["content", "媒体库管理", "bi-collection-play"],
+    ["data", "数据与存储", "bi-database"],
+    ["ai", "AI 与集成", "bi-stars"],
+    ["other", "其他", "bi-grid"],
+  ],
+};
+/* 卡片类型 -> 主分组:子分类（后端 meta 若已带 cat 字段则优先使用后端值） */
+const TGB_CAT_TYPE_SUB = {
+  "trigger.command": "trigger:msg", "trigger.message": "trigger:msg",
+  "trigger.edited_message": "trigger:msg", "trigger.media": "trigger:msg",
+  "trigger.channel_post": "trigger:msg",
+  "trigger.edited_channel_post": "trigger:msg",
+  "trigger.business_connection": "trigger:msg",
+  "trigger.business_message": "trigger:msg",
+  "trigger.edited_business_message": "trigger:msg",
+  "trigger.deleted_business_messages": "trigger:msg",
+  "trigger.callback": "trigger:button",
+  "trigger.newmember": "trigger:member", "trigger.join_request": "trigger:member",
+  "trigger.left_member": "trigger:member",
+  "trigger.chat_member": "trigger:member", "trigger.my_chat_member": "trigger:member",
+  "trigger.chat_change": "trigger:member", "trigger.pinned_message": "trigger:member",
+  "trigger.group_migrate": "trigger:member", "trigger.video_chat": "trigger:member",
+  "trigger.forum_topic": "trigger:member",
+  "trigger.inline_query": "trigger:button", "trigger.chosen_inline_result": "trigger:button",
+  "trigger.poll_answer": "trigger:button", "trigger.message_reaction": "trigger:button",
+  "trigger.web_app_data": "trigger:button", "trigger.users_shared": "trigger:button",
+  "trigger.chat_shared": "trigger:button", "trigger.pre_checkout_query": "trigger:button",
+  "trigger.shipping_query": "trigger:button",
+  "trigger.message_reaction_count": "trigger:button",
+  "trigger.poll": "trigger:button",
+  "trigger.purchased_paid_media": "trigger:button",
+  "trigger.chat_boost": "trigger:member",
+  "trigger.removed_chat_boost": "trigger:member",
+  "trigger.webhook": "trigger:external",
+  "logic.condition": "logic:cond", "logic.timewindow": "logic:cond",
+  "logic.random": "logic:cond", "logic.combo": "logic:cond",
+  "logic.setvar": "logic:var", "logic.extract": "logic:var",
+  "logic.math": "logic:var", "logic.randomin": "logic:var",
+  "logic.textop": "logic:var", "logic.timecalc": "logic:var",
+  "logic.jget": "logic:var",
+  "logic.delay": "logic:flow",
+  "action.reply": "action:send", "action.keyboard": "action:send",
+  "action.setmenu": "action:send", "action.edit_message": "action:send",
+  "action.delete_message": "action:send", "action.answer_callback": "action:send",
+  "action.forward": "action:send", "action.pin_message": "action:send",
+  "action.chataction": "action:send",
+  "action.copy_message": "action:send", "action.edit_caption": "action:send",
+  "action.photo": "action:media", "action.video": "action:media",
+  "action.audio": "action:media", "action.document": "action:media",
+  "action.location": "action:media", "action.contact": "action:media",
+  "action.voice": "action:media", "action.sticker": "action:media",
+  "action.venue": "action:media",
+  "action.poll": "action:interact", "action.lottery": "action:interact",
+  "action.lottery_setup": "action:interact",
+  "action.answer_inline": "action:interact", "action.react": "action:interact",
+  "action.stop_poll": "action:interact", "action.quiz": "action:interact",
+  "action.dice": "action:interact", "action.pre_checkout": "action:interact",
+  "action.member_manage": "action:groupmgr", "action.group_settings": "action:groupmgr",
+  "action.group_members": "action:groupmgr",
+  "action.channel_manage": "action:groupmgr", "action.chat_info": "action:groupmgr",
+  "action.user_manage": "action:groupmgr",
+  "action.forum_topic": "action:groupmgr", "action.purge_messages": "action:groupmgr",
+  "action.invite_link": "action:groupmgr", "action.leave_chat": "action:groupmgr",
+  "action.announce": "action:groupmgr", "action.announce_media": "action:groupmgr",
+  "action.chat_picker": "action:groupmgr",
+  "action.input": "action:interact",
+  "action.media_nav": "action:content", "action.video_manage": "action:content",
+  "action.media_stats": "action:content",
+  "action.save_message": "action:data", "action.save_custom": "action:data",
+  "action.save_db": "action:data", "action.query_messages": "action:data",
+  "action.query_logs": "action:data", "action.db_query": "action:data",
+  "action.data_stats": "action:data",
+  "action.log": "action:data",
+  "action.ai": "action:ai", "action.http": "action:ai",
+  "action.json": "action:ai", "action.template": "action:ai",
+  "action.translate": "action:ai",
+};
+function tgbNodeCat(n) {
+  const hit = String(TGB_CAT_TYPE_SUB[n.type] || "").split(":");
+  const grp = TGB_CAT_TREE[n.group] ? n.group : (TGB_CAT_TREE[hit[0]] ? hit[0] : "action");
+  const subs = TGB_CAT_TREE[grp];
+  const sub = n.cat && subs.some(function (x) { return x[0] === n.cat; })
+    ? n.cat
+    : (subs.some(function (x) { return x[0] === hit[1]; }) ? hit[1] : "other");
+  return { group: grp, sub: sub };
+}
+function tgbCatSubMeta(grp, sub) {
+  const hit = (TGB_CAT_TREE[grp] || []).find(function (x) { return x[0] === sub; });
+  return hit ? { key: hit[0], name: hit[1], icon: hit[2] } : { key: "other", name: "其他", icon: "bi-grid" };
+}
+function tgbCatMatch(n, kw) {
+  if (!kw) return true;
+  const c = tgbNodeCat(n);
+  return (String(n.name || "") + " " + String(n.desc || "") + " " + String(n.type || "") +
+    " " + tgbCatSubMeta(c.group, c.sub).name).toLowerCase().indexOf(kw) >= 0;
+}
 function tgbRenderPalette() {
   const pal = $("tgbPalList");
   if (!pal) return;
   const kw = (TGB.palKeyword || "").trim().toLowerCase();
   const groups = [["trigger", "触发器"], ["logic", "逻辑控制"], ["action", "动作节点"]];
+  const nodes = (TGB.meta.nodes || []).filter(function (n) { return tgbCatMatch(n, kw); });
   pal.innerHTML = groups.map(function (g) {
-    const items = (TGB.meta.nodes || []).filter(function (n) {
-      return n.group === g[0] && (!kw ||
-        (String(n.name || "") + " " + String(n.desc || "") + " " + String(n.type || "")).toLowerCase().indexOf(kw) >= 0);
-    });
-    if (!items.length) return "";
-      return '<div class="tgb-pal-title">' + g[1] + "（" + items.length + "）</div>" + items.map(function (n) {
-      return '<div class="tgb-pal-item" data-type="' + tgbEsc(n.type) +
-        '" title="' + tgbEsc(n.desc) + " · 拖到画布或直接单击添加" +
-        '" style="--tgb-color:' + tgbEsc(n.color) + '">' +
-        '<span class="tgb-pal-ic"><i class="bi ' + tgbEsc(n.icon) + '"></i></span>' +
-        '<span class="tgb-pal-tx"><b>' + tgbEsc(n.name) + "</b><small>" +
-        tgbEsc(n.desc) + "</small></span></div>";
+    return (TGB_CAT_TREE[g[0]] || []).map(function (s) {
+      const items = nodes.filter(function (n) {
+        const c = tgbNodeCat(n);
+        return c.group === g[0] && c.sub === s[0];
+      });
+      if (!items.length) return "";
+      return '<div class="tgb-pal-title"><i class="bi ' + s[2] + '"></i> ' + g[1] + " · " + s[1] +
+        "（" + items.length + "）</div>" + items.map(function (n) {
+          return '<div class="tgb-pal-item" data-type="' + tgbEsc(n.type) +
+            '" title="' + tgbEsc(n.desc) + " · 拖到画布或直接单击添加" +
+            '" style="--tgb-color:' + tgbEsc(n.color) + '">' +
+            '<span class="tgb-pal-ic"><i class="bi ' + tgbEsc(n.icon) + '"></i></span>' +
+            '<span class="tgb-pal-tx"><b>' + tgbEsc(n.name) + "</b><small>" +
+            tgbEsc(n.desc) + "</small></span></div>";
+        }).join("");
     }).join("");
   }).join("");
 }
@@ -1026,7 +1387,18 @@ function tgbCatalogBox() {
     el.addEventListener("click", function (e) {
       if (e.target.closest("#tgbCatClose") || e.target.closest("#tgbCatDone")) { tgbCatalogClose(); return; }
       const tab = e.target.closest(".tgb-cat-tab");
-      if (tab) { TGB.catGroup = tab.dataset.g || ""; tgbCatalogRender(); return; }
+      if (tab) {
+        TGB.catGroup = tab.dataset.g || "";
+        TGB.catSub = "";
+        tgbCatalogRender();
+        return;
+      }
+      const sub = e.target.closest(".tgb-cat-sub");
+      if (sub) {
+        TGB.catSub = sub.dataset.s || "";
+        tgbCatalogRender();
+        return;
+      }
     });
     el.addEventListener("input", function (e) {
       if (e.target.id === "tgbCatSearch") { TGB.catKeyword = e.target.value || ""; tgbCatalogRender(); }
@@ -1049,10 +1421,11 @@ function tgbCatalogOpen() {
       '<div class="tgb-cat-tabs">' + TGB_CAT_GROUPS.map(function (g) {
         return '<button class="tgb-cat-tab' + ((TGB.catGroup || "") === g[0] ? " active" : "") + '" data-g="' + g[0] + '">' + g[1] + '</button>';
       }).join("") + '</div>' +
-      '<input class="tgb-cat-search" id="tgbCatSearch" type="text" placeholder="搜索卡片名称 / 说明 / 类型…"' +
+      '<input class="tgb-cat-search" id="tgbCatSearch" type="text" placeholder="搜索卡片名称 / 分类 / 说明 / 类型…"' +
         ' value="' + tgbEsc(TGB.catKeyword || "") + '" autocomplete="off">' +
       '<span class="tgb-cat-count" id="tgbCatCount"></span>' +
     '</div>' +
+    '<div class="tgb-cat-subs" id="tgbCatSubs" style="display:none"></div>' +
     '<div class="tgb-cat-body scroll-thin" id="tgbCatBody"></div>' +
     '<div class="tgb-nf-foot"><span class="tgb-nf-desc">按 Esc 关闭 · 支持单击快速添加与鼠标拖拽定位</span>' +
       '<button class="tgb-btn primary" id="tgbCatDone"><i class="bi bi-check-lg"></i> 完成</button></div>';
@@ -1081,34 +1454,424 @@ function tgbCatalogRender() {
   if (!body) return;
   const kw = (TGB.catKeyword || "").trim().toLowerCase();
   const grp = TGB.catGroup || "";
+  const subSel = TGB.catSub || "";
   const box = $("tgbCatalogFloat");
   if (box) box.querySelectorAll(".tgb-cat-tab").forEach(function (b) {
     b.classList.toggle("active", (b.dataset.g || "") === grp);
   });
   const groups = [["trigger", "触发器"], ["logic", "逻辑控制"], ["action", "动作节点"]];
   const all = (TGB.meta && TGB.meta.nodes) || [];
+  const matched = all.filter(function (n) { return tgbCatMatch(n, kw); });
+
+  const subsEl = $("tgbCatSubs");
+  if (subsEl) {
+    if (!grp) {
+      subsEl.style.display = "none";
+      subsEl.innerHTML = "";
+    } else {
+      const inGrp = matched.filter(function (n) { return tgbNodeCat(n).group === grp; });
+      const chips = ['<button class="tgb-cat-sub' + (subSel ? "" : " active") +
+        '" data-s="">全部 <em>' + inGrp.length + '</em></button>'];
+      (TGB_CAT_TREE[grp] || []).forEach(function (s) {
+        const cnt = inGrp.filter(function (n) { return tgbNodeCat(n).sub === s[0]; }).length;
+        if (!cnt && s[0] !== subSel) return;
+        chips.push('<button class="tgb-cat-sub' + (subSel === s[0] ? " active" : "") + '" data-s="' + s[0] + '">' +
+          '<i class="bi ' + s[2] + '"></i> ' + s[1] + ' <em>' + cnt + '</em></button>');
+      });
+      subsEl.style.display = "flex";
+      subsEl.innerHTML = chips.join("");
+    }
+  }
+
   let shown = 0;
-  body.innerHTML = groups.map(function (g) {
+  const html = groups.map(function (g) {
     if (grp && grp !== g[0]) return "";
-    const items = all.filter(function (n) {
-      return n.group === g[0] && (!kw ||
-        (String(n.name || "") + " " + String(n.desc || "") + " " + String(n.type || "")).toLowerCase().indexOf(kw) >= 0);
-    });
-    if (!items.length) return "";
-    shown += items.length;
-    return '<div class="tgb-cat-group"><div class="tgb-cat-group-hd"><i class="bi bi-grid-1x2"></i> ' + g[1] +
-      '<span>' + items.length + ' 张</span></div><div class="tgb-cat-grid">' + items.map(function (n) {
-      return '<div class="tgb-cat-item" data-type="' + tgbEsc(n.type) + '"' +
-        ' title="单击或拖入画布添加：' + tgbEsc(n.name) + '"' +
-        ' style="--tgb-color:' + tgbEsc(n.color) + '">' +
-        '<span class="tgb-cat-ic"><i class="bi ' + tgbEsc(n.icon) + '"></i></span>' +
-        '<span class="tgb-cat-tx"><b>' + tgbEsc(n.name) + '</b><small>' + tgbEsc(n.desc) + '</small>' +
-        '<code>' + tgbEsc(n.type) + '</code></span>' +
-        '<span class="tgb-cat-add"><i class="bi bi-plus-lg"></i></span></div>';
-    }).join("") + '</div></div>';
-  }).join("") || '<div class="tgb-cat-empty"><i class="bi bi-search"></i> 没有匹配的卡片</div>';
+    return (TGB_CAT_TREE[g[0]] || []).map(function (s) {
+      if (subSel && subSel !== s[0]) return "";
+      const items = matched.filter(function (n) {
+        const c = tgbNodeCat(n);
+        return c.group === g[0] && c.sub === s[0];
+      });
+      if (!items.length) return "";
+      shown += items.length;
+      return '<div class="tgb-cat-group"><div class="tgb-cat-group-hd"><i class="bi ' + s[2] + '"></i> ' +
+        g[1] + ' · ' + s[1] + '<span>' + items.length + ' 张</span></div><div class="tgb-cat-grid">' + items.map(function (n) {
+        return '<div class="tgb-cat-item" data-type="' + tgbEsc(n.type) + '"' +
+          ' title="单击或拖入画布添加：' + tgbEsc(n.name) + '"' +
+          ' style="--tgb-color:' + tgbEsc(n.color) + '">' +
+          '<span class="tgb-cat-ic"><i class="bi ' + tgbEsc(n.icon) + '"></i></span>' +
+          '<span class="tgb-cat-tx"><b>' + tgbEsc(n.name) + '</b><small>' + tgbEsc(n.desc) + '</small>' +
+          '<code>' + tgbEsc(n.type) + '</code></span>' +
+          '<span class="tgb-cat-add"><i class="bi bi-plus-lg"></i></span></div>';
+      }).join("") + '</div></div>';
+    }).join("");
+  }).join("");
+  body.innerHTML = html || '<div class="tgb-cat-empty"><i class="bi bi-search"></i> 没有匹配的卡片</div>';
   const cnt = $("tgbCatCount");
   if (cnt) cnt.textContent = "显示 " + shown + " / " + all.length + " 张";
+}
+
+/* ---------------- 全部模板大悬浮框（按分类展示 · 支持自定义分类） ---------------- */
+const TGB_TPL_STORE_KEY = "ide.tgbot.tplCats";
+function tgbTplStoreRead() {
+  const st = { custom: [], assign: {} };
+  try {
+    const raw = localStorage.getItem(TGB_TPL_STORE_KEY);
+    if (raw) {
+      const p = JSON.parse(raw);
+      if (p && Array.isArray(p.custom)) {
+        st.custom = p.custom.filter(function (x) {
+          return x && typeof x.key === "string" && typeof x.name === "string" && x.key && x.name;
+        }).map(function (x) { return { key: x.key, name: x.name }; });
+      }
+      if (p && p.assign && typeof p.assign === "object") {
+        Object.keys(p.assign).forEach(function (k) {
+          if (typeof p.assign[k] === "string") st.assign[k] = p.assign[k];
+        });
+      }
+    }
+  } catch (_) {}
+  return st;
+}
+function tgbTplStoreWrite(st) {
+  try { localStorage.setItem(TGB_TPL_STORE_KEY, JSON.stringify(st)); } catch (_) {}
+}
+function tgbTplCatList(st) {
+  st = st || tgbTplStoreRead();
+  const cats = [
+    { key: "base", name: "基础机器人类型", icon: "bi-robot", builtin: true },
+    { key: "test", name: "测试机器人", icon: "bi-bug", builtin: true },
+  ];
+  (st.custom || []).forEach(function (c) {
+    cats.push({ key: c.key, name: c.name, icon: "bi-folder", custom: true });
+  });
+  return cats;
+}
+function tgbTplCatKey(t, st, cats) {
+  st = st || tgbTplStoreRead();
+  cats = cats || tgbTplCatList(st);
+  const k = st.assign && st.assign[t.id];
+  if (k && cats.some(function (c) { return c.key === k; })) return k;
+  return t.group === "test" ? "test" : "base";
+}
+function tgbTplStats(tid) {
+  const tpl = (TGB.meta && TGB.meta.templates || {})[tid];
+  if (!tpl || !Array.isArray(tpl.nodes)) return null;
+  return { nodes: tpl.nodes.length, edges: Array.isArray(tpl.edges) ? tpl.edges.length : 0 };
+}
+function tgbTplBox() {
+  let el = $("tgbTplFloat");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "tgbTplFloat";
+    el.className = "tgb-node-float tgb-tpl-float";
+    el.style.display = "none";
+    (document.body || document.documentElement).appendChild(el);
+    let dragging = null;
+    let tplDrag = null;
+    let tplJustDragged = false;
+    el.addEventListener("mousedown", function (e) {
+      if (e.button !== 0) return;
+      const item = e.target.closest(".tgb-tpl-item");
+      if (item) {
+        const b = item.querySelector(".tgb-cat-tx b");
+        tplDrag = { tid: item.dataset.t || "", name: b ? b.textContent : "模板",
+          sx: e.clientX, sy: e.clientY, started: false, itemEl: item,
+          ghost: null, target: null, allTab: false };
+        e.preventDefault();
+        return;
+      }
+      if (!e.target.closest("#tgbTplFloatHd") || e.target.closest("button") || e.target.closest("input")) return;
+      const r = el.getBoundingClientRect();
+      dragging = { dx: e.clientX - r.left, dy: e.clientY - r.top };
+      e.preventDefault();
+    });
+    document.addEventListener("mousemove", function (e) {
+      if (dragging) {
+        el.style.left = Math.max(0, Math.min(e.clientX - dragging.dx, window.innerWidth - 120)) + "px";
+        el.style.top = Math.max(0, Math.min(e.clientY - dragging.dy, window.innerHeight - 40)) + "px";
+        return;
+      }
+      if (!tplDrag) return;
+      const d = tplDrag;
+      if (!d.started) {
+        if (Math.abs(e.clientX - d.sx) < 5 && Math.abs(e.clientY - d.sy) < 5) return;
+        d.started = true;
+        const g = document.createElement("div");
+        g.className = "tgb-tpl-ghost";
+        g.innerHTML = '<i class="bi bi-collection"></i><span>' + tgbEsc(d.name) +
+          '</span><small>拖到分类标签归类</small>';
+        document.body.appendChild(g);
+        d.ghost = g;
+        if (d.itemEl) d.itemEl.classList.add("tgb-tpl-dragging");
+      }
+      d.ghost.style.left = (e.clientX + 12) + "px";
+      d.ghost.style.top = (e.clientY + 12) + "px";
+      const under = document.elementFromPoint(e.clientX, e.clientY);
+      const tab = under && under.closest ? under.closest(".tgb-tpl-tab") : null;
+      let target = null;
+      let allTab = false;
+      if (tab) {
+        if (tab.dataset.c) target = { el: tab, cat: tab.dataset.c };
+        else allTab = true;
+      } else {
+        const grp = under && under.closest ? under.closest(".tgb-tpl-group") : null;
+        if (grp && grp.dataset.cat) target = { el: grp, cat: grp.dataset.cat };
+      }
+      d.target = target; d.allTab = allTab;
+      el.querySelectorAll(".tgb-tpl-drop-on").forEach(function (x) { x.classList.remove("tgb-tpl-drop-on"); });
+      if (target) target.el.classList.add("tgb-tpl-drop-on");
+    });
+    document.addEventListener("mouseup", function () {
+      if (dragging) {
+        dragging = null;
+        const r = el.getBoundingClientRect();
+        TGB.tplPos = { left: Math.round(r.left), top: Math.round(r.top) };
+        return;
+      }
+      if (!tplDrag) return;
+      const d = tplDrag;
+      tplDrag = null;
+      if (!d.started) return;
+      tplJustDragged = true;
+      setTimeout(function () { tplJustDragged = false; }, 250);
+      if (d.ghost && d.ghost.parentNode) d.ghost.parentNode.removeChild(d.ghost);
+      if (d.itemEl) d.itemEl.classList.remove("tgb-tpl-dragging");
+      el.querySelectorAll(".tgb-tpl-drop-on").forEach(function (x) { x.classList.remove("tgb-tpl-drop-on"); });
+      if (d.target) {
+        if (d.target.el.classList.contains("tgb-tpl-tab")) TGB.tplCat = d.target.cat;
+        tgbTplAssign(d.tid, d.target.cat);
+      } else if (d.allTab) {
+        toast("请拖到具体的分类标签上（不能拖到「全部」）", "err");
+      } else {
+        toast("请把模板卡片拖到上方的分类标签或分类分组上完成归类", "err");
+      }
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && TGB.tplOpen && !TGB.kbViz) {
+        e.preventDefault(); tgbTplClose();
+      }
+    });
+    el.addEventListener("click", function (e) {
+      if (tplJustDragged) { tplJustDragged = false; return; }
+      if (e.target.closest("#tgbTplClose") || e.target.closest("#tgbTplDone")) { tgbTplClose(); return; }
+      if (e.target.closest("#tgbTplAddCatBtn")) {
+        const row = $("tgbTplNewCatRow");
+        if (row) {
+          row.style.display = row.style.display === "none" ? "flex" : "none";
+          if (row.style.display !== "none") { const i = $("tgbTplNewCatName"); if (i) { i.value = ""; i.focus(); } }
+        }
+        return;
+      }
+      if (e.target.closest("#tgbTplNewCatOk")) { tgbTplAddCat(); return; }
+      if (e.target.closest("#tgbTplNewCatCancel")) {
+        const row = $("tgbTplNewCatRow");
+        if (row) row.style.display = "none";
+        return;
+      }
+      const del = e.target.closest(".tgb-tpl-cat-del");
+      if (del) { tgbTplDelCat(del.dataset.delcat || ""); return; }
+      const tab = e.target.closest(".tgb-tpl-tab");
+      if (tab) {
+        TGB.tplCat = tab.dataset.c || "";
+        tgbTplRender();
+        return;
+      }
+      const item = e.target.closest(".tgb-tpl-item");
+      if (item) tgbTplApply(item.dataset.t || "");
+    });
+    el.addEventListener("input", function (e) {
+      if (e.target.id === "tgbTplSearch") { TGB.tplKeyword = e.target.value || ""; tgbTplRender(); }
+    });
+    el.addEventListener("keydown", function (e) {
+      if (e.target.id === "tgbTplNewCatName" && e.key === "Enter") {
+        e.preventDefault(); tgbTplAddCat();
+      }
+    });
+  }
+  return el;
+}
+function tgbTplOpen() {
+  const el = tgbTplBox();
+  const all = (TGB.meta && TGB.meta.bot_types) || [];
+  el.innerHTML =
+    '<div class="tgb-nf-hd" id="tgbTplFloatHd">' +
+      '<span class="tgb-nf-ico" style="background:rgba(167,139,250,.18);color:#a78bfa"><i class="bi bi-collection"></i></span>' +
+      '<div class="tgb-nf-hd-tx"><span class="tgb-nf-title">全部模板</span>' +
+        '<span class="tgb-nf-sub">共 ' + all.length + ' 个模板 · 单击卡片应用 · 拖动卡片到分类标签归类</span></div>' +
+      '<span class="tgb-nf-tip"><i class="bi bi-arrows-move"></i> 拖动移动 · 右下角缩放</span>' +
+      '<button class="tgb-nf-x" id="tgbTplClose" title="关闭"><i class="bi bi-x-lg"></i></button>' +
+    '</div>' +
+    '<div class="tgb-cat-tools tgb-tpl-tools">' +
+      '<div class="tgb-cat-tabs tgb-tpl-tabs" id="tgbTplTabs"></div>' +
+      '<input class="tgb-cat-search" id="tgbTplSearch" type="text" placeholder="搜索模板名称 / 分类 / 说明 / 类型…"' +
+        ' value="' + tgbEsc(TGB.tplKeyword || "") + '" autocomplete="off">' +
+      '<button class="tgb-tpl-addcat" id="tgbTplAddCatBtn" title="新建自定义分类"><i class="bi bi-folder-plus"></i> 新建分类</button>' +
+      '<span class="tgb-cat-count" id="tgbTplCount"></span>' +
+    '</div>' +
+    '<div class="tgb-tpl-newcat-row" id="tgbTplNewCatRow" style="display:none">' +
+      '<span class="tgb-tpl-newcat-label"><i class="bi bi-folder-plus"></i> 新分类名称</span>' +
+      '<input class="tgb-cat-search tgb-tpl-newcat-input" id="tgbTplNewCatName" type="text" maxlength="16"' +
+        ' placeholder="例如：客服机器人 / 群运营 / 个人工具（最多 16 字）" autocomplete="off">' +
+      '<button class="tgb-btn primary" id="tgbTplNewCatOk"><i class="bi bi-check-lg"></i> 添加分类</button>' +
+      '<button class="tgb-btn" id="tgbTplNewCatCancel">取消</button>' +
+    '</div>' +
+    '<div class="tgb-cat-body scroll-thin" id="tgbTplBody"></div>' +
+    '<div class="tgb-nf-foot"><span class="tgb-nf-desc">拖动模板卡片到分类标签或分类分组即可归类 · 删除自定义分类后其中模板自动回到默认分类 · Esc 关闭</span>' +
+      '<button class="tgb-btn primary" id="tgbTplDone"><i class="bi bi-check-lg"></i> 完成</button></div>';
+  el.style.display = "flex";
+  if (TGB.tplPos) {
+    el.style.left = Math.max(0, Math.min(TGB.tplPos.left, window.innerWidth - 120)) + "px";
+    el.style.top = Math.max(0, Math.min(TGB.tplPos.top, window.innerHeight - 40)) + "px";
+  } else {
+    const w = Math.min(1120, window.innerWidth - 60), h = Math.min(760, window.innerHeight - 60);
+    el.style.width = w + "px";
+    el.style.height = h + "px";
+    el.style.left = Math.max(16, Math.round((window.innerWidth - w) / 2)) + "px";
+    el.style.top = Math.max(16, Math.round((window.innerHeight - h) / 2)) + "px";
+    TGB.tplPos = { left: parseInt(el.style.left, 10), top: parseInt(el.style.top, 10) };
+  }
+  const row = $("tgbTplNewCatRow");
+  if (row) row.style.display = "none";
+  TGB.tplOpen = true;
+  tgbTplRender();
+}
+function tgbTplClose() {
+  const el = $("tgbTplFloat");
+  if (el) el.style.display = "none";
+  TGB.tplOpen = false;
+}
+function tgbTplAddCat() {
+  const inp = $("tgbTplNewCatName");
+  const name = (inp ? inp.value : "").trim().replace(/\s+/g, " ");
+  if (!name) { toast("请输入新分类名称", "err"); if (inp) inp.focus(); return; }
+  if (Array.from(name).length > 16) { toast("分类名称最多 16 个字", "err"); if (inp) inp.focus(); return; }
+  const st = tgbTplStoreRead();
+  const low = name.toLowerCase();
+  if (tgbTplCatList(st).some(function (c) { return c.name.toLowerCase() === low; })) {
+    toast("已存在同名分类「" + name + "」", "err"); if (inp) inp.focus(); return;
+  }
+  const key = "c" + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36);
+  st.custom.push({ key: key, name: name });
+  tgbTplStoreWrite(st);
+  if (inp) inp.value = "";
+  const row = $("tgbTplNewCatRow");
+  if (row) row.style.display = "none";
+  tgbTplRender();
+  toast("已添加分类「" + name + "」，把模板卡片拖到上方该分类标签即可归入", "ok");
+}
+function tgbTplDelCat(key) {
+  if (!key) return;
+  const st = tgbTplStoreRead();
+  const hit = st.custom.find(function (c) { return c.key === key; });
+  if (!hit) return;
+  st.custom = st.custom.filter(function (c) { return c.key !== key; });
+  Object.keys(st.assign).forEach(function (k) { if (st.assign[k] === key) delete st.assign[k]; });
+  tgbTplStoreWrite(st);
+  if (TGB.tplCat === key) TGB.tplCat = "";
+  tgbTplRender();
+  toast("已删除分类「" + hit.name + "」，其中模板已回到默认分类", "ok");
+}
+function tgbTplAssign(tid, cat) {
+  const all = (TGB.meta && TGB.meta.bot_types) || [];
+  const t = all.find(function (x) { return x.id === tid; });
+  if (!t) return;
+  const st = tgbTplStoreRead();
+  const cats = tgbTplCatList(st);
+  const hit = cats.find(function (c) { return c.key === cat; });
+  if (!hit) return;
+  st.assign[tid] = cat;
+  tgbTplStoreWrite(st);
+  tgbTplRender();
+  toast("已将模板「" + t.name + "」归入分类「" + hit.name + "」", "ok");
+}
+function tgbTplApply(tid) {
+  if (!tid) return;
+  if (!TGB.draft) { toast("请先打开或新建一个 Bot", "err"); return; }
+  const all = (TGB.meta && TGB.meta.bot_types) || [];
+  const info = all.find(function (x) { return x.id === tid; }) || tgbTypeInfo(tid);
+  const tpl = (TGB.meta && TGB.meta.templates || {})[tid];
+  if (!tpl || !Array.isArray(tpl.nodes)) {
+    toast("该模板暂无节点图数据，请重启后端刷新模板后重试", "err");
+    return;
+  }
+  TGB.draft.bot_type = tid;
+  TGB.draft.graph = JSON.parse(JSON.stringify(tpl));
+  TGB.selectedId = ""; TGB.selectedEdge = "";
+  TGB.panX = 0; TGB.panY = 0; TGB.scale = 1;
+  tgbRenderApp();
+  tgbMarkDirty();
+  toast("已应用「" + info.name + "」模板到当前画布，可继续拖动编辑或 Ctrl+Z 撤销", "ok");
+  tgbTplClose();
+}
+function tgbTplRender() {
+  const all = (TGB.meta && TGB.meta.bot_types) || [];
+  const st = tgbTplStoreRead();
+  const cats = tgbTplCatList(st);
+  if (TGB.tplCat && !cats.some(function (c) { return c.key === TGB.tplCat; })) TGB.tplCat = "";
+  const selCat = TGB.tplCat || "";
+  const kw = (TGB.tplKeyword || "").trim().toLowerCase();
+  const catOf = function (t) { return tgbTplCatKey(t, st, cats); };
+  const catByKey = function (k) { return cats.find(function (c) { return c.key === k; }) || cats[0]; };
+  const match = function (t) {
+    if (!kw) return true;
+    const c = catByKey(catOf(t));
+    return [t.name, t.desc, t.id, c.name].some(function (v) {
+      return String(v == null ? "" : v).toLowerCase().indexOf(kw) >= 0;
+    });
+  };
+
+  const tabsEl = $("tgbTplTabs");
+  if (tabsEl) {
+    const tabHtml = ['<button class="tgb-cat-tab tgb-tpl-tab' + (selCat ? "" : " active") +
+      '" data-c=""><i class="bi bi-grid-3x3-gap"></i> 全部 <em>' + all.length + '</em></button>'];
+    cats.forEach(function (c) {
+      const n = all.filter(function (t) { return catOf(t) === c.key; }).length;
+      tabHtml.push('<button class="tgb-cat-tab tgb-tpl-tab' + (selCat === c.key ? " active" : "") +
+        '" data-c="' + tgbEsc(c.key) + '" title="' + tgbEsc(c.name) + '">' +
+        '<i class="bi ' + tgbEsc(c.icon || "bi-folder") + '"></i> ' + tgbEsc(c.name) +
+        ' <em>' + n + '</em>' +
+        (c.custom ? '<span class="tgb-tpl-cat-del" data-delcat="' + tgbEsc(c.key) +
+          '" title="删除自定义分类（模板回到默认分类）"><i class="bi bi-x"></i></span>' : "") +
+        "</button>");
+    });
+    tabsEl.innerHTML = tabHtml.join("");
+  }
+
+  const body = $("tgbTplBody");
+  if (!body) return;
+  let shown = 0;
+  const html = cats.filter(function (c) { return !selCat || c.key === selCat; }).map(function (c) {
+    const items = all.filter(function (t) { return catOf(t) === c.key && match(t); });
+    shown += items.length;
+    if (!items.length) {
+      if (kw) return "";
+      if (!c.custom && selCat !== c.key) return "";
+    }
+    const cards = items.length ? '<div class="tgb-cat-grid">' + items.map(function (t) {
+      const stat = tgbTplStats(t.id);
+      return '<div class="tgb-cat-item tgb-tpl-item" data-t="' + tgbEsc(t.id) + '"' +
+        ' title="单击应用「' + tgbEsc(t.name) + '」模板到当前 Bot 画布；按住拖动到分类标签可修改分类"' +
+        ' style="--tgb-color:' + tgbEsc(t.color || "#52b6ff") + '">' +
+        '<span class="tgb-cat-ic"><i class="bi ' + tgbEsc(t.icon || "bi-diagram-3") + '"></i></span>' +
+        '<span class="tgb-cat-tx"><b>' + tgbEsc(t.name) + '</b><small>' + tgbEsc(t.desc || "") + '</small>' +
+        '<span class="tgb-tpl-meta">' +
+          (stat ? '<code>' + stat.nodes + ' 个节点</code><code>' + stat.edges + ' 条连线</code>'
+                : '<code class="warn">无节点图数据</code>') +
+          '<code>' + tgbEsc(t.id) + '</code></span>' +
+        '</span>' +
+        '<span class="tgb-cat-add"><i class="bi bi-play-fill"></i></span></div>';
+    }).join("") + "</div>"
+      : '<div class="tgb-tpl-empty-cat"><i class="bi bi-folder-plus"></i> 该分类暂无模板：先切换到「全部」或其它分类，再把模板卡片直接拖到上方「' +
+        tgbEsc(c.name) + '」分类标签或本分组，即可归入这里。</div>';
+    return '<div class="tgb-cat-group tgb-tpl-group" data-cat="' + tgbEsc(c.key) + '"><div class="tgb-cat-group-hd"><i class="bi ' +
+      tgbEsc(c.icon || "bi-folder") + '"></i> ' + tgbEsc(c.name) +
+      '<span>' + items.length + ' 个模板' + (c.custom ? " · 自定义分类" : "") + '</span></div>' + cards + '</div>';
+  }).join("");
+  body.innerHTML = html || ('<div class="tgb-cat-empty"><i class="bi bi-search"></i> ' +
+    (kw ? "没有匹配的模板" : "该分类暂无模板") + '</div>');
+  const cnt = $("tgbTplCount");
+  if (cnt) cnt.textContent = "显示 " + shown + " / " + all.length + " 个";
 }
 function tgbRenderApp() {
   const d = TGB.draft;
@@ -1243,11 +2006,183 @@ function tgbTestOptions() {
       if (seenC[sig]) return; seenC[sig] = 1;
       cmds.push({ label: "编辑消息 · 模拟编辑" + (kw ? "（" + kw + "）" : ""),
         value: kw || "编辑后的消息内容", isEvent: true, type: "edited_message" });
+    } else if (n.type === "trigger.edited_channel_post") {
+      const kw = String(p.keyword || "").trim();
+      const sig = "event|edited_channel_post|" + kw;
+      if (seenC[sig]) return; seenC[sig] = 1;
+      cmds.push({ label: "编辑频道帖子 · 模拟编辑" + (kw ? "（" + kw + "）" : ""),
+        value: kw || "编辑后的频道帖子内容", isEvent: true, type: "edited_channel_post" });
+    } else if (n.type === "trigger.business_message" || n.type === "trigger.edited_business_message") {
+      const rawType = n.type.replace("trigger.", "");
+      const kw = String(p.keyword || "").trim();
+      const sig = "event|" + rawType + "|" + kw;
+      if (seenC[sig]) return; seenC[sig] = 1;
+      cmds.push({ label: (rawType === "business_message" ? "商业消息 · 模拟客户消息" : "编辑商业消息 · 模拟编辑") +
+        (kw ? "（" + kw + "）" : ""), value: kw || "客户商业消息",
+        isEvent: true, type: rawType, extra: { type: rawType, business_connection_id: "biz-1" } });
+    } else if (n.type === "trigger.deleted_business_messages") {
+      const sig = "event|deleted_business_messages";
+      if (seenC[sig]) return; seenC[sig] = 1;
+      cmds.push({ label: "删除商业消息 · 模拟删除", value: "删除消息：1,2",
+        isEvent: true, type: "deleted_business_messages",
+        extra: { type: "deleted_business_messages", business_connection_id: "biz-1", message_ids: "1,2" } });
+    } else if (n.type === "trigger.business_connection") {
+      const ch = String(p.change || "").trim() || "已连接";
+      const sig = "event|business_connection|" + ch;
+      if (seenC[sig]) return; seenC[sig] = 1;
+      cmds.push({ label: "商业连接 · 模拟" + ch, value: "商业连接：" + ch,
+        isEvent: true, type: "business_connection",
+        extra: { type: "business_connection", change: ch, business_connection_id: "biz-1",
+          is_enabled: ch === "已断开" ? "" : "1", can_reply: "1" } });
+    } else if (n.type === "trigger.chat_boost" || n.type === "trigger.removed_chat_boost") {
+      const rawType = n.type.replace("trigger.", "");
+      const sig = "event|" + rawType;
+      if (seenC[sig]) return; seenC[sig] = 1;
+      const isAdd = rawType === "chat_boost";
+      cmds.push({ label: (isAdd ? "群组助力 · 模拟助力" : "助力移除 · 模拟移除"),
+        value: isAdd ? "群组助力：收到新助力" : "群组助力：助力已移除",
+        isEvent: true, type: rawType,
+        extra: { type: rawType, boost_id: "boost-1", chat_id: "-1001234567890" } });
     } else if (n.type === "trigger.left_member") {
       const sig = "event|left_member";
       if (seenC[sig]) return; seenC[sig] = 1;
       cmds.push({ label: "成员退群 · 模拟退群", value: "成员退群：测试用户",
         isEvent: true, type: "left_member" });
+    } else if (["trigger.chat_member", "trigger.my_chat_member", "trigger.chat_change",
+                "trigger.pinned_message", "trigger.group_migrate", "trigger.video_chat",
+                "trigger.forum_topic"].indexOf(n.type) >= 0) {
+      const cf = String(p.chat_filter || "").trim().split(/[\s,，;；]+/)[0] || "";
+      const rawType = n.type.replace("trigger.", "");
+      const change = String(p.change || "").trim();
+      const extra = { type: rawType };
+      if (cf) extra.chat_id = cf;
+      let value = "", label = "";
+      if (rawType === "chat_member") {
+        const ch = change || "加入群组";
+        extra.change = ch;
+        extra.member_names = "测试用户";
+        value = "成员变动：测试用户 " + ch;
+        label = "成员变动 · " + ch;
+      } else if (rawType === "my_chat_member") {
+        const ch = change || "机器人被加入";
+        extra.change = ch;
+        value = "机器人状态：" + ch;
+        label = "机器人状态 · " + ch;
+      } else if (rawType === "chat_change") {
+        const ch = change || "群名称变更";
+        extra.change = ch;
+        if (ch === "群名称变更") {
+          extra.new_title = "测试新群名";
+          value = "群名称变更为：测试新群名";
+        } else {
+          value = ch;
+        }
+        label = "群资料变更 · " + ch;
+      } else if (rawType === "pinned_message") {
+        extra.pinned_text = "测试置顶消息";
+        value = "置顶消息：测试置顶消息";
+        label = "消息置顶 · 模拟置顶";
+      } else if (rawType === "group_migrate") {
+        extra.old_chat_id = cf || "-1000000000000";
+        extra.new_chat_id = cf || "-1000000000001";
+        value = "群组已升级为超级群，新 Chat ID：" + extra.new_chat_id;
+        label = "群组升级 · 模拟升级";
+      } else if (rawType === "video_chat") {
+        const ch = change || "聊天开始";
+        extra.change = ch;
+        value = "视频聊天：" + ch;
+        label = "视频聊天 · " + ch;
+      } else if (rawType === "forum_topic") {
+        const ch = change || "话题创建";
+        extra.change = ch;
+        extra.topic_name = "测试话题";
+        value = "话题变动：" + ch;
+        label = "话题变动 · " + ch;
+      }
+      const sig = "event|" + rawType + "|" + change + "|" + cf;
+      if (seenC[sig]) return; seenC[sig] = 1;
+      cmds.push({ label: label, value: value, isEvent: true, type: rawType,
+        chatId: cf, extra: extra });
+    } else if (["trigger.inline_query", "trigger.chosen_inline_result", "trigger.poll_answer",
+                "trigger.message_reaction", "trigger.web_app_data", "trigger.users_shared",
+                "trigger.chat_shared", "trigger.pre_checkout_query",
+                "trigger.shipping_query", "trigger.message_reaction_count", "trigger.poll",
+                "trigger.purchased_paid_media"].indexOf(n.type) >= 0) {
+      const rawType = n.type.replace("trigger.", "");
+      const extra = { type: rawType };
+      let value = "", label = "";
+      if (rawType === "inline_query") {
+        const kw = String(p.keyword || "").trim();
+        value = kw || "测试内联查询";
+        extra.query = value;
+        label = "内联查询 · 模拟查询";
+      } else if (rawType === "chosen_inline_result") {
+        extra.result_id = String(p.result_id || "").trim() || "inline-1";
+        extra.query = "测试";
+        value = "内联结果：测试";
+        label = "内联结果选择 · " + extra.result_id;
+      } else if (rawType === "poll_answer") {
+        extra.poll_id = String(p.poll_id || "").trim().split(/[\s,，;；]+/)[0] || "poll-1";
+        extra.option_ids = "0,1";
+        value = "投票回答：选项 0,1";
+        label = "投票回答 · 模拟投票";
+      } else if (rawType === "message_reaction") {
+        const cf = String(p.chat_filter || "").trim().split(/[\s,，;；]+/)[0] || "";
+        if (cf) extra.chat_id = cf;
+        const ch = String(p.change || "").trim() || "添加表情";
+        const emoji = String(p.emoji || "").trim() || "👍";
+        extra.change = ch;
+        extra.emojis = emoji;
+        value = "表情回应：" + emoji;
+        label = "表情回应 · " + ch;
+      } else if (rawType === "web_app_data") {
+        const kw = String(p.keyword || "").trim();
+        extra.web_app_data = kw || '{"action":"test"}';
+        extra.button_text = "测试按钮";
+        value = "WebApp 数据：" + extra.web_app_data;
+        label = "WebApp 数据 · 模拟回传";
+      } else if (rawType === "users_shared") {
+        extra.request_id = "req-1";
+        extra.user_ids = "1001,1002";
+        value = "用户共享：1001,1002";
+        label = "用户共享 · 模拟分享";
+      } else if (rawType === "chat_shared") {
+        extra.request_id = "req-2";
+        extra.shared_chat_id = "-1001234567890";
+        value = "群组共享：测试群";
+        label = "群组共享 · 模拟分享";
+      } else if (rawType === "pre_checkout_query") {
+        extra.invoice_payload = "order-1";
+        extra.currency = "USD";
+        extra.total_amount = "100";
+        value = "支付预结算：100 USD";
+        label = "支付预结算 · 模拟支付";
+      } else if (rawType === "shipping_query") {
+        extra.invoice_payload = "order-1";
+        extra.shipping_country = "CN";
+        value = "配送查询：order-1";
+        label = "配送查询 · 模拟地址提交";
+      } else if (rawType === "message_reaction_count") {
+        const cf = String(p.chat_filter || "").trim().split(/[\s,，;；]+/)[0] || "";
+        if (cf) extra.chat_id = cf;
+        const emoji = String(p.emoji || "").trim() || "👍";
+        extra.emojis = emoji + "×3";
+        value = "表情计数：" + extra.emojis;
+        label = "表情计数 · 模拟回应";
+      } else if (rawType === "poll") {
+        extra.poll_id = String(p.poll_id || "").trim().split(/[\s,，;；]+/)[0] || "poll-1";
+        extra.poll_question = "测试投票";
+        value = "投票状态：测试投票（已结束）";
+        label = "投票状态 · 模拟结束";
+      } else if (rawType === "purchased_paid_media") {
+        extra.paid_media_payload = "order-1";
+        value = "购买付费媒体：order-1";
+        label = "付费媒体购买 · 模拟购买";
+      }
+      const sig = "event|" + rawType + "|" + value + "|" + JSON.stringify(extra);
+      if (seenC[sig]) return; seenC[sig] = 1;
+      cmds.push({ label: label, value: value, isEvent: true, type: rawType,
+        chatId: extra.chat_id || "", extra: extra });
     }
   });
   // ①-f 消息触发（配置了关键字时提供快速填入）
@@ -1330,9 +2265,12 @@ function tgbNodeSummary(n) {
   return '<span class="tgb-k">' + tgbEsc(f.label) + "</span>" +
     '<span class="tgb-v">' + tgbEsc(String(v).slice(0, 90)) + "</span>";
 }
+const TGB_BRANCH_TYPES = {
+  "logic.condition": 1, "logic.random": 1, "logic.timewindow": 1, "logic.combo": 1,
+};
 function tgbNodeHtml(n) {
   const spec = tgbNodeSpec(n.type);
-  const isCond = n.type === "logic.condition";
+  const isCond = !!TGB_BRANCH_TYPES[n.type];
   const edges = tgbGraph().edges || [];
   const linkCls =
     (edges.some(function (e) { return e.to === n.id; }) ? " has-in" : "") +
@@ -1340,7 +2278,8 @@ function tgbNodeHtml(n) {
     (edges.some(function (e) { return e.from === n.id && e.branch === "yes"; }) ? " has-yes" : "") +
     (edges.some(function (e) { return e.from === n.id && e.branch === "no"; }) ? " has-no" : "");
   return '<div class="tgb-node' + (TGB.selectedId === n.id ? " sel" : "") + linkCls +
-    '" data-id="' + tgbEsc(n.id) + '" style="left:' + n.x + "px;top:" + n.y +
+    (TGB.cSearchIds && TGB.cSearchIds.indexOf(n.id) >= 0 ? " srch-hit" : "") +
+    '" data-id="' + tgbEsc(n.id) + '" title="单击选中 / 按住拖动；右键打开悬浮编辑窗口" style="left:' + n.x + "px;top:" + n.y +
     "px;--tgb-color:" + tgbEsc(spec.color) + '">' +
     '<span class="tgb-port in" data-port="in" title="输入：从输出圆点拖线到这里"></span>' +
     '<div class="tgb-n-head"><i class="bi ' + tgbEsc(spec.icon) + '"></i><b>' +
@@ -2437,13 +3376,29 @@ const TGB_LOTTERY_JOIN_TIPS = {
   "发送关键词参与": "<b>群抽奖</b>：全员发送指定关键词即自动报名，支持「包含 / 精确 / 开头 / 正则」匹配。",
   "按钮+关键词": "点击参与按钮<b>或</b>发送参与关键词都可报名，覆盖更多参与习惯。",
   "群消息计数参与": "自动统计群成员在本群的消息条数，<b>发言满指定条数</b>即自动获得抽奖资格。",
-  "按名单参与": "用下方「参与者名单」作为初始报名名单（支持权重写法），开奖时从中抽取。"
+  "按名单参与": "使用卡片已保存的预设名单作为初始报名名单（旧版配置兼容），开奖时从中抽取。"
 };
 const TGB_LOTTERY_TRIGGER_TIPS = {
   "满足人数开奖": "报名人数达到「开奖参与人数」时<b>自动开奖</b>并公布结果。",
   "指定时间开奖": "到达「开奖时间」后<b>自动开奖</b>，支持相对时间（+30分钟 / 2小时）与绝对时间（2026-12-31 20:00）。",
   "时间或人数先到": "人数达标或到点<b>任一条件先满足即开奖</b>，适合人气与时长双控。",
   "手动开奖": "由管理员点击活动公告上的「立即开奖」按钮开奖（可限制仅管理员可点）。"
+};
+/* 抽奖卡片推荐默认值：切换参与方式 / 开奖条件时自动补齐对应字段的推荐值 */
+const TGB_LOT_REC = {
+  join_mode: {
+    "点击按钮参与": { join_btn: "🎉 我要参与" },
+    "发送关键词参与": { keyword: "我要抽奖", keyword_match: "包含" },
+    "按钮+关键词": { keyword: "我要抽奖", keyword_match: "包含", join_btn: "🎉 我要参与" },
+    "群消息计数参与": { min_messages: "10" },
+    "按名单参与": {}
+  },
+  draw_trigger: {
+    "满足人数开奖": { target_count: "10", draw_btn: "🏁 立即开奖" },
+    "指定时间开奖": { draw_time: "+30分钟", draw_btn: "🏁 立即开奖" },
+    "时间或人数先到": { target_count: "10", draw_time: "+30分钟", draw_btn: "🏁 立即开奖" },
+    "手动开奖": { draw_btn: "🏁 立即开奖" }
+  }
 };
 const TGB_LOTTERY_TIPS = {
   "随机抽取": "从参与者名单中<b>不重复</b>随机抽取指定人数，每人最多中一次（最适合群内抽奖）。",
@@ -2683,6 +3638,8 @@ function tgbNfPreviewHtml(n) {
     const icon = (act === "全员禁言" || act === "解除全员禁言") ? "bi-volume-mute" :
       act === "生成邀请链接" ? "bi-link-45deg" :
       act === "管理员列表" ? "bi-people" :
+      act === "查看当前权限" ? "bi-shield-lock" :
+      act === "同步群设置" ? "bi-arrow-repeat" :
       act === "修改群简介" ? "bi-card-text" :
       act === "设置管理员头衔" ? "bi-patch-check" : "bi-gear";
     const val = tgbNfRenderMarkup(p.value || "", active);
@@ -2693,6 +3650,14 @@ function tgbNfPreviewHtml(n) {
       detail = '<div class="tgb-nfp-cap">🔗 https://t.me/+<b>示例邀请链接</b>（真实运行时生成）</div>';
     } else if (act === "管理员列表") {
       detail = '<div class="tgb-nfp-cap">👑 群主 · 管理员 …（真实运行时读取）</div>';
+    } else if (act === "允许正常发言") {
+      detail = '<div class="tgb-nfp-cap">🔊 恢复全体成员正常发言权限</div>';
+    } else if (act === "仅允许文字") {
+      detail = '<div class="tgb-nfp-cap">✏️ 普通成员仅可发送文字消息（禁止媒体 / 链接 / 投票）</div>';
+    } else if (act === "查看当前权限") {
+      detail = '<div class="tgb-nfp-cap">🔐 读取当前默认发言权限（全员禁言 / 仅允许文字 / 正常发言）</div>';
+    } else if (act === "同步群设置") {
+      detail = '<div class="tgb-nfp-cap">🔄 重新读取群资料与权限并刷新后台群缓存</div>';
     } else {
       detail = '<div class="tgb-nfp-cap">' + (act === "全员禁言" ? "🔇 全员将无法发送消息" : "🔊 恢复全员发言权限") + "</div>";
     }
@@ -2701,6 +3666,15 @@ function tgbNfPreviewHtml(n) {
       '" style="color:' + cls + '"></i> 群设置 · ' + tgbEsc(act) + "</div>" +
       (p.chat_id ? '<div class="tgb-nfp-cap" style="opacity:.75">群 ID：' + tgbEsc(p.chat_id) + "</div>" : "") +
       detail + target + "</div>";
+  } else if (t === "action.group_members") {
+    const roleLbl = p.role || "全部";
+    const memDetail = (p.q ? "搜索：" + tgbEsc(p.q) + " · " : "") +
+      "身份：" + tgbEsc(roleLbl) + " · 最多 " + tgbEsc(p.limit || "50") + " 位";
+    body = '<div class="tgb-nfp-card"><div class="tgb-nfp-card-hd"><i class="bi bi-people" style="color:' +
+      cls + '"></i> 群成员列表</div>' +
+      (p.chat_id ? '<div class="tgb-nfp-cap" style="opacity:.75">群 ID：' + tgbEsc(p.chat_id) + "</div>" : "") +
+      '<div class="tgb-nfp-cap">' + memDetail + "</div>" +
+      '<div class="tgb-nfp-cap">👑 群主 · 管理员 · 机器人 · 普通用户（真实运行时读取）</div></div>';
   } else if (t === "action.chataction") {
     body = '<div class="tgb-nfp-typing"><i class="bi bi-three-dots"></i> 对方正在输入 · ' +
       tgbEsc(p.action || "typing") + "</div>";
@@ -3409,6 +4383,19 @@ function tgbBindCondFields(root) {
     el.addEventListener("change", refresh);
     if (el.tagName !== "SELECT") el.addEventListener("input", refresh);
   });
+  root.querySelectorAll('select[data-k="join_mode"], select[data-k="draw_trigger"]').forEach(function (sel) {
+    sel.addEventListener("change", function () {
+      const rec = (TGB_LOT_REC[sel.dataset.k] || {})[sel.value] || {};
+      Object.keys(rec).forEach(function (k) {
+        const el = root.querySelector('[data-k="' + k + '"]');
+        if (!el || el.value === rec[k]) return;
+        el.value = rec[k];
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        if (el.tagName === "SELECT") el.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      refresh();
+    });
+  });
   refresh();
 }
 function tgbNodeFormHtml(n, scope) {
@@ -3894,6 +4881,151 @@ function tgbVarHintAccept(idx) {
 }
 
 /* ---------------- 画布交互绑定 ---------------- */
+function tgbCSearchReset() {
+  TGB.cSearchOpen = false;
+  TGB.cSearchKeyword = "";
+  TGB.cSearchResults = [];
+  TGB.cSearchIds = [];
+  TGB.cSearchIdx = -1;
+  const box = $("tgbCSearch"); if (box) box.style.display = "none";
+  const btn = $("tgbCanvasSearch"); if (btn) btn.classList.remove("active");
+  const inp = $("tgbCSearchInput"); if (inp) inp.value = "";
+  const list = $("tgbCSearchList"); if (list) list.innerHTML = "";
+  const cnt = $("tgbCSearchCount"); if (cnt) cnt.textContent = "";
+}
+function tgbCSearchToggle(force) {
+  const box = $("tgbCSearch");
+  if (!box) return;
+  const open = force === undefined ? !TGB.cSearchOpen : !!force;
+  TGB.cSearchOpen = open;
+  box.style.display = open ? "" : "none";
+  const btn = $("tgbCanvasSearch");
+  if (btn) btn.classList.toggle("active", open);
+  const inp = $("tgbCSearchInput");
+  if (open) {
+    if (inp) { inp.focus(); inp.select(); }
+    tgbCSearchRun();
+  } else {
+    if (inp) inp.value = "";
+    TGB.cSearchKeyword = ""; TGB.cSearchResults = []; TGB.cSearchIds = []; TGB.cSearchIdx = -1;
+    const nbox = $("tgbNodes");
+    if (nbox) {
+      Array.prototype.forEach.call(nbox.querySelectorAll(".tgb-node.srch-hit"), function (el) {
+        el.classList.remove("srch-hit");
+      });
+    }
+    tgbCSearchPaint();
+  }
+}
+function tgbCSearchMatch(n, kw) {
+  const spec = tgbNodeSpec(n.type);
+  const p = n.params || {};
+  let snippet = "";
+  const check = function (labelTxt, raw) {
+    const s = raw === null || raw === undefined ? "" :
+      (typeof raw === "object" ? JSON.stringify(raw) : String(raw));
+    if (!s) return false;
+    const pos = s.toLowerCase().indexOf(kw);
+    if (pos < 0) return false;
+    if (!snippet) {
+      const st = Math.max(0, pos - 18);
+      const en = pos + kw.length + 42;
+      const sub = s.slice(st, Math.min(s.length, en)).replace(/\s+/g, " ");
+      snippet = labelTxt + "：" + (st > 0 ? "…" : "") + sub + (en < s.length ? "…" : "");
+    }
+    return true;
+  };
+  let ok = check("标题", n.label || spec.name || "");
+  if (check("类型", spec.name || "") || check("类型", n.type || "")) ok = true;
+  (spec.fields || []).forEach(function (f) {
+    if (check(f.label || f.key, p[f.key])) ok = true;
+  });
+  Object.keys(p).forEach(function (k) {
+    if ((spec.fields || []).some(function (f) { return f.key === k; })) return;
+    if (check(k, p[k])) ok = true;
+  });
+  if (check("节点 ID", n.id || "")) ok = true;
+  return ok ? { node: n, snippet: snippet || (spec.name || n.type || "") } : null;
+}
+function tgbCSearchPaint() {
+  const box = $("tgbCSearch");
+  if (!box) return;
+  const kw = TGB.cSearchKeyword || "";
+  const res = TGB.cSearchResults || [];
+  const cnt = $("tgbCSearchCount"), list = $("tgbCSearchList");
+  if (cnt) cnt.textContent = !kw ? "" : (res.length ? ("共 " + res.length + " 个匹配") : "无匹配节点");
+  if (!list) return;
+  if (!kw) {
+    list.innerHTML = '<div class="tgb-csr-empty">输入关键词搜索画布中的节点标题、类型与参数内容</div>';
+    return;
+  }
+  if (!res.length) {
+    list.innerHTML = '<div class="tgb-csr-empty">未找到匹配的画布内容</div>';
+    return;
+  }
+  list.innerHTML = res.map(function (r, i) {
+    const n = r.node, spec = tgbNodeSpec(n.type);
+    return '<button type="button" class="tgb-csr-item' + (i === TGB.cSearchIdx ? " active" : "") +
+      '" data-node="' + tgbEsc(n.id) + '">' +
+      '<i class="bi ' + tgbEsc(spec.icon || "bi-grid") + '"></i>' +
+      '<span class="tgb-csr-tx"><b>' + tgbEsc(n.label || spec.name || n.type) + '</b>' +
+      '<small>' + tgbEsc(r.snippet || spec.name || "") + '</small></span></button>';
+  }).join("");
+}
+function tgbCSearchRun() {
+  const inp = $("tgbCSearchInput");
+  const kw = String((inp ? inp.value : "") || "").trim().toLowerCase();
+  TGB.cSearchKeyword = kw;
+  TGB.cSearchIdx = -1;
+  const res = [];
+  if (kw) {
+    (tgbGraph().nodes || []).forEach(function (n) {
+      const r = tgbCSearchMatch(n, kw);
+      if (r) res.push(r);
+    });
+  }
+  TGB.cSearchResults = res;
+  TGB.cSearchIds = res.map(function (r) { return r.node.id; });
+  const nbox = $("tgbNodes");
+  if (nbox) {
+    Array.prototype.forEach.call(nbox.querySelectorAll(".tgb-node"), function (el) {
+      el.classList.toggle("srch-hit", !!kw && TGB.cSearchIds.indexOf(el.getAttribute("data-id")) >= 0);
+    });
+  }
+  tgbCSearchPaint();
+}
+function tgbCSearchCenter(n) {
+  const stage = $("tgbStage");
+  if (!stage || !n) return;
+  const nbox = $("tgbNodes");
+  const el = nbox ? nbox.querySelector('.tgb-node[data-id="' + tgbEsc(n.id) + '"]') : null;
+  const r = stage.getBoundingClientRect();
+  const w = el ? el.offsetWidth : 208, h = el ? el.offsetHeight : 64;
+  TGB.panX = Math.round(r.width / 2 - (Number(n.x || 0) + w / 2) * TGB.scale);
+  TGB.panY = Math.round(r.height / 2 - (Number(n.y || 0) + h / 2) * TGB.scale);
+  tgbApplyTransform();
+}
+function tgbCSearchFocus(idx) {
+  const res = TGB.cSearchResults || [];
+  if (!res.length) return;
+  const i = Math.max(0, Math.min(res.length - 1, Number(idx) || 0));
+  TGB.cSearchIdx = i;
+  const n = res[i].node;
+  TGB.selectedId = n.id; TGB.selectedEdge = "";
+  tgbRenderCanvas();
+  tgbRenderInspector();
+  tgbCSearchCenter(n);
+  tgbCSearchPaint();
+}
+function tgbCSearchStep(delta) {
+  const res = TGB.cSearchResults || [];
+  if (!res.length) return;
+  let i = (TGB.cSearchIdx < 0 ? (delta > 0 ? 0 : res.length - 1) : TGB.cSearchIdx + delta);
+  if (i < 0) i = res.length - 1;
+  if (i >= res.length) i = 0;
+  tgbCSearchFocus(i);
+}
+
 function tgbBindWorkbench() {
   if ($("tgbRoot") && $("tgbRoot").dataset.bound === "1") return;
   const root = $("tgbRoot");
@@ -3921,6 +5053,10 @@ function tgbBindWorkbench() {
     }
   });
   on("tgbSettings", "click", tgbOpenSettings);
+  on("tgbAdminOpen", "click", function () {
+    if (!TGB.draft || !TGB.draft.id) { toast("请先保存 Bot，再打开管理后台网页", "err"); return; }
+    window.open("/tgbot-admin/" + encodeURIComponent(TGB.draft.id), "_blank", "noopener");
+  });
   on("tgbNewInline", "click", tgbWizard);
   on("tgbSave", "click", tgbSave);
   on("tgbToggle", "click", tgbToggle);
@@ -3928,6 +5064,27 @@ function tgbBindWorkbench() {
   on("tgbZoomOut", "click", function () { TGB.scale = Math.max(.35, TGB.scale / 1.15); tgbApplyTransform(); });
   on("tgbZoomFit", "click", function () { TGB.scale = 1; TGB.panX = 0; TGB.panY = 0; tgbApplyTransform(); });
   on("tgbAutoLayout", "click", tgbAutoLayout);
+  on("tgbAutoExpand", "click", function () { tgbAutoExpandSet(!TGB.autoExpand); });
+  on("tgbCanvasSearch", "click", function () { tgbCSearchToggle(); });
+  on("tgbCSearchClose", "click", function () { tgbCSearchToggle(false); });
+  on("tgbCSearchInput", "input", tgbCSearchRun);
+  on("tgbCSearchInput", "keydown", function (e) {
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); tgbCSearchToggle(false); return; }
+    if (e.key === "Enter") { e.preventDefault(); tgbCSearchStep(e.shiftKey ? -1 : 1); return; }
+    if (e.key === "ArrowDown") { e.preventDefault(); tgbCSearchStep(1); return; }
+    if (e.key === "ArrowUp") { e.preventDefault(); tgbCSearchStep(-1); }
+  });
+  const csList = $("tgbCSearchList");
+  if (csList && csList.dataset.bound !== "1") {
+    csList.dataset.bound = "1";
+    csList.addEventListener("click", function (e) {
+      const it = e.target.closest(".tgb-csr-item");
+      if (!it) return;
+      const id = it.getAttribute("data-node") || "";
+      const idx = (TGB.cSearchResults || []).findIndex(function (r) { return r.node.id === id; });
+      if (idx >= 0) tgbCSearchFocus(idx);
+    });
+  }
   on("tgbUndo", "click", tgbUndo);
   on("tgbRedo", "click", tgbRedo);
   on("tgbClear", "click", function () {
@@ -3955,6 +5112,7 @@ function tgbBindWorkbench() {
         TGB.testExtra = { type: "newmember", member_names: it.memberNames || it.value || "" };
       } else if (it.isEvent) {
         TGB.testExtra = { type: it.type };
+        if (it.extra) Object.assign(TGB.testExtra, it.extra);
         if (it.chatId) TGB.testExtra.chat_id = it.chatId;
       }
     }
@@ -3980,6 +5138,7 @@ function tgbBindWorkbench() {
     tgbRenderPalette();
   });
   on("tgbPalAllBtn", "click", tgbCatalogOpen);
+  on("tgbTplAllBtn", "click", tgbTplOpen);
   on("tgbTestDry", "click", function () { tgbTest(true); });
   on("tgbTestReal", "click", function () { tgbTest(false); });
   tgbBindSim();
@@ -4034,7 +5193,7 @@ function tgbBindWorkbench() {
   if (stage && stage.dataset.bound !== "1") {
     stage.dataset.bound = "1";
     stage.addEventListener("wheel", function (e) {
-      if (e.target.closest(".tgb-sim")) return;
+      if (e.target.closest(".tgb-sim") || e.target.closest(".tgb-csearch")) return;
       e.preventDefault();
       const before = tgbStagePoint(e);
       const rect = stage.getBoundingClientRect();
@@ -4046,6 +5205,7 @@ function tgbBindWorkbench() {
     // 空白处按下：平移画布 / 取消选中
     stage.addEventListener("mousedown", function (e) {
       if (e.target.closest(".tgb-node") || e.target.closest(".tgb-stage-tools") ||
+          e.target.closest(".tgb-csearch") ||
           e.target.closest(".tgb-edge") || e.target.closest(".tgb-sim")) return;
       if (e.button !== 0 && e.button !== 1) return;
       TGB.panStart = { x: e.clientX, y: e.clientY, px: TGB.panX, py: TGB.panY, moved: false };
@@ -4097,6 +5257,23 @@ function tgbBindWorkbench() {
       TGB.dragNode = { id: n.id, sx: e.clientX, sy: e.clientY, x: Number(n.x || 0), y: Number(n.y || 0), moved: false };
       nodeEl.classList.add("tgb-drag");
       tgbRenderInspector();
+    });
+    // 右键节点：选中并打开可拖动的节点参数悬浮编辑窗口
+    nbox.addEventListener("contextmenu", function (e) {
+      const nodeEl = e.target.closest(".tgb-node");
+      if (!nodeEl) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const n = tgbGraph().nodes.find(function (x) { return x.id === nodeEl.dataset.id; });
+      if (!n) return;
+      TGB.selectedId = n.id; TGB.selectedEdge = "";
+      TGB.dragNode = null;
+      Array.prototype.forEach.call(nbox.querySelectorAll(".tgb-node.sel"), function (el) {
+        el.classList.remove("sel", "tgb-drag");
+      });
+      nodeEl.classList.add("sel");
+      tgbRenderInspector();
+      if (!TGB.floatOpen) tgbFloatOpen();
     });
   }
 
@@ -4443,11 +5620,11 @@ if (!window.__tgbGlobalBound) {
   // 悬浮设置框内字段用事件委托同步（弹窗每次打开会重建 DOM）
   document.addEventListener("input", function (e) {
     if (!TGB.draft) return;
-    if (e.target.id === "tgbToken") { TGB.draft.token = e.target.value; tgbMarkDirty(); }
-    else if (e.target.id === "tgbApiBase") { TGB.draft.api_base = e.target.value; tgbMarkDirty(); }
-    else if (e.target.id === "tgbProxy") { TGB.draft.proxy = e.target.value; tgbMarkDirty(); }
+    if (e.target.id === "tgbToken") { TGB.draft.token = e.target.value; tgbMarkDirty(); tgbCfgAutoSaveSchedule(); }
+    else if (e.target.id === "tgbApiBase") { TGB.draft.api_base = e.target.value; tgbMarkDirty(); tgbCfgAutoSaveSchedule(); }
+    else if (e.target.id === "tgbProxy") { TGB.draft.proxy = e.target.value; tgbMarkDirty(); tgbCfgAutoSaveSchedule(); }
     else if (e.target.id === "tgbAvatar") {
-      TGB.draft.avatar = e.target.value; tgbMarkDirty(); tgbSimRender();
+      TGB.draft.avatar = e.target.value; tgbMarkDirty(); tgbSimRender(); tgbCfgAutoSaveSchedule();
     }
   });
   document.addEventListener("click", function (e) {
@@ -4574,6 +5751,9 @@ if (!window.__tgbGlobalBound) {
     }
     if (mod && (e.key === "y" || e.key === "Y")) {
       e.preventDefault(); tgbRedo(); return;
+    }
+    if (mod && (e.key === "f" || e.key === "F")) {
+      e.preventDefault(); tgbCSearchToggle(true); return;
     }
     if (e.key !== "Delete" && e.key !== "Backspace") return;
     if (TGB.selectedId) { e.preventDefault(); tgbDeleteNode(TGB.selectedId); }
@@ -5456,6 +6636,7 @@ function tgbSimSend(text, opts) {
     const body = { text: val || (opts.mediaType ? "示例媒体" : ""), chat_id: opts.chatId || "模拟用户 10001",
       dry_run: true, type: isCb ? "callback" : (opts.type || "message"),
       first_name: "模拟用户", username: "sim_user", user_id: "10001" };
+    if (opts.extra) Object.assign(body, opts.extra);
     if (isCb) body.callback = val;
     if (opts.mediaType) {
       body.media_type = opts.mediaType;
@@ -5549,7 +6730,7 @@ function tgbBindSim() {
       if (!it) return;
       if (it.isWebhook) { tgbSimSend("Webhook 测试消息", { type: "message" }); return; }
       if (it.isNewMember) { tgbSimSend("新成员：测试用户", { type: "newmember" }); return; }
-      if (it.isEvent) { tgbSimSend(it.value || "", { type: it.type, chatId: it.chatId }); return; }
+      if (it.isEvent) { tgbSimSend(it.value || "", { type: it.type, chatId: it.chatId, extra: it.extra }); return; }
       if (it.isMedia) {
         const mt = it.mediaType && it.mediaType !== "any" ? it.mediaType : "photo";
         tgbSimSend(it.value || "", { mediaType: mt });
@@ -5734,6 +6915,295 @@ function tgbRefreshMsgBadge() {
     tgbRenderMsgBadge(Number(d.new_count) || 0);
   }).catch(function () {});
 }
+function tgbMsgMediaItems(r) {
+  const mt = String(r.media_type || "");
+  if (!mt) return [];
+  const raw = String(r.media_url || "").trim();
+  if (raw) {
+    return raw.split(/\n+/).map(function (u) { return u.trim(); }).filter(Boolean).map(function (u) {
+      return { kind: mt, src: u, thumb: "", hasThumb: false, title: r.file_name || "消息媒体" };
+    });
+  }
+  const src = String(r.media_src || "");
+  const thumbSrc = String(r.media_thumb_src || "");
+  if (!src && !thumbSrc) return [];
+  const hasThumb = (mt === "document" || mt === "video") && !!r.thumb_file_id && !!thumbSrc;
+  return [{
+    kind: mt, src: src || thumbSrc, thumb: hasThumb ? thumbSrc : "",
+    hasThumb: hasThumb, title: r.file_name || "消息媒体"
+  }];
+}
+function tgbMsgKindLabel(kind) {
+  return { photo: "图片", sticker: "表情", video: "视频", document: "文件" }[kind] || "媒体";
+}
+function tgbMsgOneMediaHtml(it, inGrid) {
+  const mt = String(it.kind || "");
+  const src = String(it.src || it.thumb || "");
+  if (!src) return "";
+  const safeSrc = tgbEsc(src);
+  const title = tgbEsc(it.title || "媒体");
+  const kindLabel = tgbMsgKindLabel(mt);
+  const badge = '<span class="tgb-msg-kind' + (mt === "video" ? " tgb-kind-video" : "") + '">' +
+    (mt === "video" ? "▶ 视频" : kindLabel) + "</span>";
+  if (mt === "photo" || mt === "sticker") {
+    const isSticker = mt === "sticker";
+    return '<a class="tgb-msg-media" href="' + safeSrc + '" target="_blank" rel="noopener"' +
+      ' data-tgb-view="1" data-src="' + safeSrc + '" data-title="' + title + '">' +
+      '<img class="tgb-msg-img' + (isSticker ? " sticker" : "") + '" src="' + safeSrc +
+      '" loading="lazy" data-ifail="0" alt="' + (isSticker ? "表情" : "图片") + '">' + badge + "</a>";
+  }
+  if (mt === "video") {
+    // 视频统一用「缩略图 / 占位 + 播放按钮 + 视频角标」展示，点击弹窗播放；
+    // 列表渲染时不自动加载视频本体，避免反复请求后端与 Telegram
+    if (it.hasThumb && it.thumb) {
+      return '<a class="tgb-msg-media tgb-vposter" href="' + safeSrc + '" target="_blank" rel="noopener"' +
+        ' data-tgb-video="1" data-src="' + safeSrc + '" data-title="' + title + '">' +
+        '<img class="tgb-msg-img" src="' + tgbEsc(it.thumb) + '" loading="lazy" data-ifail="0"' +
+        ' data-vposter="1" alt="视频缩略图">' +
+        '<span class="tgb-msg-play">▶</span>' + badge +
+        (it.title ? '<span class="tgb-msg-vname">' + title + "</span>" : "") + "</a>";
+    }
+    return '<a class="tgb-msg-media tgb-vnoimg" href="' + safeSrc + '" target="_blank" rel="noopener"' +
+      ' data-tgb-video="1" data-src="' + safeSrc + '" data-title="' + title + '">' +
+      '<span class="tgb-msg-play">▶</span>' + badge +
+      (it.title ? '<span class="tgb-msg-vname">' + title + "</span>" : "") + "</a>";
+  }
+  if (mt === "document" && it.hasThumb && it.thumb) {
+    return '<a class="tgb-msg-media" href="' + tgbEsc(it.thumb) + '" target="_blank" rel="noopener"' +
+      ' data-tgb-view="1" data-src="' + tgbEsc(it.thumb) + '" data-title="' + title + ' · 文件缩略图">' +
+      '<img class="tgb-msg-img" src="' + tgbEsc(it.thumb) + '" loading="lazy" data-ifail="0" alt="文件">' +
+      badge + "</a>";
+  }
+  return "";
+}
+function tgbMsgMediaBlock(members) {
+  let items = [];
+  members.forEach(function (r) {
+    items = items.concat(tgbMsgMediaItems(r));
+  });
+  items = items.slice(0, 12);
+  const htmls = [];
+  const inGrid = items.length > 1;
+  items.forEach(function (it) {
+    const h = tgbMsgOneMediaHtml(it, inGrid);
+    if (h) htmls.push(h);
+  });
+  if (!htmls.length) return "";
+  if (htmls.length === 1) return htmls[0];
+  const n = htmls.length;
+  const gridCls = n === 2 ? " n2" : (n === 3 ? " n3" : (n === 4 ? " n4" : " many"));
+  return '<div class="tgb-msg-grid' + gridCls + '">' +
+    htmls.map(function (h) { return '<div class="tgb-msg-grid-cell">' + h + "</div>"; }).join("") +
+    "</div>";
+}
+function tgbMsgAlbumLabel(members) {
+  const counts = {};
+  let total = 0;
+  members.forEach(function (r) {
+    tgbMsgMediaItems(r).forEach(function (it) {
+      const k = String(it.kind || "media");
+      counts[k] = (counts[k] || 0) + 1;
+      total++;
+    });
+  });
+  if (total < 2) return "";
+  const keys = Object.keys(counts);
+  if (keys.length === 1) return tgbMsgKindLabel(keys[0]) + " ×" + counts[keys[0]];
+  return "相册 · " + keys.map(function (k) {
+    return tgbMsgKindLabel(k) + " ×" + counts[k];
+  }).join(" + ");
+}
+function tgbGroupMsgs(rows) {
+  const out = [];
+  let i = 0;
+  while (i < rows.length) {
+    const r = rows[i];
+    const gid = String(r.media_group_id || "");
+    if (gid && String(r.media_type || "")) {
+      const members = [r];
+      let j = i + 1;
+      while (j < rows.length) {
+        const n = rows[j];
+        if (String(n.media_group_id || "") !== gid) break;
+        if (String(n.chat_id || "") !== String(r.chat_id || "")) break;
+        if (String(n.direction || "") !== String(r.direction || "")) break;
+        members.push(n);
+        j++;
+      }
+      if (members.length > 1) {
+        out.push({ album: true, head: r, rows: members.slice().reverse() });
+        i = j;
+        continue;
+      }
+    }
+    out.push({ album: false, head: r, rows: [r] });
+    i++;
+  }
+  return out;
+}
+function tgbMsgCloseViewer() {
+  const ov = document.getElementById("tgbMsgViewer");
+  if (!ov) return;
+  const vid = ov.querySelector("video");
+  if (vid) {
+    try { vid.pause(); } catch (_) {}
+    try { vid.removeAttribute("src"); if (vid.load) vid.load(); } catch (_) {}
+  }
+  ov.classList.remove("show");
+  ov.innerHTML = "";
+}
+function tgbMsgOpenViewer(src, title, kind) {
+  if (!src) return;
+  let ov = document.getElementById("tgbMsgViewer");
+  if (!ov) {
+    ov = document.createElement("div");
+    ov.id = "tgbMsgViewer";
+    ov.className = "tgb-img-viewer";
+    document.body.appendChild(ov);
+  }
+  const isVid = kind === "video";
+  ov.innerHTML = '<span class="tgb-imv-title">' + tgbEsc(title || (isVid ? "视频播放" : "图片预览")) + "</span>" +
+    '<button type="button" class="tgb-imv-x" title="关闭" aria-label="关闭">×</button>' +
+    '<span class="tgb-imv-tip">点击空白处 / × / Esc 关闭</span>' +
+    (isVid
+      ? '<video class="tgb-imv-vid" controls autoplay playsinline src="' + tgbEsc(src) + '"></video>'
+      : '<img class="tgb-imv-img" src="' + tgbEsc(src) + '" alt="预览">');
+  const bx = ov.querySelector(".tgb-imv-x");
+  if (bx) bx.onclick = function (ev) {
+    if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+    tgbMsgCloseViewer();
+  };
+  ov.classList.add("show");
+}
+function tgbBindMsgMediaEvents() {
+  if (window.__tgbMsgMediaEvt) return;
+  window.__tgbMsgMediaEvt = 1;
+  document.addEventListener("error", function (e) {
+    const t = e.target;
+    if (!t || !t.classList) return;
+    if (t.classList.contains("tgb-imv-vid")) {
+      const ov = document.getElementById("tgbMsgViewer");
+      const err = document.createElement("div");
+      err.className = "tgb-imv-err";
+      err.textContent = "视频无法在线播放（可能超过 20MB、已过期或网络超时）";
+      if (ov && t.parentNode) t.parentNode.replaceChild(err, t);
+      return;
+    }
+    if (t.classList.contains("tgb-msg-vid")) {
+      if (t.getAttribute("data-vfail") === "1") return;
+      t.setAttribute("data-vfail", "1");
+      const poster = t.getAttribute("poster") || "";
+      const html = poster
+        ? '<a class="tgb-msg-media tgb-vid-fail" data-tgb-view="1" data-src="' + tgbEsc(poster) +
+          '" data-title="视频缩略图（原视频无法在线播放）"><img class="tgb-msg-img" src="' +
+          tgbEsc(poster) + '" alt="视频缩略图"><span class="tgb-msg-kind tgb-kind-video">▶ 视频</span>' +
+          '<span class="tgb-vid-note">视频无法在线播放（可能超过 20MB 或已过期）</span></a>'
+        : '<div class="tgb-msg-media-missing">视频无法在线播放（可能超过 20MB 或已过期）</div>';
+      const tmp = document.createElement("div");
+      tmp.innerHTML = html;
+      const node = tmp.firstChild;
+      const wrap = t.parentNode;
+      const holder = (wrap && wrap.classList && wrap.classList.contains("tgb-msg-vwrap")) ? wrap : t;
+      if (node && holder.parentNode) holder.parentNode.replaceChild(node, holder);
+      return;
+    }
+    if (t.classList.contains("tgb-msg-img")) {
+      if (t.getAttribute("data-ifail") === "1") return;
+      t.setAttribute("data-ifail", "1");
+      if (t.getAttribute("data-vposter") === "1") {
+        // 视频缩略图加载失败：保留视频格子与角标，改为可点击播放的占位
+        const a = t.closest ? t.closest("[data-tgb-video]") : null;
+        if (a) {
+          a.classList.add("tgb-vnoimg");
+          if (t.parentNode) t.parentNode.removeChild(t);
+          return;
+        }
+      }
+      const tb = t.parentNode;
+      if (tb && tb.parentNode) {
+        const miss = document.createElement("div");
+        miss.className = "tgb-msg-media-missing";
+        miss.textContent = "图片无法加载（可能已过期、超过大小限制或网络超时）";
+        tb.parentNode.replaceChild(miss, tb);
+      }
+    }
+  }, true);
+  // 预览弹窗关闭：用 window 捕获阶段接管，避免被页面其他全局点击/拖拽处理拦截
+  const viewerCloseHandler = function (e) {
+    const ov = document.getElementById("tgbMsgViewer");
+    if (!ov || !ov.classList.contains("show")) return;
+    const t = e.target;
+    const x = t && t.closest ? t.closest(".tgb-imv-x") : null;
+    if (x) {
+      e.preventDefault();
+      e.stopPropagation();
+      tgbMsgCloseViewer();
+      return;
+    }
+    if (t === ov) {
+      e.preventDefault();
+      tgbMsgCloseViewer();
+      return;
+    }
+    const tag = t && t.tagName;
+    if (tag && tag !== "IMG" && tag !== "VIDEO") {
+      e.preventDefault();
+      e.stopPropagation();
+      tgbMsgCloseViewer();
+    }
+  };
+  window.addEventListener("click", viewerCloseHandler, true);
+  document.addEventListener("click", function (e) {
+    if (e.target && e.target.closest && e.target.closest(".tgb-imv-x")) return;
+    const a = e.target && e.target.closest
+      ? e.target.closest("[data-tgb-video],[data-tgb-view]") : null;
+    if (!a) return;
+    e.preventDefault();
+    const src = a.getAttribute("data-src") || "";
+    const title = a.getAttribute("data-title") || "";
+    if (a.hasAttribute("data-tgb-video")) tgbMsgOpenViewer(src, title, "video");
+    else tgbMsgOpenViewer(src, title, "image");
+  });
+  window.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape") return;
+    const ov = document.getElementById("tgbMsgViewer");
+    if (ov && ov.classList.contains("show")) {
+      e.preventDefault();
+      tgbMsgCloseViewer();
+    }
+  }, true);
+}
+function tgbMsgChatHtml(r) {
+  const cid = String(r.chat_id || "");
+  if (!cid) return "";
+  const ct = String(r.chat_type || "").toLowerCase();
+  let label = "";
+  if (ct === "private") label = "私聊消息";
+  else if (ct === "channel") label = "频道消息";
+  else if (ct === "group" || ct === "supergroup") label = "群消息";
+  else if (cid.charAt(0) === "-") label = "群消息";
+  else label = "私聊消息";
+  const title = String(r.chat_title || "").trim();
+  const shown = label + (title ? " " + title : "") + " (" + cid + ")";
+  return '<span class="cid tgb-msg-chat" title="Chat ID：' + tgbEsc(cid) + '">' +
+    tgbEsc(shown) + "</span>";
+}
+function tgbMsgUserHtml(r) {
+  const uid = String(r.user_id || "");
+  const name = String(r.user_name || "");
+  const un = String(r.username || "");
+  if (!uid && !name && !un) return "";
+  let who = name || "";
+  if (un) who = who ? (who + " @" + un) : ("@" + un);
+  return '<span class="tgb-msg-user" title="用户 ID：' + tgbEsc(uid) + '">用户 ' +
+    tgbEsc(who || uid) + (uid ? " (ID: " + tgbEsc(uid) + ")" : "") + "</span>";
+}
+function tgbMsgForwardHtml(r) {
+  const f = String(r.forward_from || "").trim();
+  if (!f) return "";
+  return '<span class="tgb-msg-fwd" title="转发消息，来源：' + tgbEsc(f) + '">↪ 转发自：' +
+    tgbEsc(f) + "</span>";
+}
 function tgbLoadMsgs(id) {
   const box = $("tgbMsgsPane");
   if (!box || !id) return;
@@ -5757,16 +7227,35 @@ function tgbLoadMsgs(id) {
       '<button class="tgb-btn" id="tgbMsgRefresh" title="刷新消息列表"><i class="bi bi-arrow-clockwise"></i> 刷新</button>' +
       '<button class="tgb-btn danger" id="tgbMsgClear" title="仅清空收发消息，保留系统运行日志"><i class="bi bi-trash"></i> 清空消息</button>' +
       "</div>";
-    const list = rows.length ? rows.map(function (r) {
+    tgbBindMsgMediaEvents();
+    const phRe = /^\[(图片|视频|文件|音频|语音|表情)\]$/;
+    const groups = tgbGroupMsgs(rows);
+    const list = rows.length ? groups.map(function (g) {
+      const r = g.head;
       const isIn = r.direction === "in";
+      const mediaHtml = tgbMsgMediaBlock(g.rows);
+      const albLabel = tgbMsgAlbumLabel(g.rows);
+      const texts = [];
+      g.rows.forEach(function (m) {
+        const t = String(m.text || "").trim();
+        if (!t) return;
+        if (mediaHtml && phRe.test(t)) return;
+        if (texts.indexOf(t) < 0) texts.push(t);
+      });
+      const bodyHtml = texts.length
+        ? '<div class="tgb-msg-body">' + texts.map(function (t) { return tgbEsc(t); }).join("\n") + "</div>"
+        : "";
       return '<div class="tgb-msg-item ' + (isIn ? "in" : "out") + '">' +
         '<div class="tgb-msg-hd">' +
           '<span class="dir">' + (isIn ? "⇦ 收到" : "⇧ 发出") + "</span>" +
           '<span class="tm">' + tgbTime(r.created_at) + "</span>" +
-          (r.chat_id ? '<span class="cid">Chat ' + tgbEsc(r.chat_id) + "</span>" : "") +
+          tgbMsgChatHtml(r) +
+          tgbMsgUserHtml(r) +
+          tgbMsgForwardHtml(r) +
+          (albLabel ? '<span class="tgb-msg-alb">' + tgbEsc(albLabel) + "</span>" : "") +
           '<span class="src">' + tgbEsc(r.detail || "") + "</span>" +
         "</div>" +
-        '<div class="tgb-msg-body">' + tgbEsc(r.text || "") + "</div>" +
+        mediaHtml + bodyHtml +
       "</div>";
     }).join("") : '<div class="tgb-msg-empty">暂无收发消息：启用 Bot 后通过 Telegram 对话，或在测试区点「真实发送」即可看到消息。</div>';
     box.innerHTML = bar + '<div class="tgb-msg-list">' + list + "</div>";
@@ -6224,6 +7713,7 @@ function tgbBindSidebar() {
         e.stopPropagation();
         const kind = op.dataset.op;
         if (kind === "open") { tgbOpenWorkbench(id); return; }
+        if (kind === "admin") { window.open("/tgbot-admin/" + encodeURIComponent(id), "_blank", "noopener"); return; }
         if (kind === "toggle") {
           const want = !bot.enabled;
           tgbApi("/api/tgbot/bots/" + encodeURIComponent(id) + "/toggle",
@@ -6292,10 +7782,7 @@ function tgbBindSidebar() {
       if (!document.querySelector(".tgb-host.active")) return;
       tgbLoadBots(true, { statusOnly: true }).then(function () {
         if (TGB.bottomTab === "logs") tgbUpdateLogStat();
-        if (TGB.bottomTab === "msgs" && TGB.currentId) {
-          const ae = document.activeElement;
-          if (!ae || (ae.id !== "tgbMsgQ" && ae.id !== "tgbMsgDir")) tgbLoadMsgs(TGB.currentId);
-        }
+        // 消息列表不随心跳整表重渲染：避免每 8 秒重新请求图片 / 视频等媒体资源
         tgbRefreshMsgBadge();
       });
     } catch (_) {}

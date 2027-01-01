@@ -38,6 +38,8 @@ const TGB = {
   lastVerifyErr: "",       // 最近一次 Token 验证失败的完整中文错误
   scale: 1, panX: 0, panY: 0,
   bottomTab: "test",
+  varsBot: "", varsRows: [], varsAdd: false, varsEdit: "", // 变量管理页状态
+  varsMeta: null, varsPhQ: "", varsPhAll: false, varsPhOpen: {}, // 卡片模板占位符目录 / 搜索 / 展开状态
   testMode: "message",     // message / callback / webhook（由测试区下拉框切换）
   testExtra: {},           // 触发入口附加字段：media_type / member_names / type 等
   logs: [],
@@ -177,6 +179,10 @@ function tgbLotteryFallbackFields() {
     {key: "range", label: "数字范围（随机数字算法）", type: "text", value: "1-100",
      placeholder: "如 1-100 或 1~100", when: [{mode: ["随机数字"]}]},
     {key: "shuffle", label: "打乱中奖顺序", type: "select", options: ["否", "是"], value: "否"},
+    {key: "template", label: "消息模板", type: "textarea", rows: 4, value: "",
+     placeholder: "留空 = 默认版式。即时开奖占位符：{{title}} {{mode}} {{total}} {{count}} {{winners}}（顿号分隔）{{list}}（每行一位）{{range}} {{error}}；发起抽奖占位符：{{title}} {{desc}} {{join}} {{draw}} {{prizes}}（每行一个奖项）{{total}} {{winners}} {{list}} {{count}} {{reason}}；也支持 {{vars.xxx}}"},
+    {key: "parse_mode", label: "消息格式", type: "select",
+     options: ["", "HTML", "Markdown", "MarkdownV2"], value: ""},
     {key: "save_as", label: "结果存入变量名", type: "text", value: "lottery",
      placeholder: "下游可用 {{vars.lottery}} / {{vars.lottery.winner}} 读取"}
   ];
@@ -224,6 +230,11 @@ function tgbPatchMetaFallback(d) {
          placeholder: "点击后回调数据为 前缀:chat_id，如 gm_sel:-1001234567890"},
         {key: "title", label: "面板标题", type: "text", value: "🤖 机器人已加入的群组 / 频道"},
         {key: "mode", label: "列表范围", type: "select", options: ["我拉入的", "全部已加入"], value: "我拉入的"},
+        {key: "template", label: "消息模板", type: "textarea", rows: 4,
+         placeholder: "占位符：{{title}} 面板标题、{{total}} 群组 / 频道数、{{list}} 每行一个群组 / 频道、{{tip}} 底部提示；也支持 {{vars.xxx}}",
+         value: "{{title}}\n\n{{list}}\n\n{{tip}}"},
+        {key: "parse_mode", label: "消息格式", type: "select",
+         options: ["", "HTML", "Markdown", "MarkdownV2"], value: ""},
         {key: "save_as", label: "列表存入变量名", type: "text", value: "bot_chats"}
       ]});
   }
@@ -650,6 +661,7 @@ function tgbBuildApp() {
     '<button class="tgb-hd-btn" data-b="saved" id="tgbTabSaved">保存记录</button>' +
     '<button class="tgb-hd-btn" data-b="users" id="tgbTabUsers">用户列表</button>' +
     '<button class="tgb-hd-btn" data-b="db" id="tgbTabDb"><i class="bi bi-database"></i> 数据库管理</button>' +
+    '<button class="tgb-hd-btn" data-b="vars" id="tgbTabVars"><i class="bi bi-braces"></i> 变量管理</button>' +
     '<span class="sp"></span>' +
     '<button class="tgb-hd-btn" id="tgbBottomFold" title="折叠 / 展开"><i class="bi bi-chevron-down"></i></button>' +
     "</div>" +
@@ -669,6 +681,7 @@ function tgbBuildApp() {
     '<div class="tgb-out scroll-thin" id="tgbSavedPane" style="display:none"></div>' +
     '<div class="tgb-out scroll-thin" id="tgbUsersPane" style="display:none"></div>' +
     '<div class="tgb-db" id="tgbDbPane" style="display:none"></div>' +
+    '<div class="tgb-out scroll-thin" id="tgbVarsPane" style="display:none"></div>' +
     "</div></div>";
   const dw = (typeof currentWrap === "function") ? currentWrap() : null;
   (dw || edGroups).appendChild(host);
@@ -1219,6 +1232,7 @@ function tgbSelectBot(id, keepUndo) {
   if (id && TGB.bottomTab === "saved") tgbLoadSaved(id);
   if (id && TGB.bottomTab === "users") tgbLoadUsers(id);
   if (id && TGB.bottomTab === "db") tgbLoadDb(id);
+  if (id && TGB.bottomTab === "vars") tgbLoadVars(id);
   tgbRefreshMsgBadge();
 }
 
@@ -4257,12 +4271,22 @@ const TGB_RICH_FIELDS = {
   "action.chat_info": ["template"],
   "action.group_settings": ["admins_template"],
   "action.group_members": ["template"],
+  "action.chat_picker": ["template"],
+  "action.save_db": ["template"],
   "action.query_messages": ["template"],
   "action.query_logs": ["template"],
+  "action.db_query": ["template"],
+  "action.media_nav": ["template"],
+  "action.video_manage": ["template"],
+  "action.channel_manage": ["template"],
   "action.invite_link": ["template"],
   "action.media_stats": ["template"],
   "action.data_stats": ["template"],
   "action.user_manage": ["tpl_home", "tpl_list"],
+  "action.poll": ["template"],
+  "action.quiz": ["template"],
+  "action.stop_poll": ["template"],
+  "action.lottery": ["template"],
 };
 const TGB_FMT_SUFS = { "": "", "HTML": "_html", "Markdown": "_md", "MarkdownV2": "_md2" };
 /* ---------- 格式互转：以「安全 HTML」为中间表示，在纯文本/HTML/Markdown/MarkdownV2 间转换 ---------- */
@@ -4475,13 +4499,17 @@ function tgbMsgEditorHtml(n, base, opts) {
       '" data-fmt="' + tgbEsc(x.v) + '"><i class="bi ' + x.ico + '"></i>' +
       tgbEsc(x.label) + "</button>";
   }).join("");
+  const hasBase = Object.prototype.hasOwnProperty.call(p, base);
   const panes = TGB_FMT_MODES.map(function (x) {
     const k = base + TGB_FMT_SUFS[x.v];
-    const val = Object.prototype.hasOwnProperty.call(p, k) ? p[k]
+    let val = Object.prototype.hasOwnProperty.call(p, k) ? p[k]
       : ((x.v === mode && x.v) ? (p[base] || "") : "");
+    // 节点参数尚未保存过该字段时，用 schema 默认模板预填（如 chat_picker 的默认版式）
+    if (x.v === "" && !hasBase && opts.def) val = opts.def;
+    const ph = (x.v === "" && opts.ph) ? opts.ph : x.ph;
     return '<div class="tgb-me-pane' + (x.v === mode ? " active" : "") +
       '" data-fmt="' + tgbEsc(x.v) + '"><textarea data-k="' + tgbEsc(k) +
-      '" rows="' + (opts.rows || 5) + '" placeholder="' + tgbEsc(x.ph) + '">' + tgbEsc(val) + "</textarea></div>";
+      '" rows="' + (opts.rows || 5) + '" placeholder="' + tgbEsc(ph) + '">' + tgbEsc(val) + "</textarea></div>";
   }).join("");
   const label = opts.label || "消息内容";
   return '<div class="tgb-field tgb-msg-ed" data-me-base="' + tgbEsc(base) + '"><label>' + tgbEsc(label) +
@@ -4956,7 +4984,7 @@ function tgbNodeFormHtml(n, scope) {
       return f.key === "text" ? tgbMsgEditorHtml(n) : "";
     }
     if (richBases && (f.key === "parse_mode" || richBases.indexOf(f.key) >= 0)) {
-      return richBases.indexOf(f.key) >= 0 ? tgbMsgEditorHtml(n, f.key, { label: f.label }) : "";
+      return richBases.indexOf(f.key) >= 0 ? tgbMsgEditorHtml(n, f.key, { label: f.label, ph: f.placeholder, def: f.value || "" }) : "";
     }
     const val = tgbEsc(p[f.key] == null ? (f.value || "") : p[f.key]);
     let ctl;
@@ -5013,6 +5041,7 @@ function tgbNodeFormHtml(n, scope) {
   const saveDbTip = n.type === "action.save_db"
     ? '<div class="tgb-field"><label>字段名自动匹配</label>' +
       '<div class="tgb-ins-desc" style="margin:0 0 6px">按目标表列名自动填值（支持 text / chat_id / first_name / username / message_id / 当前时间，以及「内容 / 聊天ID / 昵称 / 创建时间」等中文列名和 vars.名称），无需手填映射；「额外 / 覆盖字段」可补充或覆盖个别列。</div>' +
+      '<div class="tgb-ins-desc" style="margin:0 0 6px">填写「消息模板」后，模板渲染结果会作为入库内容（content / 文本类列），留空则保存用户消息正文。</div>' +
       '<button class="tgb-btn" id="' + F("tgbDbPreview") + '"><i class="bi bi-table"></i> 查看自动匹配字段</button>' +
       '<div id="' + F("tgbDbPreviewOut") + '" style="margin-top:6px"></div></div>'
     : "";
@@ -5714,7 +5743,8 @@ function tgbBindWorkbench() {
   });
   [["tgbTabTest", "test"], ["tgbTabMsgs", "msgs"],
    ["tgbTabLogs", "logs"], ["tgbTabSaved", "saved"],
-   ["tgbTabUsers", "users"], ["tgbTabDb", "db"]].forEach(function (x) {
+   ["tgbTabUsers", "users"], ["tgbTabDb", "db"],
+   ["tgbTabVars", "vars"]].forEach(function (x) {
     on(x[0], "click", function () {
       TGB.bottomTab = x[1];
       $("tgbBottom").classList.remove("collapsed");
@@ -5726,17 +5756,20 @@ function tgbBindWorkbench() {
       $("tgbSavedPane").style.display = x[1] === "saved" ? "" : "none";
       $("tgbUsersPane").style.display = x[1] === "users" ? "" : "none";
       $("tgbDbPane").style.display = x[1] === "db" ? "" : "none";
+      $("tgbVarsPane").style.display = x[1] === "vars" ? "" : "none";
       $("tgbTabTest").classList.toggle("tab-active", x[1] === "test");
       $("tgbTabMsgs").classList.toggle("tab-active", x[1] === "msgs");
       $("tgbTabLogs").classList.toggle("tab-active", x[1] === "logs");
       $("tgbTabSaved").classList.toggle("tab-active", x[1] === "saved");
       $("tgbTabUsers").classList.toggle("tab-active", x[1] === "users");
       $("tgbTabDb").classList.toggle("tab-active", x[1] === "db");
+      $("tgbTabVars").classList.toggle("tab-active", x[1] === "vars");
       if (x[1] === "msgs" && TGB.currentId) tgbLoadMsgs(TGB.currentId);
       if (x[1] === "logs" && TGB.currentId) tgbLoadLogs(TGB.currentId);
       if (x[1] === "saved" && TGB.currentId) tgbLoadSaved(TGB.currentId);
       if (x[1] === "users" && TGB.currentId) tgbLoadUsers(TGB.currentId);
       if (x[1] === "db" && TGB.currentId) tgbLoadDb(TGB.currentId);
+      if (x[1] === "vars" && TGB.currentId) tgbLoadVars(TGB.currentId);
     });
   });
 
@@ -8245,6 +8278,342 @@ function tgbDbSources(botId) {
   return Promise.resolve([{ id: "__tgbot__" + botId, name: "本 Bot 独立数据库",
                             sub: "data/tgbot/" + botId + ".db" }]);
 }
+/* ---------------- 变量管理：Bot 全局变量（模板 {{vars.名称}}） ---------------- */
+function tgbVarsFormHtml(v, editing) {
+  v = v || {};
+  return '<div class="tgb-vm-form">' +
+    '<div class="tgb-vm-form-row"><label>变量名</label>' +
+      '<input id="tgbVarName" type="text" placeholder="如 vip_level（字母 / 数字 / 下划线 / 点）" value="' +
+      tgbEsc(v.name || "") + '"' + (editing ? " disabled" : "") + "></div>" +
+    '<div class="tgb-vm-form-row"><label>变量值</label>' +
+      '<textarea id="tgbVarValue" rows="2" placeholder="变量值，支持多行文本">' + tgbEsc(v.value || "") + "</textarea></div>" +
+    '<div class="tgb-vm-form-row"><label>备注</label>' +
+      '<input id="tgbVarNote" type="text" placeholder="可选，说明这个变量给哪个节点用" value="' +
+      tgbEsc(v.note || "") + '"></div>' +
+    '<div class="tgb-vm-form-ft">' +
+      '<span class="tgb-vm-form-tip">' +
+        (editing ? "变量名不可修改；改完值 / 备注点保存覆盖。" : "变量名仅支持字母、数字、下划线和点；保存后立刻生效。") +
+      "</span>" +
+      '<button class="tgb-btn" id="tgbVarSave"><i class="bi bi-check2"></i> 保存</button>' +
+      '<button class="tgb-btn" id="tgbVarCancel">取消</button>' +
+    "</div></div>";
+}
+function tgbSaveVar() {
+  const box = $("tgbVarsPane");
+  if (!box) return;
+  const nameEl = box.querySelector("#tgbVarName");
+  const valEl = box.querySelector("#tgbVarValue");
+  const noteEl = box.querySelector("#tgbVarNote");
+  const name = nameEl ? String(nameEl.value || "").trim() : "";
+  if (!name) { toast("请填写变量名", "err"); if (nameEl) nameEl.focus(); return; }
+  tgbApi("/api/tgbot/vars", {
+    bot_id: TGB.varsBot, name: name,
+    value: valEl ? String(valEl.value || "") : "",
+    note: noteEl ? String(noteEl.value || "") : "",
+  }, "POST").then(function (res) {
+    if (!res || !res.ok) { toast((res && res.error) || "保存变量失败", "err"); return; }
+    toast("已保存变量 " + name, "ok");
+    TGB.varsAdd = false;
+    TGB.varsEdit = "";
+    tgbLoadVars(TGB.varsBot);
+  });
+}
+function tgbPhVarChip(v, cardType, fieldKey) {
+  const nm = "{{" + String(v.name || "") + "}}";
+  return '<button type="button" class="tgb-vm-ph-var" data-copy="' + tgbEsc(nm) +
+    '" data-var="' + tgbEsc(v.name || "") + '" data-desc="' + tgbEsc(v.desc || "") +
+    '" data-type="' + tgbEsc(cardType || "") + '" data-field="' + tgbEsc(fieldKey || "") +
+    '" title="点击查看字段真实内容"><code>' + tgbEsc(nm) + "</code>" +
+    '<span class="tgb-vm-ph-desc">' + tgbEsc(v.desc || "") + "</span></button>";
+}
+function tgbCloseVarPop() {
+  const old = document.getElementById("tgbVarPop");
+  if (old && old.parentNode) old.parentNode.removeChild(old);
+}
+function tgbShowVarPreview(chip) {
+  if (!chip) return;
+  tgbCloseVarPop();
+  const name = chip.getAttribute("data-copy") || "";
+  const vname = chip.getAttribute("data-var") || "";
+  const desc = chip.getAttribute("data-desc") || "";
+  const ctype = chip.getAttribute("data-type") || "";
+  const fkey = chip.getAttribute("data-field") || "";
+  const pop = document.createElement("div");
+  pop.id = "tgbVarPop";
+  pop.className = "tgb-vm-pop";
+  pop.innerHTML =
+    '<div class="tgb-vm-pop-hd"><code>' + tgbEsc(name) + "</code>" +
+      '<button type="button" class="tgb-vm-pop-x" title="关闭"><i class="bi bi-x-lg"></i></button></div>' +
+    '<div class="tgb-vm-pop-desc">' + tgbEsc(desc) + "</div>" +
+    '<div class="tgb-vm-pop-body"><span class="tgb-vm-pop-loading">正在获取真实内容…</span></div>' +
+    '<div class="tgb-vm-pop-ft">' +
+      '<span class="tgb-vm-pop-hint"></span>' +
+      '<button type="button" class="tgb-vm-pop-copy"><i class="bi bi-clipboard"></i> 复制变量名</button>' +
+    "</div>";
+  document.body.appendChild(pop);
+  // 定位：优先贴在变量下方，底部空间不足时翻到上方
+  const rect = chip.getBoundingClientRect();
+  const pw = Math.min(340, Math.max(200, window.innerWidth - 16));
+  pop.style.width = pw + "px";
+  pop.style.left = Math.min(Math.max(8, rect.left), Math.max(8, window.innerWidth - pw - 8)) + "px";
+  pop.style.top = (rect.bottom + 6) + "px";
+  const ph = pop.offsetHeight;
+  let top = rect.bottom + 6;
+  if (top + ph > window.innerHeight - 8 && rect.top - 6 - ph >= 8) top = rect.top - 6 - ph;
+  pop.style.top = Math.max(8, Math.min(top, Math.max(8, window.innerHeight - ph - 8))) + "px";
+  const closeBtn = pop.querySelector(".tgb-vm-pop-x");
+  if (closeBtn) closeBtn.addEventListener("click", tgbCloseVarPop);
+  const copyBtn = pop.querySelector(".tgb-vm-pop-copy");
+  if (copyBtn) copyBtn.addEventListener("click", function () {
+    const done = function () { toast("已复制 " + name, "ok"); };
+    const fail = function () { toast("复制失败，请手动选中复制", "err"); };
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(name).then(done).catch(function () {
+          if (tgbPhCopyFallback(name)) done(); else fail();
+        });
+      } else if (tgbPhCopyFallback(name)) done(); else fail();
+    } catch (e) { fail(); }
+  });
+  const bodyEl = pop.querySelector(".tgb-vm-pop-body");
+  const hintEl = pop.querySelector(".tgb-vm-pop-hint");
+  const url = "/api/tgbot/var_preview?bot_id=" + encodeURIComponent(TGB.varsBot || "") +
+    "&type=" + encodeURIComponent(ctype) + "&field=" + encodeURIComponent(fkey) +
+    "&var=" + encodeURIComponent(vname);
+  tgbApi(url).then(function (d) {
+    if (!document.getElementById("tgbVarPop")) return; // 期间已被关闭
+    if (!d || !d.ok) {
+      bodyEl.innerHTML = '<div class="tgb-vm-pop-na">暂未获取</div>';
+      if (hintEl) hintEl.textContent = tgbErr(d && d.error, "获取失败");
+      return;
+    }
+    if (d.available && String(d.value || "") !== "") {
+      bodyEl.innerHTML = '<pre class="tgb-vm-pop-pre">' + tgbEsc(String(d.value)) + "</pre>";
+      if (hintEl) hintEl.textContent = d.hint || "当前真实内容";
+    } else {
+      bodyEl.innerHTML = '<div class="tgb-vm-pop-na">暂未获取</div>';
+      if (hintEl) hintEl.textContent = d.hint || "暂未获取";
+    }
+  }).catch(function (e) {
+    if (!document.getElementById("tgbVarPop")) return;
+    bodyEl.innerHTML = '<div class="tgb-vm-pop-na">暂未获取</div>';
+    if (hintEl) hintEl.textContent = tgbErr(e, "获取失败");
+  });
+}
+function tgbPhExpanded(key) {
+  if (TGB.varsPhOpen && Object.prototype.hasOwnProperty.call(TGB.varsPhOpen, key)) return !!TGB.varsPhOpen[key];
+  return !!TGB.varsPhAll;
+}
+function tgbPhCopyFallback(txt) {
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = txt; ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta); ta.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    return ok;
+  } catch (e) { return false; }
+}
+function tgbRenderPhBody() {
+  const body = $("tgbVarsPhBody");
+  if (!body) return;
+  tgbCloseVarPop();
+  const meta = TGB.varsMeta || { common: [], cards: [] };
+  const q = String(TGB.varsPhQ || "").trim().toLowerCase();
+  const hit = function (s) { return String(s || "").toLowerCase().indexOf(q) >= 0; };
+  let html = "";
+  const common = (meta.common || []).filter(function (v) { return !q || hit(v.name) || hit(v.desc); });
+  if (common.length) {
+    const openC = q ? true : tgbPhExpanded("__common");
+    html += '<div class="tgb-vm-ph-group' + (openC ? " open" : "") + '">' +
+      '<button type="button" class="tgb-vm-ph-hd" data-ph="__common">' +
+        '<i class="bi ' + (openC ? "bi-chevron-down" : "bi-chevron-right") + ' tgb-vm-ph-arrow"></i>' +
+        '<i class="bi bi-asterisk"></i>' +
+        '<span class="tgb-vm-ph-name">通用变量</span>' +
+        '<span class="tgb-vm-ph-sub">所有卡片 / 触发器模板都能用</span>' +
+        '<span class="tgb-vm-ph-cnt">' + common.length + " 个变量</span></button>";
+    if (openC) html += '<div class="tgb-vm-ph-vars">' + common.map(function (v) {
+      return tgbPhVarChip(v, "__common", "__common");
+    }).join("") + "</div>";
+    html += "</div>";
+  }
+  (meta.cards || []).forEach(function (c) {
+    const cardHit = !q || hit(c.name) || hit(c.type);
+    const fields = [];
+    (c.fields || []).forEach(function (f) {
+      const vs = (f.vars || []).filter(function (v) { return !q || cardHit || hit(v.name) || hit(v.desc); });
+      if (vs.length) fields.push({ key: f.key, label: f.label || "消息模板", vars: vs });
+    });
+    if (!fields.length) return;
+    const key = c.type || c.name || "";
+    const open = q ? true : tgbPhExpanded(key);
+    const total = fields.reduce(function (n, f) { return n + f.vars.length; }, 0);
+    html += '<div class="tgb-vm-ph-group' + (open ? " open" : "") + '">' +
+      '<button type="button" class="tgb-vm-ph-hd" data-ph="' + tgbEsc(key) + '">' +
+        '<i class="bi ' + (open ? "bi-chevron-down" : "bi-chevron-right") + ' tgb-vm-ph-arrow"></i>' +
+        '<i class="bi ' + tgbEsc(c.icon || "bi-braces") + '"></i>' +
+        '<span class="tgb-vm-ph-name">' + tgbEsc(c.name || c.type) + "</span>" +
+        '<code class="tgb-vm-ph-type">' + tgbEsc(c.type || "") + "</code>" +
+        '<span class="tgb-vm-ph-cnt">' + total + " 个变量</span></button>";
+    if (open) {
+      html += '<div class="tgb-vm-ph-body">';
+      fields.forEach(function (f) {
+        if (fields.length > 1) html += '<div class="tgb-vm-ph-field">' + tgbEsc(f.label) + "</div>";
+        const ctype = c.type || "";
+        const fkey = f.key || "";
+        html += '<div class="tgb-vm-ph-vars">' + f.vars.map(function (v) {
+          return tgbPhVarChip(v, ctype, fkey);
+        }).join("") + "</div>";
+      });
+      html += "</div>";
+    }
+    html += "</div>";
+  });
+  if (!html) {
+    if (q) {
+      html = '<div class="tgb-vm-empty">没有匹配的变量：换个关键词试试（可搜索卡片名或变量名）。</div>';
+    } else {
+      html = '<div class="tgb-vm-empty">当前画布上还没有带消息模板的卡片：先从左侧拖入需要的功能卡片（如发送消息、投票、抽奖、已加入群组列表等），这里会自动列出它的模板变量。</div>';
+    }
+  } else if (!q && !(meta.cards || []).length) {
+    html += '<div class="tgb-vm-empty">当前画布上还没有带消息模板的卡片：先从左侧拖入需要的功能卡片，这里会自动列出它的模板变量。</div>';
+  }
+  body.innerHTML = html;
+  body.querySelectorAll(".tgb-vm-ph-hd").forEach(function (b) {
+    b.addEventListener("click", function () {
+      const key = b.getAttribute("data-ph") || "";
+      if (TGB.varsPhQ) {
+        TGB.varsPhQ = "";
+        const inp = $("tgbVarsPhSearch"); if (inp) inp.value = "";
+      }
+      TGB.varsPhOpen[key] = !tgbPhExpanded(key);
+      tgbRenderPhBody();
+    });
+  });
+  body.querySelectorAll(".tgb-vm-ph-var").forEach(function (b) {
+    b.addEventListener("click", function () {
+      tgbShowVarPreview(b);
+    });
+  });
+}
+function tgbRenderVars() {
+  const box = $("tgbVarsPane");
+  if (!box) return;
+  tgbCloseVarPop();
+  const rows = TGB.varsRows || [];
+  const editName = TGB.varsEdit || "";
+  const editRow = editName ? rows.find(function (r) { return r.name === editName; }) : null;
+  const showForm = !!TGB.varsAdd || !!editRow;
+  let html = '<div class="tgb-vm-bar">' +
+    '<span class="tgb-vm-count">共 ' + rows.length + " 个变量</span>" +
+    '<button class="tgb-btn" id="tgbVarsRefresh"><i class="bi bi-arrow-clockwise"></i> 刷新</button>' +
+    '<button class="tgb-btn" id="tgbVarsAdd"><i class="bi bi-plus-lg"></i> 新增变量</button>' +
+    '<span class="tgb-vm-hint">模板中用 <code>{{vars.变量名}}</code> 引用 · 每次触发自动注入，同名事件 / 节点变量优先</span>' +
+    "</div>";
+  if (showForm) html += tgbVarsFormHtml(editRow || {}, !!editRow);
+  if (rows.length) {
+    html += '<div class="tgb-vm-list">' + rows.map(function (r) {
+      const isEd = r.name === editName;
+      const val = String(r.value === undefined || r.value === null ? "" : r.value);
+      return '<div class="tgb-vm-row' + (isEd ? " editing" : "") + '">' +
+        '<div class="tgb-vm-hd">' +
+          '<code class="tgb-vm-name">{{vars.' + tgbEsc(r.name) + "}}</code>" +
+          (r.note ? '<span class="tgb-vm-note">' + tgbEsc(r.note) + "</span>" : "") +
+          '<span class="tgb-vm-time">' + (r.updated_at ? tgbTime(r.updated_at) : "") + "</span>" +
+          '<span class="tgb-vm-ops">' +
+            '<button class="tgb-vm-op" data-vop="edit" data-name="' + tgbEsc(r.name) + '">编辑</button>' +
+            '<button class="tgb-vm-op danger" data-vop="del" data-name="' + tgbEsc(r.name) + '">删除</button>' +
+          "</span></div>" +
+        '<div class="tgb-vm-val">' +
+          (val === "" ? '<span class="tgb-vm-empty-val">（空值）</span>' : tgbEsc(val)) +
+        "</div></div>";
+    }).join("") + "</div>";
+  } else {
+    html += '<div class="tgb-vm-empty">暂无自定义变量：点击「新增变量」创建，例如 <code>vip_level</code>，' +
+      "之后任何模板里写 <code>{{vars.vip_level}}</code> 即可使用（如发送消息、数据库保存、列表模板等）。</div>";
+  }
+  html += '<div class="tgb-vm-sec">' +
+    '<div class="tgb-vm-sec-hd">' +
+      '<span class="tgb-vm-sec-title"><i class="bi bi-braces-asterisk"></i> 卡片模板变量（内置占位符）</span>' +
+      '<span class="tgb-vm-sec-sub">仅显示当前画布已放置的卡片（' +
+        ((TGB.varsMeta && TGB.varsMeta.cards) ? TGB.varsMeta.cards.length : 0) + ' 张）；' +
+        '模板里写 <code>{{变量}}</code> 运行时自动填充，点击查看真实内容</span>' +
+      '<input id="tgbVarsPhSearch" class="tgb-vm-ph-search" type="text" placeholder="搜索卡片 / 变量…" value="' +
+        tgbEsc(TGB.varsPhQ || "") + '">' +
+      '<button type="button" class="tgb-vm-ph-toggle" id="tgbVarsPhToggle">' +
+        (TGB.varsPhAll ? "全部收起" : "全部展开") + "</button>" +
+    "</div>" +
+    '<div class="tgb-vm-ph" id="tgbVarsPhBody"></div>' +
+  "</div>";
+  box.innerHTML = html;
+  tgbRenderPhBody();
+  const onEl = function (el, fn) { if (el) el.addEventListener("click", fn); };
+  const phSearch = box.querySelector("#tgbVarsPhSearch");
+  if (phSearch) phSearch.addEventListener("input", function () {
+    TGB.varsPhQ = String(phSearch.value || "").trim();
+    tgbRenderPhBody();
+  });
+  onEl(box.querySelector("#tgbVarsPhToggle"), function () {
+    TGB.varsPhAll = !TGB.varsPhAll;
+    TGB.varsPhOpen = {};
+    TGB.varsPhQ = "";
+    if (phSearch) phSearch.value = "";
+    const tbtn = box.querySelector("#tgbVarsPhToggle");
+    if (tbtn) tbtn.textContent = TGB.varsPhAll ? "全部收起" : "全部展开";
+    tgbRenderPhBody();
+  });
+  onEl(box.querySelector("#tgbVarsRefresh"), function () { tgbLoadVars(TGB.varsBot); });
+  onEl(box.querySelector("#tgbVarsAdd"), function () {
+    TGB.varsAdd = true; TGB.varsEdit = ""; tgbRenderVars();
+    const nm = box.querySelector("#tgbVarName"); if (nm) nm.focus();
+  });
+  onEl(box.querySelector("#tgbVarCancel"), function () {
+    TGB.varsAdd = false; TGB.varsEdit = ""; tgbRenderVars();
+  });
+  onEl(box.querySelector("#tgbVarSave"), function () { tgbSaveVar(); });
+  box.querySelectorAll(".tgb-vm-op").forEach(function (b) {
+    b.addEventListener("click", function () {
+      const nm = b.getAttribute("data-name") || "";
+      if (b.getAttribute("data-vop") === "edit") {
+        TGB.varsAdd = false; TGB.varsEdit = nm; tgbRenderVars();
+        const valEl = box.querySelector("#tgbVarValue"); if (valEl) valEl.focus();
+      } else {
+        Promise.resolve(uiConfirm("删除变量", "确定删除变量 {{vars." + nm + "}} 吗？删除后模板将无法再读取它的值。",
+          "确认删除", true)).then(function (yes) {
+          if (!yes) return;
+          tgbApi("/api/tgbot/vars/delete", { bot_id: TGB.varsBot, name: nm }, "POST").then(function (res) {
+            if (!res || !res.ok) { toast((res && res.error) || "删除变量失败", "err"); return; }
+            toast("已删除变量 " + nm, "ok");
+            if (TGB.varsEdit === nm) { TGB.varsEdit = ""; TGB.varsAdd = false; }
+            tgbLoadVars(TGB.varsBot);
+          });
+        });
+      }
+    });
+  });
+}
+function tgbLoadVars(botId) {
+  const box = $("tgbVarsPane");
+  if (!box || !botId) return;
+  if (TGB.varsBot !== botId) {
+    TGB.varsBot = botId;
+    TGB.varsAdd = false;
+    TGB.varsEdit = "";
+    TGB.varsRows = [];
+    TGB.varsMeta = null;
+  }
+  tgbApi("/api/tgbot/vars?bot_id=" + encodeURIComponent(botId)).then(function (d) {
+    if (!d || !d.ok) {
+      box.innerHTML = '<div style="color:#fb7185">' + tgbEsc(tgbErr(d && d.error, "加载变量失败")) + "</div>";
+      return;
+    }
+    TGB.varsRows = d.vars || [];
+    if (d.template_vars) TGB.varsMeta = d.template_vars;
+    tgbRenderVars();
+  }).catch(function (e) {
+    box.innerHTML = '<div style="color:#fb7185">' + tgbEsc(tgbErr(e, "加载变量失败")) + "</div>";
+  });
+}
 function tgbLoadDb(botId) {
   const box = $("tgbDbPane");
   if (!box || !botId) return;
@@ -8529,6 +8898,22 @@ function tgbBindSidebar() {
   window.openTgBotWorkbench = tgbOpenWorkbench;
   window.tgbOpenBotById = tgbOpenWorkbench;
   window.tgbSideRefresh = function () { tgbLoadMeta(); tgbLoadBots(true); };
+  // 变量管理：占位符真实内容浮层 —— Esc / 点击外部 / 滚动列表时关闭
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" || e.key === "Esc") tgbCloseVarPop();
+  });
+  document.addEventListener("click", function (e) {
+    const pop = document.getElementById("tgbVarPop");
+    if (!pop) return;
+    if (pop.contains(e.target)) return;
+    if (e.target && e.target.closest && e.target.closest(".tgb-vm-ph-var")) return;
+    tgbCloseVarPop();
+  });
+  const _tgbVarsPane = document.getElementById("tgbVarsPane");
+  if (_tgbVarsPane) {
+    // 仅变量管理面板自身滚动时关闭浮层；页面/其他区域滚动（含点击按钮时的自动滚动）不误关
+    _tgbVarsPane.addEventListener("scroll", function () { tgbCloseVarPop(); }, true);
+  }
   // 后台轮询状态（运行中 / 连接异常 / 启停）会随心跳变化，轻量定时同步右上角按钮与侧栏状态
   setInterval(function () {
     try {

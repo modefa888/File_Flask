@@ -415,6 +415,50 @@ def api_tgbot_saved():
                                            request.args.get("limit", 80))})
 
 
+@bp.route("/api/tgbot/vars", methods=["GET"])
+def api_tgbot_vars():
+    """列出 Bot 全局变量（底部「变量管理」页）+ 卡片模板占位符目录（只读展示）。"""
+    bot_id = request.args.get("bot_id", "")
+    return jsonify({"ok": True, "vars": tb.list_vars(bot_id),
+                    "template_vars": tb.list_template_vars(bot_id)})
+
+
+@bp.route("/api/tgbot/vars", methods=["POST"])
+def api_tgbot_vars_save():
+    """新增 / 更新 Bot 全局变量。"""
+    d = _body()
+    bot_id = str(d.get("bot_id") or "")
+    res = tb.save_bot_var(bot_id, str(d.get("name") or ""),
+                          d.get("value", ""), str(d.get("note") or ""))
+    if not res.get("ok"):
+        return _fail(res.get("error") or "保存变量失败")
+    return jsonify({"ok": True, "name": res.get("name"),
+                    "vars": tb.list_vars(bot_id)})
+
+
+@bp.route("/api/tgbot/vars/delete", methods=["POST"])
+def api_tgbot_vars_delete():
+    """删除 Bot 全局变量。"""
+    d = _body()
+    bot_id = str(d.get("bot_id") or "")
+    name = str(d.get("name") or "").strip()
+    if not bot_id or not name:
+        return _fail("缺少 bot_id 或变量名")
+    ok = tb.delete_bot_var(bot_id, name)
+    return jsonify({"ok": bool(ok), "vars": tb.list_vars(bot_id)})
+
+
+@bp.route("/api/tgbot/var_preview", methods=["GET"])
+def api_tgbot_var_preview():
+    """变量管理点击占位符：返回该字段此刻的真实内容（无内容时 available=False）。"""
+    res = tb.preview_template_var(
+        request.args.get("bot_id", ""), request.args.get("type", ""),
+        request.args.get("var", ""), request.args.get("field", ""))
+    if not res.get("ok"):
+        return _fail(res.get("error") or "获取变量内容失败")
+    return jsonify(res)
+
+
 @bp.route("/api/tgbot/db_columns", methods=["GET"])
 def api_tgbot_db_columns():
     """预览「数据库保存信息」节点按目标表字段名自动匹配的列与示例值。"""

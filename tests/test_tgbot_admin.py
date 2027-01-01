@@ -3921,3 +3921,510 @@ def test_menu_command_line_format_and_enforcement(monkeypatch):
     # 发布抽奖弹窗固定高度，切换标签页不跳动，内容区独立滚动
     assert "height: min(620px, calc(100vh - 44px))" in admin_html
     assert ".lot-pub-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }" in admin_html
+
+
+def test_chat_picker_type_icons_and_template():
+    """已加入群组列表：群组 / 频道类型前带图标；支持自定义消息模板并保留选择按钮。"""
+    bot = tb.create_bot({
+        "name": "群组列表模板测试", "bot_type": "flow",
+        "graph": {"nodes": [
+            _node("t", "trigger.command", command="/pick"),
+            _node("p", "action.chat_picker", prefix="gm_sel", mode="全部已加入",
+                  title="我的群组 / 频道",
+                  template="📋 {{title}}（共 {{total}} 个）\n{{list}}\n请选择："),
+        ], "edges": [{"from": "t", "to": "p"}]},
+    })
+    bid = bot["id"]
+    tb.record_bot_chat(bid, "-1001", title="通知频道", chat_type="channel", added_by="1")
+    tb.record_bot_chat(bid, "-1002", title="测试超级群", chat_type="supergroup", added_by="1")
+    tb.record_bot_chat(bid, "-1003", title="普通小群", chat_type="group", added_by="1")
+    res = tb.run_graph(bot, {"type": "command", "command": "/pick", "text": "/pick",
+                             "chat_type": "private", "chat_id": "9", "user_id": "1",
+                             "source": "sim"}, dry_run=True)
+    text = res["replies"][0]
+    assert "📋 我的群组 / 频道（共 3 个）" in text
+    assert "• 通知频道（📢 频道 · -1001）" in text
+    assert "• 测试超级群（👥 超级群 · -1002）" in text
+    assert "• 普通小群（👥 群组 · -1003）" in text
+    kb = res["cards"][0]["markup"]["inline_keyboard"]
+    assert sorted(b["callback_data"] for row in kb for b in row) == [
+        "gm_sel:-1001", "gm_sel:-1002", "gm_sel:-1003"]
+
+    # 默认模板（留空）也带类型图标与引导语
+    tpl = tb.template_graph("group")
+    bot2 = tb.create_bot({"name": "群管模板2", "bot_type": "group", "graph": tpl})
+    tb.record_bot_chat(bot2["id"], "-1009", title="默认样式群", chat_type="supergroup",
+                       added_by="1")
+    r2 = tb.run_graph(bot2, {"type": "command", "command": "/group", "text": "/group",
+                             "chat_type": "private", "chat_id": "9", "user_id": "1",
+                             "source": "sim"}, dry_run=True)
+    assert "• 默认样式群（👥 超级群 · -1009）" in r2["replies"][0]
+
+
+def test_save_db_template_as_content():
+    """数据库保存信息：消息模板渲染结果写入入库内容（content），留空仍保存用户消息正文。"""
+    bot = tb.create_bot({
+        "name": "数据库模板测试", "bot_type": "flow",
+        "graph": {"nodes": [
+            _node("t", "trigger.command", command="/save"),
+            _node("s", "action.save_db", conn="", table="tgbot_saved", tag="模板入库",
+                  template="订单：{{text}} / 来自 {{first_name}}（{{vars.extra}}）"),
+        ], "edges": [{"from": "t", "to": "s"}]},
+    })
+    res = tb.run_graph(bot, {"type": "command", "command": "/save", "text": "/save 测试内容",
+                             "chat_type": "private", "chat_id": "88", "user_id": "99",
+                             "first_name": "张三", "vars": {"extra": "VIP"},
+                             "source": "sim"}, dry_run=True)
+    sv = [s for s in res["steps"] if s["type"] == "action.save_db"][0]
+    assert sv["status"] == "ok", sv
+    rows = tb.list_saved(bot["id"], 10)
+    assert rows and rows[0]["content"] == "订单：/save 测试内容 / 来自 张三（VIP）", rows
+
+    # 留空模板：回退保存用户消息正文
+    bot2 = tb.create_bot({
+        "name": "数据库默认测试", "bot_type": "flow",
+        "graph": {"nodes": [
+            _node("t", "trigger.command", command="/save"),
+            _node("s", "action.save_db", conn="", table="tgbot_saved", tag="默认入库",
+                  template=""),
+        ], "edges": [{"from": "t", "to": "s"}]},
+    })
+    tb.run_graph(bot2, {"type": "command", "command": "/save", "text": "/save 原文",
+                        "chat_type": "private", "chat_id": "88", "user_id": "99",
+                        "source": "sim"}, dry_run=True)
+    rows2 = tb.list_saved(bot2["id"], 10)
+    assert rows2 and rows2[0]["content"] == "/save 原文", rows2
+
+    # 独立导出包引擎语法与模板字段
+    from app.services.ide import tgbot_export as tge
+    compile(tge._STANDALONE_BOT_PY, "bot.py", "exec")
+    assert 'tpl_db_text' in tge._STANDALONE_BOT_PY
+    # schema 含模板与格式字段，前端富文本映射同步
+    spec = next(n for n in tb.NODE_CATALOG if n["type"] == "action.save_db")
+    keys = [f["key"] for f in spec["fields"]]
+    assert "template" in keys and "parse_mode" in keys
+    import os
+    js = open(os.path.join(os.path.dirname(__file__), "..", "app", "templates", "ide", "js",
+                           "69_TG_Bot_可视化拖动编排.js"), encoding="utf-8").read()
+    assert '"action.save_db": ["template"]' in js
+
+
+def test_list_cards_template_fields(tmp_path):
+    """列表类卡片（数据库查询/媒体导航/视频管理/频道审批/用户管理）支持自定义模板。"""
+    spec_map = {n["type"]: n for n in tb.NODE_CATALOG}
+    for nt in ("action.db_query", "action.media_nav", "action.video_manage",
+               "action.channel_manage", "action.user_manage", "action.save_db"):
+        keys = [f["key"] for f in spec_map[nt]["fields"]]
+        if nt == "action.user_manage":
+            assert "tpl_list" in keys
+        else:
+            assert "template" in keys and "parse_mode" in keys, nt
+
+    def run_cmd(bot, cmd):
+        return tb.run_graph(bot, {"type": "command", "command": cmd, "text": cmd,
+                                  "chat_type": "private", "chat_id": "55", "user_id": "66",
+                                  "first_name": "测试员", "source": "sim"}, dry_run=True)
+
+    # 数据库查询：{{count}} / {{columns}} / {{list}}
+    b1 = tb.create_bot({"name": "查询模板测试", "bot_type": "flow", "graph": {
+        "nodes": [_node("t", "trigger.command", command="/q"),
+                  _node("q", "action.db_query", sql="SELECT 1 AS aa, 'x' AS bb",
+                        template="共{{count}}行｜{{columns}}｜\n{{list}}")],
+        "edges": [{"from": "t", "to": "q"}]}})
+    r1 = run_cmd(b1, "/q")
+    assert r1["replies"][-1].startswith("共1行｜aa | bb｜"), r1["replies"]
+
+    # 媒体导航：分类总览与文件列表模板
+    d = tmp_path / "media"
+    d.mkdir()
+    (d / "a.mp4").write_bytes(b"12345")
+    (d / "b.jpg").write_bytes(b"123")
+    b2 = tb.create_bot({"name": "媒体模板测试", "bot_type": "flow", "graph": {
+        "nodes": [_node("t", "trigger.command", command="/m"),
+                  _node("m", "action.media_nav", dir_path=str(d), mode="按扩展名分类",
+                        template="{{title}}|{{view}}|{{total}}|{{list}}")],
+        "edges": [{"from": "t", "to": "m"}]}})
+    r2 = run_cmd(b2, "/m")
+    txt2 = r2["replies"][-1]
+    assert txt2.startswith("🎬 媒体导航|分类总览|2|"), txt2
+    assert "jpg" in txt2 and "mp4" in txt2
+
+    # 视频管理：{{list}} / {{page}} / {{pages}} / {{total}}
+    b3 = tb.create_bot({"name": "视频模板测试", "bot_type": "flow", "graph": {
+        "nodes": [_node("t", "trigger.command", command="/v"),
+                  _node("v", "action.video_manage", dir_path=str(d),
+                        template="{{title}} 共{{total}} 第{{page}}/{{pages}}页\n{{list}}")],
+        "edges": [{"from": "t", "to": "v"}]}})
+    r3 = run_cmd(b3, "/v")
+    txt3 = r3["replies"][-1]
+    assert "📹 视频管理 共1 第1/1页" in txt3 and "• a.mp4（" in txt3, txt3
+
+    # 频道与加群管理：{{mode}} / {{total}} / {{list}}
+    b4 = tb.create_bot({"name": "频道模板测试", "bot_type": "flow", "graph": {
+        "nodes": [_node("t", "trigger.command", command="/c"),
+                  _node("c", "action.channel_manage", mode="手动审批",
+                        template="模式={{mode}} 待审批={{total}}\n{{list}}")],
+        "edges": [{"from": "t", "to": "c"}]}})
+    r4 = run_cmd(b4, "/c")
+    assert r4["replies"][-1].startswith("模式=手动审批 待审批=0"), r4["replies"]
+
+    # 独立导出包引擎包含新增模板逻辑
+    from app.services.ide import tgbot_export as tge
+    compile(tge._STANDALONE_BOT_PY, "bot.py", "exec")
+    for key in ("tpl_by_mode", "apply_tpl", "nav_vals", "channels_txt", "tpl_dq"):
+        assert key in tge._STANDALONE_BOT_PY, key
+
+
+def test_poll_quiz_stop_poll_lottery_templates():
+    """投票 / 测验 / 结束投票 / 抽奖 支持自定义消息模板（含数组占位符）。"""
+    # 投票
+    b1 = tb.create_bot({"name": "投票模板测试", "bot_type": "flow", "graph": {
+        "nodes": [_node("t", "trigger.command", command="/poll"),
+                  _node("p", "action.poll", question="选哪个", options="A\nB",
+                        template="{{question}}（共{{count}}项）\n{{list}}\n选项原文:{{options}}")],
+        "edges": [{"from": "t", "to": "p"}]}})
+    r1 = tb.run_graph(b1, {"type": "command", "command": "/poll", "text": "/poll",
+                           "chat_type": "private", "chat_id": "1", "user_id": "2",
+                           "source": "sim"}, dry_run=True)
+    txt1 = r1["replies"][-1]
+    assert txt1 == "选哪个（共2项）\n1. A\n2. B\n选项原文:A\nB", txt1
+
+    # 测验
+    b2 = tb.create_bot({"name": "测验模板测试", "bot_type": "flow", "graph": {
+        "nodes": [_node("t", "trigger.command", command="/quiz"),
+                  _node("p", "action.quiz", question="1+1?", options="1\n2\n3", correct="2",
+                        explanation="基础算术",
+                        template="题目：{{question}}\n{{list}}\n答案：{{answer}}（序号{{correct}}）\n解析：{{explanation}}")],
+        "edges": [{"from": "t", "to": "p"}]}})
+    r2 = tb.run_graph(b2, {"type": "command", "command": "/quiz", "text": "/quiz",
+                           "chat_type": "private", "chat_id": "1", "user_id": "2",
+                           "source": "sim"}, dry_run=True)
+    txt2 = r2["replies"][-1]
+    assert "答案：2（序号2）" in txt2 and "解析：基础算术" in txt2, txt2
+
+    # 结束投票（模拟模式 + 模板）
+    b3 = tb.create_bot({"name": "结束投票模板测试", "bot_type": "flow", "graph": {
+        "nodes": [_node("t", "trigger.command", command="/endpoll"),
+                  _node("p", "action.stop_poll", message_id="99",
+                        template="结果：{{question}}／选项={{count}}／{{list}}")],
+        "edges": [{"from": "t", "to": "p"}]}})
+    r3 = tb.run_graph(b3, {"type": "command", "command": "/endpoll", "text": "/endpoll",
+                           "chat_type": "private", "chat_id": "1", "user_id": "2",
+                           "source": "sim"}, dry_run=True)
+    txt3 = r3["replies"][-1]
+    assert txt3.startswith("结果：／选项=0／"), txt3
+
+    # 抽奖：即时开奖模板（{{winners}} / {{list}}）
+    b4 = tb.create_bot({"name": "抽奖模板测试", "bot_type": "flow", "graph": {
+        "nodes": [_node("t", "trigger.command", command="/lot"),
+                  _node("l", "action.lottery", flow="即时开奖", mode="随机抽取",
+                        participants="张三\n李四", count="1",
+                        template="🎯 {{title}}｜共{{total}}人｜抽中：{{winners}}\n{{list}}")],
+        "edges": [{"from": "t", "to": "l"}]}})
+    r4 = tb.run_graph(b4, {"type": "command", "command": "/lot", "text": "/lot",
+                           "chat_type": "private", "chat_id": "1", "user_id": "2",
+                           "source": "sim"}, dry_run=True)
+    txt4 = r4["replies"][-1]
+    assert "🎯" in txt4 and "共2人" in txt4 and "抽中：" in txt4 and "• " in txt4, txt4
+
+    # 抽奖：发起活动模板（{{title}} / {{prizes}} / {{join}} / {{draw}}）
+    b5 = tb.create_bot({"name": "发起抽奖模板测试", "bot_type": "flow", "graph": {
+        "nodes": [_node("t", "trigger.command", command="/lc"),
+                  _node("l", "action.lottery", flow="发起抽奖", join_mode="点击按钮参与",
+                        draw_trigger="满足人数开奖", target_count="5", count="1",
+                        prizes="一等奖,100元,1",
+                        template="活动：{{title}}\n说明：{{desc}}\n奖品：\n{{prizes}}\n参与：{{join}}\n开奖：{{draw}}")],
+        "edges": [{"from": "t", "to": "l"}]}})
+    r5 = tb.run_graph(b5, {"type": "command", "command": "/lc", "text": "/lc",
+                           "chat_type": "group", "chat_id": "-100", "user_id": "2",
+                           "first_name": "测试", "source": "sim"}, dry_run=True)
+    txt5 = r5["replies"][-1]
+    assert "奖品：\n🏅 一等奖 ×1（价值 100元）" in txt5, txt5
+    assert "参与：" in txt5 and "开奖：" in txt5, txt5
+
+    # 独立导出包引擎语法与模板逻辑
+    from app.services.ide import tgbot_export as tge
+    compile(tge._STANDALONE_BOT_PY, "bot.py", "exec")
+    for key in ("lottery_tpl_resolve", "tpl_pl", "tpl_qz", "tpl_sp", "tpl_lr"):
+        assert key in tge._STANDALONE_BOT_PY, key
+    # schema 均含模板与格式字段
+    spec_map = {n["type"]: n for n in tb.NODE_CATALOG}
+    for nt in ("action.poll", "action.quiz", "action.stop_poll", "action.lottery"):
+        keys = [f["key"] for f in spec_map[nt]["fields"]]
+        assert "template" in keys and "parse_mode" in keys, nt
+    import os
+    js = open(os.path.join(os.path.dirname(__file__), "..", "app", "templates", "ide", "js",
+                           "69_TG_Bot_可视化拖动编排.js"), encoding="utf-8").read()
+    for nt in ("action.poll", "action.quiz", "action.stop_poll", "action.lottery"):
+        assert '"%s": ["template"]' % nt in js, nt
+
+
+def test_bot_vars_manage_and_runtime_injection():
+    """变量管理：Bot 全局变量增删改，运行时自动注入 {{vars.名称}}，事件同名变量优先。"""
+    import os
+    bot = tb.create_bot({
+        "name": "变量管理测试", "bot_type": "flow",
+        "graph": {"nodes": [
+            _node("t", "trigger.command", command="/send"),
+            _node("r", "action.reply",
+                  text="等级={{vars.vip_level}} 昵称={{vars.nick}} 事件={{vars.ev}} 缺省={{vars.none_var}}"),
+        ], "edges": [{"from": "t", "to": "r"}]},
+    })
+    bid = bot["id"]
+    assert tb.list_vars(bid) == []
+    assert tb.save_bot_var(bid, "vip_level", "黄金")["ok"]
+    assert tb.save_bot_var(bid, "nick", "小明", "测试备注")["ok"]
+    # 非法变量名拦截
+    assert not tb.save_bot_var(bid, "bad name", "x")["ok"]
+    assert not tb.save_bot_var(bid, "", "x")["ok"]
+    assert not tb.save_bot_var(bid, "a..b", "x")["ok"]
+    rows = tb.list_vars(bid)
+    assert [r["name"] for r in rows] == ["nick", "vip_level"]
+    assert rows[0]["note"] == "测试备注"
+    assert tb.get_bot_vars(bid) == {"nick": "小明", "vip_level": "黄金"}
+
+    base_ev = {"type": "command", "command": "/send", "text": "/send",
+               "chat_type": "private", "chat_id": "1", "user_id": "2", "source": "sim"}
+    # 未显式传 vars：使用 Bot 全局变量
+    r1 = tb.run_graph(bot, dict(base_ev), dry_run=True)
+    reply1 = r1["replies"][-1]
+    assert "等级=黄金" in reply1 and "昵称=小明" in reply1, reply1
+    assert "缺省=" in reply1, reply1
+    # 事件同名变量优先覆盖
+    ev2 = dict(base_ev, vars={"vip_level": "铂金", "ev": "来自事件"})
+    r2 = tb.run_graph(bot, ev2, dry_run=True)
+    reply2 = r2["replies"][-1]
+    assert "等级=铂金" in reply2 and "事件=来自事件" in reply2, reply2
+    assert "昵称=小明" in reply2, reply2
+    # 覆盖不回写持久化值
+    assert tb.get_bot_vars(bid)["vip_level"] == "黄金"
+    # 更新与删除
+    assert tb.save_bot_var(bid, "vip_level", "钻石", "已升级")["ok"]
+    rows2 = tb.list_vars(bid)
+    assert [r for r in rows2 if r["name"] == "vip_level"][0]["value"] == "钻石"
+    assert [r for r in rows2 if r["name"] == "vip_level"][0]["note"] == "已升级"
+    assert tb.delete_bot_var(bid, "nick")
+    assert [r["name"] for r in tb.list_vars(bid)] == ["vip_level"]
+    r3 = tb.run_graph(bot, dict(base_ev), dry_run=True)
+    assert "等级=钻石" in r3["replies"][-1] and "昵称=" in r3["replies"][-1]
+
+    # 前端标签页与样式
+    js = open(os.path.join(os.path.dirname(__file__), "..", "app", "templates", "ide", "js",
+                           "69_TG_Bot_可视化拖动编排.js"), encoding="utf-8").read()
+    assert 'id="tgbTabVars"' in js and 'id="tgbVarsPane"' in js
+    assert "tgbLoadVars" in js and "/api/tgbot/vars" in js
+
+
+def test_template_vars_catalog_and_api():
+    """变量管理：卡片模板内置占位符目录（只读展示），覆盖所有已模板化的卡片字段。"""
+    meta = tb.list_template_vars()
+    assert any(v["name"] == "vars.名称" for v in meta["common"]), meta["common"]
+    common_names = {v["name"] for v in meta["common"]}
+    assert {"text", "first_name", "chat_id", "user_id", "cb_p1"} <= common_names
+    cards = {c["type"]: c for c in meta["cards"]}
+    # 每张卡片都来自真实节点目录，带中文名 / 图标 / 模板字段及占位符说明
+    for t, c in cards.items():
+        node = tb.NODE_MAP.get(t)
+        assert node, t
+        assert c["name"] == node["name"] and c["icon"] and c["fields"], t
+        for f in c["fields"]:
+            assert f["label"] and f["vars"], (t, f)
+            for v in f["vars"]:
+                assert v["name"] and v["desc"], (t, v)
+    # 抽奖卡片：默认模板里的 {{title}} {{mode}} {{total}} {{count}} {{winners}} {{list}} 等
+    lv = {v["name"] for f in cards["action.lottery"]["fields"] for v in f["vars"]}
+    assert {"title", "mode", "total", "count", "winners", "list",
+            "desc", "join", "draw", "prizes", "range", "error", "status"} <= lv
+    # 节点目录中所有模板字段都要纳入目录，避免新增模板卡片后漏显示
+    tpl_cards = {}
+    for n in tb.NODE_CATALOG:
+        for f in n.get("fields") or []:
+            if f.get("key") in ("template", "template_html", "tpl_list", "tpl_home",
+                                "admins_template"):
+                tpl_cards.setdefault(n["type"], set()).add(f["key"])
+    missing = {t: sorted(keys - {f["key"] for f in cards[t]["fields"]})
+               for t, keys in tpl_cards.items() if t not in cards}
+    assert not missing, missing
+    for t, keys in tpl_cards.items():
+        got = {f["key"] for f in cards[t]["fields"]}
+        assert keys <= got, (t, sorted(keys - got))
+
+    # 路由返回每个 Bot 的自定义变量 + 内置占位符目录
+    from flask import Flask
+    import app.config as config
+    from app.routes.ide.tgbot import bp as tgbot_bp
+
+    # 画布上实际存在哪些卡片，目录就只显示哪些卡片的变量
+    bot = tb.create_bot({"name": "占位符目录测试", "bot_type": "flow",
+                         "graph": {"nodes": [
+                             _node("t", "trigger.command", command="/go"),
+                             _node("l", "action.lottery", title="抽奖", template="tpl"),
+                             _node("p", "action.poll", question="q", template="tpl"),
+                             # 不带模板字段的卡片不应出现在目录里
+                         ], "edges": []}})
+    tb.save_bot_var(bot["id"], "vip_level", "黄金")
+    app = Flask(__name__, template_folder=config.TEMPLATE_FOLDER,
+                static_folder=config.STATIC_FOLDER)
+    app.config["TESTING"] = True
+    app.register_blueprint(tgbot_bp)
+    client = app.test_client()
+    r = client.get("/api/tgbot/vars?bot_id=" + bot["id"])
+    d = r.get_json()
+    assert r.status_code == 200 and d["ok"] is True
+    assert d["vars"] and d["vars"][0]["name"] == "vip_level"
+    tv = d["template_vars"]
+    assert tv["canvas_only"] is True
+    assert tv["common"], tv["common"]
+    got_types = [c["type"] for c in tv["cards"]]
+    assert set(got_types) == {"action.lottery", "action.poll"}, got_types
+    # 画布上的触发器 / 无模板字段卡片不进目录
+    assert "trigger.command" in tv["node_types"]
+
+    # 空画布：不显示任何卡片变量（前端提示先拖入卡片），但仍返回通用变量
+    empty = tb.create_bot({"name": "空画布", "bot_type": "flow",
+                           "graph": {"nodes": [], "edges": []}})
+    r2 = client.get("/api/tgbot/vars?bot_id=" + empty["id"]).get_json()
+    assert r2["template_vars"]["canvas_only"] is True
+    assert r2["template_vars"]["cards"] == []
+    assert r2["template_vars"]["common"]
+    # 不带 bot_id（或 Bot 不存在）时保留完整目录（供旧调用 / 测试兜底）
+    r3 = client.get("/api/tgbot/vars").get_json()
+    assert r3["template_vars"]["canvas_only"] is False
+    assert len(r3["template_vars"]["cards"]) == len(tb.TEMPLATE_VAR_CARDS)
+    r4 = client.get("/api/tgbot/vars?bot_id=nope").get_json()
+    assert len(r4["template_vars"]["cards"]) == len(tb.TEMPLATE_VAR_CARDS)
+    # 多画布：任意画布上的卡片都算「画布存在」
+    multi = tb.create_bot({"name": "多画布", "bot_type": "flow", "canvases": [
+        {"id": "c1", "name": "画布 1", "graph": {"nodes": [
+            _node("p", "action.poll", question="q", template="tpl")], "edges": []}},
+        {"id": "c2", "name": "画布 2", "graph": {"nodes": [
+            _node("l", "action.lottery", title="抽奖", template="tpl")], "edges": []}},
+    ]})
+    r5 = client.get("/api/tgbot/vars?bot_id=" + multi["id"]).get_json()
+    assert {c["type"] for c in r5["template_vars"]["cards"]} == {
+        "action.poll", "action.lottery"}
+
+    # 前端：变量管理页展示占位符目录（搜索 / 展开 / 点击复制）
+    import os
+    js = open(os.path.join(os.path.dirname(__file__), "..", "app", "templates", "ide", "js",
+                           "69_TG_Bot_可视化拖动编排.js"), encoding="utf-8").read()
+    assert "tgb-vm-ph-var" in js and "tgbRenderPhBody" in js and "tgbVarsPhSearch" in js
+    assert "template_vars" in js and "卡片模板变量" in js
+    assert "已放置的卡片" in js and "当前画布上还没有带消息模板的卡片" in js
+    css = open(os.path.join(os.path.dirname(__file__), "..", "app", "templates", "ide", "css",
+                            "65_TG_Bot_可视化编排.css"), encoding="utf-8").read()
+    assert ".tgb-vm-ph-var" in css and ".tgb-vm-ph-search" in css
+
+
+def test_template_var_preview_real_content_and_api(tmp_path, monkeypatch):
+    """变量管理：点击占位符弹出悬浮框，返回字段此刻的真实内容；无内容时 available=False。"""
+    d = tmp_path / "pv_media"
+    d.mkdir()
+    (d / "a.mp4").write_bytes(b"12345")
+    (d / "b.jpg").write_bytes(b"123")
+    bot = tb.create_bot({"name": "变量预览测试", "bot_type": "flow", "token": "123:ABC",
+                         "graph": {"nodes": [
+                             _node("t", "trigger.command", command="/go"),
+                             _node("p", "action.poll", question="今晚吃啥",
+                                   options="火锅\n烧烤\n拉面", template="tpl"),
+                             _node("m", "action.media_nav", dir_path=str(d),
+                                   mode="按扩展名分类", template="tpl"),
+                             _node("c", "action.chat_picker", title="我的群组",
+                                   prefix="gm_sel", template="tpl"),
+                             _node("um", "action.user_manage", title="用户管理",
+                                   tpl_home="tpl", tpl_list="tpl"),
+                             _node("sd", "action.save_db", template="tpl"),
+                             _node("ci", "action.chat_info", chat_id="-1001234567890",
+                                   template="tpl"),
+                             _node("il", "action.invite_link", action="创建邀请链接",
+                                   chat_id="-1009", name="活动链接", template="tpl"),
+                         ], "edges": []}})
+    bid = bot["id"]
+
+    def pv(ctype, var, field="template"):
+        return tb.preview_template_var(bid, ctype, var, field)
+
+    # 变量管理自定义变量 + 最近一条消息上下文
+    assert tb.save_bot_var(bid, "vip_level", "黄金")["ok"]
+    tb.add_log(bid, "in", text="/go 你好", chat_id="100", chat_type="private",
+               user_id="200", user_name="小明", username="xm", message_id="55")
+    assert pv("__common", "vars.名称")["value"] == "vip_level = 黄金"
+    assert pv("__common", "vars.vip_level")["value"] == "黄金"
+    assert pv("__common", "text")["value"] == "/go 你好"
+    assert pv("__common", "first_name")["value"] == "小明"
+    assert pv("__common", "command")["value"] == "/go"
+
+    # 卡片配置 / 本地数据驱动的真实内容
+    assert pv("action.poll", "question")["value"] == "今晚吃啥"
+    assert pv("action.poll", "list")["value"] == "1. 火锅\n2. 烧烤\n3. 拉面"
+    assert pv("action.poll", "count")["value"] == "3"
+    assert pv("action.media_nav", "total")["value"] == "2"
+    assert pv("action.media_nav", "names")["value"] == "jpg、mp4"
+    assert pv("action.save_db", "text")["value"] == "/go 你好"
+    assert pv("action.save_db", "first_name")["value"] == "小明"
+    # save_db 预览不能产生写库副作用
+    assert tb.list_saved(bid, 5) == []
+
+    tb.record_bot_user(bid, {"user_id": "200", "first_name": "小明", "username": "xm",
+                             "chat_id": "100", "chat_type": "private"}, "/go", "hi")
+    assert pv("action.user_manage", "total", "tpl_home")["value"] == "1"
+    rl = pv("action.user_manage", "list", "tpl_list")
+    assert rl["available"] and "小明" in rl["value"]
+    assert pv("action.user_manage", "view", "tpl_list")["value"] == "用户列表"
+    tb.record_bot_chat(bid, "-1001", title="通知频道", chat_type="channel", added_by="200")
+    assert pv("action.chat_picker", "total")["value"] == "1"
+    assert "通知频道" in pv("action.chat_picker", "list")["value"]
+
+    # 群信息：通过 Telegram API 读取实时内容（模拟）；拿不到时 available=False
+    monkeypatch.setattr(tb, "call_api", lambda *a, **k: {
+        "ok": True, "result": {
+            "id": -1001234567890, "title": "真实测试群", "type": "supergroup",
+            "description": "群简介", "permissions": {"can_send_messages": True}}}
+        if (a[1] if len(a) > 1 else k.get("method")) == "getChat" else
+        {"ok": True, "result": 42})
+    tb._PV_CACHE.clear()
+    assert pv("action.chat_info", "title")["value"] == "真实测试群"
+    assert pv("action.chat_info", "member_count")["value"] == "42"
+    assert pv("action.chat_info", "chat_id")["value"] == "-1001234567890"
+    assert pv("action.chat_info", "user_status")["available"] is False  # 未配置查询成员
+    monkeypatch.setattr(tb, "call_api", lambda *a, **k: {"ok": False, "error": "Forbidden"})
+    tb._PV_CACHE.clear()
+    rb = pv("action.chat_info", "title")
+    assert rb["available"] is False and rb["value"] == ""
+    assert "Forbidden" in rb["hint"]
+    # 未执行过的卡片 / 空字段 -> available=False（前端显示「暂未获取」）
+    assert pv("action.invite_link", "link")["available"] is False
+    assert pv("action.invite_link", "name")["value"] == "活动链接"
+    assert pv("action.question", "title")["available"] is False  # 卡型不存在
+    assert pv("action.poll", "list")["available"] is True
+    # 画布里没有该卡片 -> 暂未获取
+    bot2 = tb.create_bot({"name": "无卡片", "bot_type": "flow",
+                          "graph": {"nodes": [], "edges": []}})
+    rn = tb.preview_template_var(bot2["id"], "action.poll", "question", "template")
+    assert rn["available"] is False and "画布" in rn["hint"]
+
+    # 路由
+    from flask import Flask
+    import app.config as config
+    from app.routes.ide.tgbot import bp as tgbot_bp
+    app = Flask(__name__, template_folder=config.TEMPLATE_FOLDER,
+                static_folder=config.STATIC_FOLDER)
+    app.config["TESTING"] = True
+    app.register_blueprint(tgbot_bp)
+    client = app.test_client()
+    r = client.get("/api/tgbot/var_preview?bot_id=%s&type=action.poll&field=template&var=question" % bid)
+    rd = r.get_json()
+    assert r.status_code == 200 and rd["ok"] is True and rd["available"] is True
+    assert rd["value"] == "今晚吃啥"
+    assert client.get("/api/tgbot/var_preview?bot_id=&type=x&var=y").status_code == 400
+
+    # 前端：点击变量打开悬浮框并显示真实内容 / 暂未获取，含浮层样式
+    import os
+    js = open(os.path.join(os.path.dirname(__file__), "..", "app", "templates", "ide", "js",
+                           "69_TG_Bot_可视化拖动编排.js"), encoding="utf-8").read()
+    assert "tgbShowVarPreview" in js and "tgbCloseVarPop" in js
+    assert "/api/tgbot/var_preview" in js and "暂未获取" in js
+    assert "data-type=" in js and "data-field=" in js
+    css = open(os.path.join(os.path.dirname(__file__), "..", "app", "templates", "ide", "css",
+                            "65_TG_Bot_可视化编排.css"), encoding="utf-8").read()
+    assert ".tgb-vm-pop" in css and ".tgb-vm-pop-pre" in css

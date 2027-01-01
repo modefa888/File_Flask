@@ -180,6 +180,16 @@ CREATE TABLE IF NOT EXISTS tgbot_group_messages (
 CREATE INDEX IF NOT EXISTS idx_tgbot_group_msg_chat
     ON tgbot_group_messages(bot_id, chat_id, created_at DESC, id DESC);
 
+-- Bot 变量管理：在底部「变量管理」页维护，每次触发自动注入 {{vars.名称}}（同名事件变量优先）
+CREATE TABLE IF NOT EXISTS tgbot_vars (
+    bot_id     TEXT NOT NULL,
+    name       TEXT NOT NULL,
+    value      TEXT NOT NULL DEFAULT '',
+    note       TEXT NOT NULL DEFAULT '',
+    updated_at REAL NOT NULL DEFAULT 0,
+    PRIMARY KEY (bot_id, name)
+);
+
 -- 群主 / 管理员快照：getChatAdministrators 成功时写入，接口暂时不可用时作为身份判定回退
 CREATE TABLE IF NOT EXISTS tgbot_group_admins (
     bot_id     TEXT NOT NULL,

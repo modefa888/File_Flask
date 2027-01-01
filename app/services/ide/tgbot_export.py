@@ -496,6 +496,45 @@ def render_vars(text, ctx):
     return _VAR_RE.sub(rep, str(text))[:MAX_TEXT]
 
 
+def tpl_by_mode(p, base):
+    """按 parse_mode 读取模板内容（优先 <base>_html 等后缀键，回退基础键）。"""
+    pm = str(p.get("parse_mode") or "").strip()
+    if pm not in ("HTML", "Markdown", "MarkdownV2"):
+        pm = ""
+    suf = {"HTML": "_html", "Markdown": "_md", "MarkdownV2": "_md2"}.get(pm, "")
+    return str(p.get(base + suf) or p.get(base) or ""), pm
+
+
+def apply_tpl(tpl, vals):
+    """按占位符字典渲染模板，未识别占位符原样保留（后续 render_vars 再解析）。"""
+    out = str(tpl or "")
+    for k, v in (vals or {}).items():
+        out = out.replace("{{" + k + "}}", str(v if v is not None else ""))
+    return out[:MAX_TEXT]
+
+
+_LOTTERY_TPL_KEYS = (
+    "title", "desc", "mode", "total", "count", "winners", "list", "range",
+    "error", "join", "draw", "prizes", "reason", "status",
+)
+
+
+def lottery_tpl_resolve(tpl, ctx):
+    """渲染抽奖模板里的上下文变量，但保留 {{title}} 等抽奖占位符。"""
+    def _rep(m):
+        key = m.group(1).strip()
+        if key in _LOTTERY_TPL_KEYS:
+            return m.group(0)
+        if key.startswith("vars."):
+            v = (ctx.get("vars") or {}).get(key[5:], "")
+        else:
+            v = ctx.get(key, "")
+        if v is None:
+            v = ""
+        return v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)
+    return _VAR_RE.sub(_rep, str(tpl or ""))[:MAX_TEXT]
+
+
 def edge_data(raw, ctx):
     """解析连线上的自定义数据：每行「键=值」（兼容 JSON 对象），值内支持 {{变量}}。"""
     if not raw:
@@ -812,6 +851,8 @@ def lottery_campaign_params(p, ctx):
         "shuffle": _yes("shuffle", "否"),
         "save_as": re.sub(r"[^A-Za-z0-9_.\u4e00-\u9fff]", "", rv("save_as", "lottery"))[:60] or "lottery",
         "participants": render_vars(p.get("participants") or "", ctx) if join_mode == "按名单参与" else "",
+        "template": lottery_tpl_resolve(tpl_by_mode(p, "template")[0], ctx),
+        "parse_mode": tpl_by_mode(p, "template")[1],
     }
 
 
@@ -866,12 +907,45 @@ def lottery_desc_text(cfg, state, status="open", reason=""):
     parts.append("📌 参与：" + join_txt)
     parts.append("⏰ 开奖：" + draw_txt)
     parts.append("🎁 名额：抽取 " + str(cfg.get("count", 1)) + " 位中奖者")
-    parts.append("👥 当前报名：" + str(len(state.get("participants") or [])) + " 人")
+    prize_lines = []
+    for pz in (cfg.get("prizes") or []):
+        if not isinstance(pz, dict):
+            continue
+        try:
+            pq = max(1, int(pz.get("qty") or 1))
+        except (TypeError, ValueError):
+            pq = 1
+        pval = str(pz.get("value") or "").strip()
+        pz_line = "🏅 " + str(pz.get("name") or "奖品") + " ×" + str(pq) + \
+                  (("（价值 " + pval + "）") if pval else "")
+        prize_lines.append(pz_line)
+        parts.append(pz_line)
+    entries = state.get("participants") or []
+    parts.append("👥 当前报名：" + str(len(entries)) + " 人")
+    winners = []
     if status == "drawn":
         winners = state.get("winners") or []
         parts.append("🏆 开奖结果：" + ("、".join(winners) if winners else "无人参与，本次抽奖已结束"))
         if reason:
             parts.append("（" + reason + "）")
+    tpl_lt = str(cfg.get("template") or "")
+    if tpl_lt.strip():
+        return apply_tpl(tpl_lt, {
+            "title": str(cfg.get("title") or "🎉 抽奖活动"),
+            "desc": str(cfg.get("desc") or ""),
+            "mode": str(cfg.get("mode") or "随机抽取"),
+            "total": str(len(entries)),
+            "count": str(cfg.get("count", 1)),
+            "winners": "、".join(winners),
+            "list": "\n".join("• " + str(w) for w in winners),
+            "prizes": "\n".join(prize_lines),
+            "join": join_txt,
+            "draw": draw_txt,
+            "reason": str(reason or ""),
+            "status": str(status or "open"),
+            "range": str(cfg.get("range") or "1-100"),
+            "error": "",
+        })
     return "\n".join(parts)
 
 
@@ -983,8 +1057,10 @@ def lottery_finish(row, reason, state_override=None, send_msg=True):
             pass
     text = lottery_desc_text(cfg, state, "drawn", reason)
     if send_msg:
-        resp = call_api(CONFIG.get("token", ""), "sendMessage",
-                        {"chat_id": row.get("chat_id") or "", "text": text})
+        _fin_payload = {"chat_id": row.get("chat_id") or "", "text": text}
+        if str(cfg.get("template") or "").strip() and cfg.get("parse_mode"):
+            _fin_payload["parse_mode"] = cfg.get("parse_mode")
+        resp = call_api(CONFIG.get("token", ""), "sendMessage", _fin_payload)
         if not resp.get("ok"):
             print("[开奖消息发送失败] %s" % resp.get("error", ""), flush=True)
     return res
@@ -1003,8 +1079,9 @@ def lottery_handle_event(event):
     steps, notices = [], []
     toast, toast_alert = "", False
 
-    def _notice(txt, status="open", reason=""):
-        return {"text": txt, "send": bool(token)}
+    def _notice(txt, status="open", reason="", cfg=None):
+        pm = ((cfg or {}).get("parse_mode") or "") if str((cfg or {}).get("template") or "").strip() else ""
+        return {"text": txt, "send": bool(token), "parse_mode": pm}
 
     def _done(alert=False):
         return {"ok": True, "matched": True, "steps": steps, "error": "",
@@ -1052,7 +1129,7 @@ def lottery_handle_event(event):
                 toast, toast_alert = msg, not joined
                 notices.append(_notice(lottery_desc_text(cfg, state, "drawn", "人数达标自动开奖")
                                        if res else msg, "drawn" if res else "open",
-                                       "人数达标自动开奖" if res else ""))
+                                       "人数达标自动开奖" if res else "", cfg=cfg))
                 if res:
                     toast = "🎉 报名成功，人数达标已自动开奖！"
                     steps.append({"node": "抽奖开奖", "type": "action.lottery",
@@ -1075,18 +1152,20 @@ def lottery_handle_event(event):
                     toast, toast_alert = res["error"], True
                 else:
                     _result_txt = lottery_desc_text(cfg, state, "drawn", "管理员手动开奖")
-                    notices.append(_notice(_result_txt, "drawn", "管理员手动开奖"))
+                    notices.append(_notice(_result_txt, "drawn", "管理员手动开奖", cfg=cfg))
                     steps.append({"node": "抽奖开奖", "type": "action.lottery", "id": row.get("node_id"),
                                   "status": "ok", "detail": "开奖：" + "、".join(res["winners"])[:120]})
                     toast = "🏁 开奖成功：" + ("、".join(res["winners"])[:120] or "已完成")
                     if origin and origin != chat_id and token:
                         try:
-                            call_api(token, "sendMessage", {"chat_id": origin, "text": _result_txt},
-                                     api_base)
+                            _org_payload = {"chat_id": origin, "text": _result_txt}
+                            if str(cfg.get("template") or "").strip() and cfg.get("parse_mode"):
+                                _org_payload["parse_mode"] = cfg.get("parse_mode")
+                            call_api(token, "sendMessage", _org_payload, api_base)
                         except Exception as _e:
                             print("[抽奖群开奖公告发送失败] %s" % _e, flush=True)
             elif act == "info":
-                notices.append(_notice(lottery_desc_text(cfg, state, "open")))
+                notices.append(_notice(lottery_desc_text(cfg, state, "open"), cfg=cfg))
                 steps.append({"node": "抽奖进度", "type": "action.lottery", "id": row.get("node_id"),
                               "status": "ok", "detail": "查看进度"})
                 toast = "📋 当前报名 %d 人（名额 %d 位）" % (
@@ -1135,7 +1214,7 @@ def lottery_handle_event(event):
                 res = _target_hit(row, cfg, state, reason) if joined else None
                 notices.append(_notice(lottery_desc_text(cfg, state, "drawn", reason)
                                        if res else msg, "drawn" if res else "open",
-                                       reason if res else ""))
+                                       reason if res else "", cfg=cfg))
                 if res:
                     steps.append({"node": "抽奖开奖", "type": "action.lottery",
                                   "id": row.get("node_id"), "status": "ok",
@@ -1348,7 +1427,9 @@ def lset_launch(nid, cfg_raw, ctx, token):
                      target_count=cfg["target_count"], params=cfg, state=state)
     txt = lottery_desc_text(cfg, state, "open")
     kb = lottery_markup(cfg, nid)
-    notices = [{"text": txt, "kind": "lottery", "send": True, "markup": kb}]
+    _lp_pm = cfg.get("parse_mode") if str(cfg.get("template") or "").strip() else ""
+    notices = [{"text": txt, "kind": "lottery", "send": True, "markup": kb,
+                "parse_mode": _lp_pm}]
     _admin_note = ""
     if cfg.get("admin_only_draw") and token:
         _admin_kb = lottery_markup(cfg, nid, admin=True, origin_chat=chat_id)
@@ -1356,9 +1437,11 @@ def lset_launch(nid, cfg_raw, ctx, token):
         _admin_ids = [str(a.get("user_id")) for a in list_admins() if a.get("user_id")]
         for _aid in _admin_ids:
             try:
-                _adm_res = call_api(token, "sendMessage",
-                                    {"chat_id": _aid, "text": _admin_txt,
-                                     "reply_markup": _admin_kb})
+                _adm_payload = {"chat_id": _aid, "text": _admin_txt,
+                                "reply_markup": _admin_kb}
+                if _lp_pm:
+                    _adm_payload["parse_mode"] = _lp_pm
+                _adm_res = call_api(token, "sendMessage", _adm_payload)
                 if not _adm_res.get("ok"):
                     print("[管理卡发送失败] %s %s" %
                           (_aid, _adm_res.get("error", "")), flush=True)
@@ -2696,6 +2779,19 @@ def media_nav_run(node, event, ctx, token, add_reply, step):
             rows.append(row)
         return {"inline_keyboard": rows}
 
+    tpl_nv, pm_nv = tpl_by_mode(p, "template")
+    use_tpl_nv = bool(tpl_nv.strip())
+
+    def nav_vals(items, page, cname, view):
+        total_pages = tg_pages(len(items), per_page)
+        chunk = items[page * per_page:(page + 1) * per_page]
+        item_lines = ["• %s（%s）" % (nm2, fmt_size(sz2)) for nm2, _fp2, sz2 in chunk]
+        return {"title": title, "mode": mode, "view": view, "category": cname or "",
+                "total": str(len(items)), "count": str(len(chunk)),
+                "page": str(page + 1), "pages": str(total_pages),
+                "list": "\n".join(item_lines),
+                "names": "、".join(nm2 for nm2, _fp2, _sz2 in chunk)}
+
     def send_file(name, fp, size):
         field, method = {"发送视频": ("video", "sendVideo"),
                          "发送图片": ("photo", "sendPhoto"),
@@ -2713,12 +2809,23 @@ def media_nav_run(node, event, ctx, token, add_reply, step):
     if rest == "" or rest == "root":
         if len(cats) <= 1:
             cname, items = cats[0] if cats else ("", [])
-            add_reply(title + "\n共 %d 个文件" % len(items),
-                      markup=items_kb(cname, items, 0), send=True)
+            txt_nv = title + "\n共 %d 个文件" % len(items)
+            if use_tpl_nv:
+                txt_nv = render_vars(apply_tpl(tpl_nv, nav_vals(items, 0, cname, "文件列表")), ctx)
+            add_reply(txt_nv, markup=items_kb(cname, items, 0), send=True,
+                      parse_mode=pm_nv if use_tpl_nv else "")
             step["detail"] = "媒体导航（%s）：%d 个文件" % (mode, len(items))
             return
-        add_reply(title + "\n选择分类浏览（共 %d 个分类）" % len(cats),
-                  markup=cats_kb(), send=True)
+        txt_nv = title + "\n选择分类浏览（共 %d 个分类）" % len(cats)
+        if use_tpl_nv:
+            txt_nv = render_vars(apply_tpl(tpl_nv, {
+                "title": title, "mode": mode, "view": "分类总览", "category": "",
+                "total": str(len(cats)), "count": str(len(cats)), "page": "1", "pages": "1",
+                "list": "\n".join("• %s（%d）" % (c2, len(it2)) for c2, it2 in cats),
+                "names": "、".join(c2 for c2, _it2 in cats),
+            }), ctx)
+        add_reply(txt_nv, markup=cats_kb(), send=True,
+                  parse_mode=pm_nv if use_tpl_nv else "")
         step["detail"] = "媒体导航：%d 个分类" % len(cats)
         return
     if rest == "noop":
@@ -2737,9 +2844,12 @@ def media_nav_run(node, event, ctx, token, add_reply, step):
         cname, items = hit
         total_pages = tg_pages(len(items), per_page)
         page = min(page, total_pages - 1)
-        add_reply("%s · %s\n共 %d 个文件 · 第 %d/%d 页" % (
-            title, cname or "全部", len(items), page + 1, total_pages),
-            markup=items_kb(cname, items, page), send=True)
+        txt_nv = "%s · %s\n共 %d 个文件 · 第 %d/%d 页" % (
+            title, cname or "全部", len(items), page + 1, total_pages)
+        if use_tpl_nv:
+            txt_nv = render_vars(apply_tpl(tpl_nv, nav_vals(items, page, cname or "全部", "文件列表")), ctx)
+        add_reply(txt_nv, markup=items_kb(cname, items, page), send=True,
+                  parse_mode=pm_nv if use_tpl_nv else "")
         step["detail"] = "媒体导航「%s」第 %d/%d 页" % (cname or "全部", page + 1, total_pages)
         return
     if rest.startswith("s:"):
@@ -2793,8 +2903,9 @@ def video_manage_run(node, event, ctx, token, add_reply, step):
     def list_page(page):
         total_pages = tg_pages(len(files), per_page)
         page = max(0, min(page, total_pages - 1))
+        chunk = files[page * per_page:(page + 1) * per_page]
         rows = []
-        for name, fp, size in files[page * per_page:(page + 1) * per_page]:
+        for name, fp, size in chunk:
             row = [btn("▶ " + name[:36], prefix + "s:" + fhash(fp))]
             if admins:
                 row.append(btn("🗑", prefix + "d:" + fhash(fp)))
@@ -2808,11 +2919,21 @@ def video_manage_run(node, event, ctx, token, add_reply, step):
                 nav.append(btn("下一页 ▶", prefix + "p:%d" % (page + 1)))
         if nav:
             rows.append(nav)
-        step["detail"] = "视频列表第 %d/%d 页（共 %d 个）" % (page + 1, total_pages, len(files))
-        add_reply("%s\n共 %d 个视频 · 第 %d/%d 页%s" % (
+        admin_note = ("管理员：" + user_id) if admins and is_admin else ""
+        txt_vm = "%s\n共 %d 个视频 · 第 %d/%d 页%s" % (
             title, len(files), page + 1, total_pages,
-            ("\n管理员：" + user_id) if admins and is_admin else ""),
-            markup={"inline_keyboard": rows}, send=True)
+            ("\n" + admin_note) if admin_note else "")
+        tpl_vm, pm_vm = tpl_by_mode(p, "template")
+        if tpl_vm.strip():
+            txt_vm = render_vars(apply_tpl(tpl_vm, {
+                "title": title, "total": str(len(files)), "count": str(len(chunk)),
+                "page": str(page + 1), "pages": str(total_pages), "admin": admin_note,
+                "list": "\n".join("• %s（%s）" % (nm2, fmt_size(sz2)) for nm2, _f2, sz2 in chunk),
+                "names": "、".join(nm2 for nm2, _f2, _s2 in chunk),
+            }), ctx)
+        step["detail"] = "视频列表第 %d/%d 页（共 %d 个）" % (page + 1, total_pages, len(files))
+        add_reply(txt_vm, markup={"inline_keyboard": rows}, send=True,
+                  parse_mode=pm_vm if tpl_vm.strip() else "")
 
     if rest == "" or rest.startswith("p:"):
         try:
@@ -2932,10 +3053,26 @@ def channel_manage_run(node, event, ctx, token, add_reply, step):
     pend = {k: v for k, v in JOIN_PENDING.items()
             if (not chat_filter) or v.get("chat_id") in chat_filter}
     text = "📢 频道与加群管理\n审批模式：" + mode + "\n待审批申请：" + str(len(pend)) + " 条"
+    ch_lines = []
     for c in chat_filter[:5]:
         r = call_api(token, "getChatMemberCount", {"chat_id": c})
         if r.get("ok"):
-            text += "\n频道 " + c + " 成员数：" + str(r.get("result"))
+            ch_lines.append("频道 " + c + " 成员数：" + str(r.get("result")))
+    channels_txt = "\n".join(ch_lines)
+    if channels_txt:
+        text += "\n" + channels_txt
+    pend_names, pend_lines = [], []
+    for key, info in pend.items():
+        nm = info.get("first_name") or info.get("username") or info.get("user_id") or "?"
+        pend_names.append(str(nm))
+        pend_lines.append("• %s（%s · %s）" % (nm, info.get("user_id") or "-", info.get("chat_id") or "-"))
+    tpl_ch, pm_ch = tpl_by_mode(p, "template")
+    if tpl_ch.strip():
+        text = render_vars(apply_tpl(tpl_ch, {
+            "mode": mode, "total": str(len(pend)), "count": str(len(pend)),
+            "list": "\n".join(pend_lines) if pend_lines else "（暂无待审批申请）",
+            "names": "、".join(pend_names), "channels": channels_txt,
+        }), ctx)
     rows = []
     for key, info in list(pend.items())[:20]:
         nm = info.get("first_name") or info.get("username") or info.get("user_id") or "?"
@@ -2946,7 +3083,8 @@ def channel_manage_run(node, event, ctx, token, add_reply, step):
             rows.append([btn("✅ " + str(nm)[:20] + "（已自动批准）", prefix + "noop")])
     rows.append([btn("🔄 刷新", prefix + "list")])
     step["detail"] = "频道管理：%s · 待审批 %d 条" % (mode, len(pend))
-    add_reply(text, markup={"inline_keyboard": rows}, send=True)
+    add_reply(text, markup={"inline_keyboard": rows}, send=True,
+              parse_mode=pm_ch if tpl_ch.strip() else "")
 
 
 def user_manage_run(node, event, ctx, token, add_reply, step):
@@ -3212,11 +3350,13 @@ def _run_single_graph(event, graph=None, canvases=None):
     token = CONFIG.get("_token") or ""
     api_base = (CONFIG.get("api_base") or "https://api.telegram.org")
 
-    def add_reply(text, kind="text", media=None, markup=None, send=False):
+    def add_reply(text, kind="text", media=None, markup=None, send=False, parse_mode=""):
         """记录回复；send=True 时真实发送带可选键盘的消息（自接管节点菜单 / 提示）。"""
         say("out", text, ctx.get("chat_id", ""), kind)
         if send:
             payload = {"chat_id": ctx.get("chat_id") or "", "text": text or " "}
+            if parse_mode:
+                payload["parse_mode"] = parse_mode
             if markup:
                 payload["reply_markup"] = markup
             res = call_api(token, "sendMessage", payload)
@@ -3273,10 +3413,12 @@ def _run_single_graph(event, graph=None, canvases=None):
     if _lot_res:
         _lot_res["replies"] = [n["text"] for n in _lot_notices]
         for _n in _lot_notices:
-            add_reply(_n["text"], kind="lottery", send=_n.get("send"))
+            add_reply(_n["text"], kind="lottery", send=_n.get("send"),
+                      parse_mode=_n.get("parse_mode") or "")
         return _lot_res
     for _n in _lot_notices:
-        add_reply(_n["text"], kind="lottery", send=_n.get("send"))
+        add_reply(_n["text"], kind="lottery", send=_n.get("send"),
+                  parse_mode=_n.get("parse_mode") or "")
 
     # 抽奖设置向导拦截
     try:
@@ -3287,7 +3429,8 @@ def _run_single_graph(event, graph=None, canvases=None):
     if _lset_res:
         for _n in _lset_res.get("cards", []):
             add_reply(_n["text"], kind=_n.get("kind", "text"),
-                      markup=_n.get("markup"), send=True)
+                      markup=_n.get("markup"), send=True,
+                      parse_mode=_n.get("parse_mode") or "")
         return _lset_res
 
     _start_id = str(event.get("_start") or "").strip()
@@ -3914,6 +4057,12 @@ def _run_single_graph(event, graph=None, canvases=None):
             elif ntype == "action.save_db":
                 conn_id = str(p.get("conn") or "").strip()
                 tag = render_vars(p.get("tag", ""), ctx) or "数据库写入"
+                pm_db = str(p.get("parse_mode") or "").strip()
+                if pm_db not in ("HTML", "Markdown", "MarkdownV2"):
+                    pm_db = ""
+                tpl_db = str(p.get("template" + {"HTML": "_html", "Markdown": "_md",
+                                                 "MarkdownV2": "_md2"}.get(pm_db, "")) or p.get("template") or "")
+                tpl_db_text = render_vars(tpl_db, ctx) if tpl_db.strip() else ""
                 if conn_id:
                     step["status"] = "err"
                     step["detail"] = ("独立运行包不支持导出配置的外部数据库连接（%s），"
@@ -3923,7 +4072,8 @@ def _run_single_graph(event, graph=None, canvases=None):
                     overrides = parse_kv(render_vars(p.get("override") or p.get("columns") or "", ctx))
                     columns = {"chat_id": ctx.get("chat_id", ""), "first_name": ctx.get("first_name", ""),
                                "username": ctx.get("username", ""),
-                               "content": ctx.get("text") or ctx.get("caption", ""),
+                               "content": (tpl_db_text if tpl_db_text.strip()
+                                           else (ctx.get("text") or ctx.get("caption", "")))[:MAX_TEXT],
                                "tag": tag, "created_at": str(int(time.time()))}
                     columns.update(overrides)
                     content = columns.get("content") or json.dumps(columns, ensure_ascii=False)[:MAX_TEXT]
@@ -4014,9 +4164,19 @@ def _run_single_graph(event, graph=None, canvases=None):
                     step["status"] = "err"; step["detail"] = "投票需要问题和 2-10 个选项"
                     error = step["detail"]
                 else:
-                    text = "📊 投票：" + question + "\n" + "\n".join(
-                        "%d. %s" % (i + 1, o) for i, o in enumerate(opts))
-                    add_reply(text)
+                    anon_pl = str(p.get("anonymous") or "匿名") != "实名"
+                    multi_pl = str(p.get("multiple") or "单选") == "多选"
+                    numbered_pl = "\n".join("%d. %s" % (i + 1, o) for i, o in enumerate(opts))
+                    text = "📊 投票：" + question + "\n" + numbered_pl
+                    tpl_pl, pm_pl = tpl_by_mode(p, "template")
+                    if tpl_pl.strip():
+                        text = render_vars(apply_tpl(tpl_pl, {
+                            "question": question, "list": numbered_pl,
+                            "options": "\n".join(opts), "count": str(len(opts)),
+                            "anonymous": "匿名" if anon_pl else "实名",
+                            "multiple": "多选" if multi_pl else "单选",
+                        }), ctx)
+                    add_reply(text, parse_mode=pm_pl if tpl_pl.strip() else "")
                     res = call_api(token, "sendPoll", {
                         "chat_id": ctx["chat_id"] or "", "question": question, "options": opts,
                         "is_anonymous": str(p.get("anonymous") or "匿名") != "实名",
@@ -4059,7 +4219,8 @@ def _run_single_graph(event, graph=None, canvases=None):
                                      params=cfg, state=state)
                     txt = lottery_desc_text(cfg, state, "open")
                     kb = lottery_markup(cfg, nid)
-                    add_reply(txt, kind="lottery", markup=kb, send=True)
+                    _camp_pm = cfg.get("parse_mode") if str(cfg.get("template") or "").strip() else ""
+                    add_reply(txt, kind="lottery", markup=kb, send=True, parse_mode=_camp_pm)
                     # 仅管理员可点开奖时：群公告不显示开奖/进度按钮，另给管理员私聊发管理卡
                     _admin_note = ""
                     if cfg.get("admin_only_draw") and token:
@@ -4069,9 +4230,11 @@ def _run_single_graph(event, graph=None, canvases=None):
                         _admin_ids = [str(a.get("user_id")) for a in list_admins() if a.get("user_id")]
                         for _aid in _admin_ids:
                             try:
-                                _adm_res = call_api(token, "sendMessage",
-                                                    {"chat_id": _aid, "text": _admin_txt,
-                                                     "reply_markup": _admin_kb})
+                                _adm_payload = {"chat_id": _aid, "text": _admin_txt,
+                                                "reply_markup": _admin_kb}
+                                if _camp_pm:
+                                    _adm_payload["parse_mode"] = _camp_pm
+                                _adm_res = call_api(token, "sendMessage", _adm_payload)
                                 if not _adm_res.get("ok"):
                                     print("[管理卡发送失败] %s %s" %
                                           (_aid, _adm_res.get("error", "")), flush=True)
@@ -4102,6 +4265,21 @@ def _run_single_graph(event, graph=None, canvases=None):
                             cur = 0
                     lres = lottery_run(p, ctx, cur)
                     ltxt = lottery_text(lres)
+                    tpl_lr, pm_lr = tpl_by_mode(p, "template")
+                    if tpl_lr.strip():
+                        _wins_lr = lres.get("winners") or []
+                        ltxt = render_vars(apply_tpl(tpl_lr, {
+                            "title": str(lres.get("title") or ""),
+                            "mode": str(lres.get("mode") or ""),
+                            "total": str(lres.get("total", 0)),
+                            "count": str(len(_wins_lr)),
+                            "winners": "、".join(_wins_lr),
+                            "list": "\n".join("• " + str(w) for w in _wins_lr),
+                            "range": "%s-%s" % (lres.get("lo", ""), lres.get("hi", "")),
+                            "error": str(lres.get("error") or ""),
+                            "desc": "", "join": "", "draw": "", "prizes": "",
+                            "reason": str(lres.get("error") or ""),
+                        }), ctx)
                     sv = lres["save_as"]
                     if lres["ok"]:
                         joined = "、".join(lres["winners"])
@@ -4127,9 +4305,12 @@ def _run_single_graph(event, graph=None, canvases=None):
                     else:
                         step["status"] = "err"; step["detail"] = lres["error"]
                         error = step["detail"]
-                    add_reply(ltxt)
+                    add_reply(ltxt, parse_mode=pm_lr if tpl_lr.strip() else "")
                     if token:
-                        resp = call_api(token, "sendMessage", {"chat_id": ctx["chat_id"] or "", "text": ltxt})
+                        _lt_payload = {"chat_id": ctx["chat_id"] or "", "text": ltxt}
+                        if tpl_lr.strip() and pm_lr:
+                            _lt_payload["parse_mode"] = pm_lr
+                        resp = call_api(token, "sendMessage", _lt_payload)
                         if not resp.get("ok"):
                             step["status"] = "err"; step["detail"] = resp.get("error", "抽奖结果发送失败")
                             error = step["detail"]
@@ -4595,14 +4776,21 @@ def _run_single_graph(event, graph=None, canvases=None):
                             cur = c.execute(qs)
                             cols = [d[0] for d in (cur.description or [])]
                             rows = cur.fetchmany(qlimit)
-                        lines = [" | ".join(str(x) for x in cols)] if cols else []
-                        for r in rows:
-                            lines.append(" | ".join(str(x) for x in tuple(r))[:300])
-                        summary = ("查询返回 %d 行\n" % len(rows) + "\n".join(lines)) if rows else "查询没有返回数据"
+                        header_line = " | ".join(str(x) for x in cols) if cols else ""
+                        row_lines = [" | ".join(str(x) for x in tuple(r))[:300] for r in rows]
+                        summary = ("查询返回 %d 行\n" % len(rows) + "\n".join(
+                            ([header_line] if header_line else []) + row_lines)) if rows else "查询没有返回数据"
+                        tpl_dq, pm_dq = tpl_by_mode(p, "template")
+                        if tpl_dq.strip():
+                            summary = render_vars(apply_tpl(tpl_dq, {
+                                "count": str(len(rows)), "columns": header_line,
+                                "header": header_line, "list": "\n".join(row_lines),
+                            }), ctx)
                         save_as = str(p.get("save_as") or "").strip()
                         if save_as:
                             ctx.setdefault("vars", {})[save_as] = summary
-                        add_reply("🗄 " + summary[:3600])
+                        add_reply((summary if tpl_dq.strip() else "🗄 " + summary)[:3600],
+                                  parse_mode=pm_dq if tpl_dq.strip() else "")
                         step["detail"] = "数据库查询：返回 %d 行" % len(rows)
                     except Exception as ex:
                         step["status"] = "err"; step["detail"] = "SQL 执行失败：" + str(ex)[:120]
@@ -4774,8 +4962,17 @@ def _run_single_graph(event, graph=None, canvases=None):
                         summary = "投票已结束：" + str(data.get("question") or "") + \
                                   ("\n" + "\n".join(lines) if lines else "") + \
                                   "\n总投票人数：%s" % data.get("total_voter_count", 0)
+                        tpl_sp, pm_sp = tpl_by_mode(p, "template")
+                        if tpl_sp.strip():
+                            summary = render_vars(apply_tpl(tpl_sp, {
+                                "question": str(data.get("question") or ""),
+                                "list": "\n".join(lines), "options": "\n".join(lines),
+                                "count": str(len(lines)),
+                                "total": str(data.get("total_voter_count", 0)),
+                            }), ctx)
                         ctx.setdefault("vars", {})[name] = summary
-                        add_reply("📊 " + summary)
+                        add_reply(summary if tpl_sp.strip() else "📊 " + summary,
+                                  parse_mode=pm_sp if tpl_sp.strip() else "")
                         step["detail"] = "结束投票 #" + mid + "，结果写入 vars." + name
             elif ntype == "action.quiz":
                 question = render_vars(p.get("question", ""), ctx).strip()
@@ -4792,9 +4989,17 @@ def _run_single_graph(event, graph=None, canvases=None):
                     error = step["detail"]
                 else:
                     expl = render_vars(p.get("explanation", ""), ctx).strip()
-                    text = "❓ 测验：" + question + "\n" + "\n".join(
-                        "%d. %s" % (i + 1, o) for i, o in enumerate(opts))
-                    add_reply(text)
+                    numbered_qz = "\n".join("%d. %s" % (i + 1, o) for i, o in enumerate(opts))
+                    text = "❓ 测验：" + question + "\n" + numbered_qz
+                    tpl_qz, pm_qz = tpl_by_mode(p, "template")
+                    if tpl_qz.strip():
+                        text = render_vars(apply_tpl(tpl_qz, {
+                            "question": question, "list": numbered_qz,
+                            "options": "\n".join(opts), "count": str(len(opts)),
+                            "correct": str(correct + 1), "answer": opts[correct],
+                            "explanation": expl,
+                        }), ctx)
+                    add_reply(text, parse_mode=pm_qz if tpl_qz.strip() else "")
                     payload = {"chat_id": ctx["chat_id"] or "", "question": question, "options": opts,
                                "type": "quiz", "correct_option_id": correct, "is_anonymous": True}
                     if expl:
@@ -4844,6 +5049,11 @@ def _run_single_graph(event, graph=None, canvases=None):
                 title = render_vars(p.get("title", ""), ctx).strip() or "🤖 机器人已加入的群组 / 频道"
                 mode = str(p.get("mode") or "我拉入的").strip()
                 save_as = str(p.get("save_as") or "bot_chats").strip() or "bot_chats"
+                pm_cp = str(p.get("parse_mode") or "").strip()
+                if pm_cp not in ("HTML", "Markdown", "MarkdownV2"):
+                    pm_cp = ""
+                tpl_cp = str(p.get("template" + {"HTML": "_html", "Markdown": "_md",
+                                                 "MarkdownV2": "_md2"}.get(pm_cp, "")) or p.get("template") or "")
                 uid = str(ctx.get("user_id") or "")
                 g_admins = set(str(a.get("user_id")) for a in list_admins())
                 rows_all = list_bot_chats(True, 50)
@@ -4853,19 +5063,30 @@ def _run_single_graph(event, graph=None, canvases=None):
                             or str(r.get("added_by") or "") == uid]
                 else:
                     rows = rows_all
+                item_lines = []
+                for r in rows:
+                    nm = str(r.get("title") or r.get("username") or r.get("chat_id") or "")
+                    kind = {"channel": "📢 频道", "supergroup": "👥 超级群",
+                            "group": "👥 群组"}.get(str(r.get("chat_type") or ""), "👥 群组")
+                    item_lines.append("• %s（%s · %s）" % (nm, kind, r.get("chat_id")))
+                _tip_cp = ("请点击下方按钮选择要管理的群组 / 频道：" if rows
+                           else "请先把机器人拉进群聊或频道（并设为管理员），再回来查看。")
+                _list_cp = "\n".join(item_lines) if item_lines else "还没有可管理的群组 / 频道。"
                 lines = [title, ""]
                 if rows:
-                    for r in rows:
-                        nm = str(r.get("title") or r.get("username") or r.get("chat_id") or "")
-                        kind = {"channel": "频道", "supergroup": "超级群",
-                                "group": "群组"}.get(str(r.get("chat_type") or ""), "群组")
-                        lines.append("• %s（%s · %s）" % (nm, kind, r.get("chat_id")))
+                    lines.extend(item_lines)
                     lines.append("")
-                    lines.append("请点击下方按钮选择要管理的群组 / 频道：")
+                    lines.append(_tip_cp)
                 else:
-                    lines.append("还没有可管理的群组 / 频道。")
-                    lines.append("请先把机器人拉进群聊或频道（并设为管理员），再回来查看。")
+                    lines.append(_list_cp)
+                    lines.append(_tip_cp)
                 summary = "\n".join(lines)
+                if tpl_cp.strip():
+                    _tpl_cp = (tpl_cp.replace("{{title}}", title)
+                               .replace("{{total}}", str(len(rows)))
+                               .replace("{{list}}", _list_cp)
+                               .replace("{{tip}}", _tip_cp))
+                    summary = render_vars(_tpl_cp, ctx)
                 ctx.setdefault("vars", {})[save_as] = summary
                 kb = None
                 if rows:
@@ -4876,7 +5097,8 @@ def _run_single_graph(event, graph=None, canvases=None):
                         btns.append({"text": (nm[:28] or str(r.get("chat_id"))), "callback_data": data})
                     kb = {"inline_keyboard": [[b] for b in btns]}
                 step["detail"] = "已加入群组列表：%d 个" % len(rows)
-                add_reply(summary, markup=kb or {}, send=True)
+                add_reply(summary[:3600], markup=kb or {}, send=True,
+                          parse_mode=pm_cp if tpl_cp.strip() else "")
             elif ntype == "action.forum_topic":
                 act = str(p.get("action") or "创建话题").strip()
                 chat = render_vars(p.get("chat_id", ""), ctx).strip() or str(ctx.get("chat_id") or "")

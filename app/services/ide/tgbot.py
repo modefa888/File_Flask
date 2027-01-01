@@ -599,12 +599,17 @@ NODE_CATALOG = [
      ]},
     {"type": "action.save_db", "name": "数据库保存信息", "group": "action",
      "icon": "bi-database-add", "color": "#22d3ee",
-     "desc": "按目标表字段名自动匹配消息变量并 INSERT（支持中英文列名，无需手填映射）",
+     "desc": "按目标表字段名自动匹配消息变量并 INSERT（支持中英文列名，无需手填映射），可用消息模板生成写入内容",
      "fields": [
          {"key": "conn", "label": "目标数据库", "type": "select", "options_key": "db_conns", "value": "",
           "placeholder": "留空写入内置 tgbot_saved 表"},
          {"key": "table", "label": "目标表名", "type": "text", "value": "tgbot_saved",
           "placeholder": "内置表默认 tgbot_saved；外部库填实际表名"},
+         {"key": "template", "label": "消息模板", "type": "textarea", "rows": 4,
+          "placeholder": "留空 = 保存用户消息正文。支持 {{text}} {{first_name}} {{vars.xxx}} 等变量；渲染结果作为入库内容（content / 文本类列）",
+          "value": ""},
+         {"key": "parse_mode", "label": "消息格式", "type": "select",
+          "options": ["", "HTML", "Markdown", "MarkdownV2"], "value": ""},
          {"key": "override", "label": "额外 / 覆盖字段（可选，每行 字段名=值）", "type": "textarea", "rows": 2,
           "value": "", "placeholder": "留空即全自动按字段名匹配；如 score={{vars.score}}"},
          {"key": "tag", "label": "备注标签", "type": "text", "value": "数据库写入",
@@ -626,6 +631,11 @@ NODE_CATALOG = [
           "options": ["发送视频", "发送图片", "发送文件"], "value": "发送视频"},
          {"key": "caption", "label": "发送说明文字", "type": "text", "value": "",
           "placeholder": "留空不附带；支持 {{file_name}} {{file_size}}"},
+         {"key": "template", "label": "消息模板", "type": "textarea", "rows": 4,
+          "placeholder": "留空 = 默认版式。占位符：{{title}} 标题、{{view}} 视图（分类总览/文件列表）、{{category}} 当前分类、{{total}} 总数、{{count}} 本页数、{{page}}/{{pages}} 页码、{{list}} 每行一项、{{names}} 名称顿号分隔；支持 {{vars.xxx}}",
+          "value": ""},
+         {"key": "parse_mode", "label": "消息格式", "type": "select",
+          "options": ["", "HTML", "Markdown", "MarkdownV2"], "value": ""},
      ]},
     {"type": "action.video_manage", "name": "单个视频管理", "group": "action",
      "icon": "bi-camera-reels", "color": "#fb7185",
@@ -638,6 +648,11 @@ NODE_CATALOG = [
           "placeholder": "1-30"},
          {"key": "admin_ids", "label": "管理员 ID（可删除）", "type": "text", "value": "",
           "placeholder": "Telegram 数字用户 ID，逗号分隔；留空则不显示删除按钮"},
+         {"key": "template", "label": "消息模板", "type": "textarea", "rows": 4,
+          "placeholder": "留空 = 默认版式。占位符：{{title}} 标题、{{total}} 视频总数、{{count}} 本页数、{{page}}/{{pages}} 页码、{{list}} 每行一个视频（名称+大小）、{{names}} 名称顿号分隔、{{admin}} 管理员提示；支持 {{vars.xxx}}",
+          "value": ""},
+         {"key": "parse_mode", "label": "消息格式", "type": "select",
+          "options": ["", "HTML", "Markdown", "MarkdownV2"], "value": ""},
      ]},
     {"type": "action.channel_manage", "name": "频道与加群管理", "group": "action",
      "icon": "bi-megaphone", "color": "#f59e0b",
@@ -652,6 +667,11 @@ NODE_CATALOG = [
           "placeholder": "私聊发送给被批准的用户，支持 {{first_name}} {{username}}"},
          {"key": "admin_ids", "label": "审批管理员 ID", "type": "text", "value": "",
           "placeholder": "Telegram 数字用户 ID，逗号分隔；留空则任何人都可点审批按钮（不推荐）"},
+         {"key": "template", "label": "消息模板", "type": "textarea", "rows": 4,
+          "placeholder": "留空 = 默认版式。占位符：{{mode}} 审批模式、{{total}} 待审批数、{{list}} 每行一条待审批申请、{{names}} 申请人顿号分隔、{{channels}} 频道成员数行；支持 {{vars.xxx}}",
+          "value": ""},
+         {"key": "parse_mode", "label": "消息格式", "type": "select",
+          "options": ["", "HTML", "Markdown", "MarkdownV2"], "value": ""},
      ]},
     {"type": "action.user_manage", "name": "用户管理", "group": "action",
      "icon": "bi-people-fill", "color": "#a78bfa",
@@ -668,7 +688,7 @@ NODE_CATALOG = [
           "placeholder": "留空 = 默认版式。占位符：{{title}} 菜单标题、{{total}} 用户总数、{{msgs}} 累计消息、{{admins}} 管理员数、{{blocks}} 黑名单数、{{notice}} 操作提示",
           "value": ""},
          {"key": "tpl_list", "label": "列表页消息模板", "type": "textarea", "rows": 3,
-          "placeholder": "用户列表 / 管理员 / 黑名单三个视图共用；留空 = 默认版式。占位符：{{title}}、{{view}} 页面名、{{count}} 人数、{{page}} 当前页、{{pages}} 总页数",
+          "placeholder": "用户列表 / 管理员 / 黑名单三个视图共用；留空 = 默认版式。占位符：{{title}}、{{view}} 页面名、{{count}} 人数、{{page}} 当前页、{{pages}} 总页数、{{list}} 每行一位用户、{{names}} 顿号分隔",
           "value": ""},
          {"key": "parse_mode", "label": "面板消息格式", "type": "select",
           "options": ["", "HTML", "Markdown", "MarkdownV2"], "value": "",
@@ -695,12 +715,17 @@ NODE_CATALOG = [
          {"key": "show_alert", "label": "弹窗提醒", "type": "select", "options": ["否", "是"], "value": "否"},
      ]},
     {"type": "action.poll", "name": "发送投票", "group": "action", "icon": "bi-bar-chart", "color": "#f59e0b",
-     "desc": "发送投票卡片（问题 + 多个选项，支持匿名 / 多选）",
+     "desc": "发送投票卡片（问题 + 多个选项，支持匿名 / 多选）；支持自定义消息模板",
      "fields": [
          {"key": "question", "label": "投票问题", "type": "text", "placeholder": "今天吃什么？"},
          {"key": "options", "label": "选项（每行一个）", "type": "textarea", "rows": 4, "value": "选项一\n选项二"},
          {"key": "anonymous", "label": "匿名投票", "type": "select", "options": ["匿名", "实名"], "value": "匿名"},
          {"key": "multiple", "label": "多选", "type": "select", "options": ["单选", "多选"], "value": "单选"},
+         {"key": "template", "label": "消息模板", "type": "textarea", "rows": 4,
+          "placeholder": "留空 = 默认版式。占位符：{{question}} 投票问题、{{list}} 每行一个选项（带序号）、{{options}} 原始选项（每行一个）、{{count}} 选项数、{{anonymous}} 匿名/实名、{{multiple}} 单选/多选；也支持 {{vars.xxx}}",
+          "value": ""},
+         {"key": "parse_mode", "label": "消息格式", "type": "select",
+          "options": ["", "HTML", "Markdown", "MarkdownV2"], "value": ""},
      ]},
     {"type": "action.lottery", "name": "抽奖", "group": "action", "icon": "bi-gift", "color": "#ec4899",
      "desc": "发起抽奖（按钮 / 关键词 / 群消息数报名，定时或满人数开奖）或即时抽取名单；支持 {{变量}} 与结果写入变量",
@@ -760,6 +785,11 @@ NODE_CATALOG = [
           "placeholder": "如 1-100 或 1~100",
           "when": [{"mode": ["随机数字"]}]},
          {"key": "shuffle", "label": "打乱中奖顺序", "type": "select", "options": ["否", "是"], "value": "否"},
+         {"key": "template", "label": "消息模板", "type": "textarea", "rows": 4,
+          "placeholder": "留空 = 默认版式。即时开奖占位符：{{title}} {{mode}} {{total}} {{count}} {{winners}}（顿号分隔）{{list}}（每行一位）{{range}} {{error}}；发起抽奖占位符：{{title}} {{desc}} {{join}} {{draw}} {{prizes}}（每行一个奖项）{{total}} {{winners}} {{list}} {{count}} {{reason}}；也支持 {{vars.xxx}}",
+          "value": ""},
+         {"key": "parse_mode", "label": "消息格式", "type": "select",
+          "options": ["", "HTML", "Markdown", "MarkdownV2"], "value": ""},
          {"key": "save_as", "label": "结果存入变量名", "type": "text", "value": "lottery",
           "placeholder": "下游可用 {{vars.lottery}} / {{vars.lottery.winner}} 读取"},
      ]},
@@ -904,6 +934,11 @@ NODE_CATALOG = [
          {"key": "title", "label": "面板标题", "type": "text", "value": "🤖 机器人已加入的群组 / 频道"},
          {"key": "mode", "label": "列表范围", "type": "select",
           "options": ["我拉入的", "全部已加入"], "value": "我拉入的"},
+         {"key": "template", "label": "消息模板", "type": "textarea", "rows": 4,
+          "placeholder": "占位符：{{title}} 面板标题、{{total}} 群组 / 频道数、{{list}} 每行一个群组 / 频道、{{tip}} 底部提示；也支持 {{vars.xxx}}",
+          "value": "{{title}}\n\n{{list}}\n\n{{tip}}"},
+         {"key": "parse_mode", "label": "消息格式", "type": "select",
+          "options": ["", "HTML", "Markdown", "MarkdownV2"], "value": ""},
          {"key": "save_as", "label": "列表存入变量名", "type": "text", "value": "bot_chats"},
      ]},
     {"type": "action.query_messages", "name": "消息查询", "group": "action", "icon": "bi-search", "color": "#818cf8",
@@ -936,11 +971,16 @@ NODE_CATALOG = [
          {"key": "save_as", "label": "存入变量名", "type": "text", "value": "logs"},
      ]},
     {"type": "action.db_query", "name": "数据库查询", "group": "action", "icon": "bi-database", "color": "#22d3ee",
-     "desc": "只读 SQL 查询本 Bot 独立 sqlite 数据库，可存入变量供后续使用",
+     "desc": "只读 SQL 查询本 Bot 独立 sqlite 数据库，可存入变量供后续使用；支持自定义消息模板展示结果",
      "fields": [
          {"key": "sql", "label": "只读 SQL", "type": "textarea", "rows": 3,
           "placeholder": "SELECT * FROM tgbot_saved ORDER BY created_at DESC LIMIT 20"},
          {"key": "limit", "label": "最多行数", "type": "number", "value": "20"},
+         {"key": "template", "label": "消息模板", "type": "textarea", "rows": 4,
+          "placeholder": "留空 = 默认版式。占位符：{{count}} 返回行数、{{columns}} 列名（| 分隔）、{{header}} 表头行、{{list}} 每行一条记录；也支持 {{vars.xxx}}",
+          "value": ""},
+         {"key": "parse_mode", "label": "消息格式", "type": "select",
+          "options": ["", "HTML", "Markdown", "MarkdownV2"], "value": ""},
          {"key": "save_as", "label": "存入变量名", "type": "text", "value": "db_rows"},
      ]},
     {"type": "action.copy_message", "name": "复制消息", "group": "action", "icon": "bi-files", "color": "#34d399",
@@ -999,19 +1039,29 @@ NODE_CATALOG = [
          {"key": "message_id", "label": "消息 ID", "type": "text", "placeholder": "留空 = 当前消息"},
      ]},
     {"type": "action.stop_poll", "name": "结束投票", "group": "action", "icon": "bi-stop-circle", "color": "#f59e0b",
-     "desc": "立即结束已发送的投票 / 测验，并把投票结果存入变量",
+     "desc": "立即结束已发送的投票 / 测验，并把投票结果存入变量；支持自定义消息模板",
      "fields": [
          {"key": "message_id", "label": "投票消息 ID", "type": "text", "placeholder": "留空 = 当前消息"},
+         {"key": "template", "label": "消息模板", "type": "textarea", "rows": 4,
+          "placeholder": "留空 = 默认版式。占位符：{{question}} 投票问题、{{list}} 每行一个选项得票、{{options}} 同 {{list}}、{{count}} 选项数、{{total}} 总投票人数；也支持 {{vars.xxx}}",
+          "value": ""},
+         {"key": "parse_mode", "label": "消息格式", "type": "select",
+          "options": ["", "HTML", "Markdown", "MarkdownV2"], "value": ""},
          {"key": "save_as", "label": "结果存入变量名", "type": "text", "value": "poll_result"},
      ]},
     {"type": "action.quiz", "name": "发送测验", "group": "action", "icon": "bi-patch-question", "color": "#f59e0b",
-     "desc": "发送测验卡片（quiz 类型投票，指定正确答案与解析）",
+     "desc": "发送测验卡片（quiz 类型投票，指定正确答案与解析）；支持自定义消息模板",
      "fields": [
          {"key": "question", "label": "测验题目", "type": "text", "placeholder": "1 + 1 = ?"},
          {"key": "options", "label": "选项（每行一个，2-10 个）", "type": "textarea", "rows": 4,
           "value": "1\n2\n3"},
          {"key": "correct", "label": "正确答案序号（从 1 开始）", "type": "number", "value": "2"},
          {"key": "explanation", "label": "答案解析（可选）", "type": "text", "placeholder": "答错时显示"},
+         {"key": "template", "label": "消息模板", "type": "textarea", "rows": 4,
+          "placeholder": "留空 = 默认版式。占位符：{{question}} 测验题目、{{list}} 每行一个选项（带序号）、{{options}} 原始选项（每行一个）、{{count}} 选项数、{{correct}} 正确答案序号、{{answer}} 正确答案文本、{{explanation}} 答案解析；也支持 {{vars.xxx}}",
+          "value": ""},
+         {"key": "parse_mode", "label": "消息格式", "type": "select",
+          "options": ["", "HTML", "Markdown", "MarkdownV2"], "value": ""},
      ]},
     {"type": "action.dice", "name": "发送骰子", "group": "action", "icon": "bi-dice-6", "color": "#f59e0b",
      "desc": "发送随机骰子 / 飞镖 / 篮球等动画表情，结果点数可存入变量",
@@ -1905,6 +1955,8 @@ def _clean_graph(raw: Any) -> Dict[str, Any]:
             clean_p = {}
             for k, v in params.items():
                 clean_p[str(k)[:60]] = str(v)[:4000] if v is not None else ""
+            if ntype == "action.chat_picker" and not str(clean_p.get("template") or "").strip():
+                clean_p["template"] = "{{title}}\n\n{{list}}\n\n{{tip}}"
             try:
                 x, y = float(n.get("x") or 0), float(n.get("y") or 0)
             except (ValueError, TypeError):
@@ -2153,6 +2205,28 @@ def _lottery_run(p: Dict[str, Any], ctx: Dict[str, Any], cursor: int = 0) -> Dic
             "shuffle": shuffle, "save_as": save_as, "next_cursor": next_cursor}
 
 
+_LOTTERY_TPL_KEYS = (
+    "title", "desc", "mode", "total", "count", "winners", "list", "range",
+    "error", "join", "draw", "prizes", "reason", "status",
+)
+
+
+def _lottery_tpl_resolve(tpl: Any, ctx: Dict[str, Any]) -> str:
+    """渲染抽奖模板里的上下文变量，但保留 {{title}} 等抽奖占位符。"""
+    def _rep(m):
+        key = m.group(1).strip()
+        if key in _LOTTERY_TPL_KEYS:
+            return m.group(0)
+        if key.startswith("vars."):
+            v = (ctx.get("vars") or {}).get(key[5:], "")
+        else:
+            v = ctx.get(key, "")
+        if v is None:
+            v = ""
+        return v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)
+    return _VAR_RE.sub(_rep, str(tpl or ""))[:MAX_TEXT]
+
+
 def _lottery_text(res: Dict[str, Any]) -> str:
     """把抽奖结果拼成 Telegram 消息文本。"""
     mode, winners = res["mode"], res["winners"]
@@ -2398,6 +2472,8 @@ def _lot_campaign_params(p: Dict[str, Any], ctx: Dict[str, Any]) -> Dict[str, An
                           rv("save_as", "lottery"))[:60] or "lottery",
         "participants": render_vars(p.get("participants") or "", ctx) if join_mode == "按名单参与" else "",
         "prizes": _lottery_prizes(raw_prizes),
+        "template": _lottery_tpl_resolve(_tpl_by_mode(p, "template")[0], ctx),
+        "parse_mode": _tpl_by_mode(p, "template")[1],
     }
 
 
@@ -2458,6 +2534,7 @@ def _lottery_desc_text(cfg: Dict[str, Any], state: Dict[str, Any], status: str =
     parts.append("📌 参与：" + join_txt)
     parts.append("⏰ 开奖：" + draw_txt)
     parts.append("🎁 名额：抽取 " + str(cfg.get("count", 1)) + " 位中奖者")
+    prize_lines = []
     for pz in (cfg.get("prizes") or []):
         if not isinstance(pz, dict):
             continue
@@ -2466,16 +2543,37 @@ def _lottery_desc_text(cfg: Dict[str, Any], state: Dict[str, Any], status: str =
         except (TypeError, ValueError):
             pq = 1
         pval = str(pz.get("value") or "").strip()
-        parts.append("🏅 " + str(pz.get("name") or "奖品") + " ×" + str(pq) +
-                     (("（价值 " + pval + "）") if pval else ""))
+        pz_line = "🏅 " + str(pz.get("name") or "奖品") + " ×" + str(pq) + \
+                  (("（价值 " + pval + "）") if pval else "")
+        prize_lines.append(pz_line)
+        parts.append(pz_line)
     entries = state.get("participants") or []
     parts.append("👥 当前报名：" + str(len(entries)) + " 人" +
                  (("（满 " + str(cfg.get("target_count")) + " 人）") if dt in ("满足人数开奖", "时间或人数先到") else ""))
+    winners = []
     if status == "drawn":
-        winners = (state.get("winners") or [])
+        winners = state.get("winners") or []
         parts.append("🏆 开奖结果：" + ("、".join(winners) if winners else "无人参与，本次抽奖已结束"))
         if reason:
             parts.append("（" + reason + "）")
+    tpl_lt = str(cfg.get("template") or "")
+    if tpl_lt.strip():
+        return _chat_info_apply_tpl(tpl_lt, {
+            "title": str(cfg.get("title") or "🎉 抽奖活动"),
+            "desc": str(cfg.get("desc") or ""),
+            "mode": str(cfg.get("mode") or "随机抽取"),
+            "total": str(len(entries)),
+            "count": str(cfg.get("count", 1)),
+            "winners": "、".join(winners),
+            "list": "\n".join("• " + str(w) for w in winners),
+            "prizes": "\n".join(prize_lines),
+            "join": join_txt,
+            "draw": draw_txt,
+            "reason": str(reason or ""),
+            "status": str(status or "open"),
+            "range": str(cfg.get("range") or "1-100"),
+            "error": "",
+        })
     return "\n".join(parts)
 
 
@@ -2617,8 +2715,10 @@ def _lottery_finish(bid: str, row: Dict[str, Any], reason: str,
     text = _lottery_desc_text(cfg, state, "drawn", reason)
     if send_msg and not dry_run and token:
         try:
-            call_api(token, "sendMessage", {"chat_id": row.get("chat_id") or "", "text": text},
-                     api_base, proxy)
+            _pl_payload = {"chat_id": row.get("chat_id") or "", "text": text}
+            if str(cfg.get("template") or "").strip() and cfg.get("parse_mode"):
+                _pl_payload["parse_mode"] = cfg.get("parse_mode")
+            call_api(token, "sendMessage", _pl_payload, api_base, proxy)
         except Exception as e:
             _log.warning("抽奖开奖消息发送失败：%s", e)
     return res
@@ -2651,6 +2751,7 @@ def _lottery_handle_event(bot: Dict[str, Any], event: Dict[str, Any],
 
     def _notice(txt, cfg, state, status="open", reason=""):
         return {"text": txt, "kind": "lottery", "send": True,
+                "parse_mode": (cfg.get("parse_mode") if str(cfg.get("template") or "").strip() else ""),
                 "lottery": _lottery_card(cfg, state, status, reason, nid)}
 
     def _done(nts, tip="", alert=False):
@@ -2658,6 +2759,7 @@ def _lottery_handle_event(bot: Dict[str, Any], event: Dict[str, Any],
         return {"ok": True, "matched": True, "steps": steps,
                 "replies": [n["text"] for n in nts],
                 "cards": [{"text": n["text"], "kind": n["kind"], "markup": {},
+                           "parse_mode": n.get("parse_mode", ""),
                            "lottery": n["lottery"], "node_id": nid} for n in nts],
                 "menus": [], "message": "",
                 "toast": (tip or toast)[:190], "toast_alert": bool(alert or toast_alert)}
@@ -2739,8 +2841,10 @@ def _lottery_handle_event(bot: Dict[str, Any], event: Dict[str, Any],
                     # 管理员从私聊管理卡开奖时，同步把结果公告发回原群
                     if origin and origin != chat_id and not dry_run and token:
                         try:
-                            call_api(token, "sendMessage",
-                                     {"chat_id": origin, "text": _result_txt}, api_base, proxy)
+                            _origin_payload = {"chat_id": origin, "text": _result_txt}
+                            if str(cfg.get("template") or "").strip() and cfg.get("parse_mode"):
+                                _origin_payload["parse_mode"] = cfg.get("parse_mode")
+                            call_api(token, "sendMessage", _origin_payload, api_base, proxy)
                         except Exception as _e:
                             _log.warning("抽奖群开奖公告发送失败：%s", _e)
             elif act == "info":
@@ -3061,6 +3165,7 @@ def _lset_launch(bid: str, bot: Dict[str, Any], nid: str, cfg_raw: Dict[str, Any
     kb = _lottery_markup(cfg, nid)
     card = _lottery_card(cfg, state, "open", nid=nid)
     notices.append({"text": txt, "kind": "lottery", "send": True,
+                    "parse_mode": (cfg.get("parse_mode") if str(cfg.get("template") or "").strip() else ""),
                     "markup": kb, "lottery": card})
     _admin_note = ""
     if cfg.get("admin_only_draw") and not dry_run and token:
@@ -3069,9 +3174,11 @@ def _lset_launch(bid: str, bot: Dict[str, Any], nid: str, cfg_raw: Dict[str, Any
         _admin_ids = ctx_admins(bot)
         for _aid in _admin_ids:
             try:
-                _adm_res = call_api(token, "sendMessage",
-                                    {"chat_id": _aid, "text": _admin_txt,
-                                     "reply_markup": _admin_kb}, api_base, proxy)
+                _adm_payload = {"chat_id": _aid, "text": _admin_txt,
+                                "reply_markup": _admin_kb}
+                if str(cfg.get("template") or "").strip() and cfg.get("parse_mode"):
+                    _adm_payload["parse_mode"] = cfg.get("parse_mode")
+                _adm_res = call_api(token, "sendMessage", _adm_payload, api_base, proxy)
                 if not _adm_res.get("ok"):
                     _log.warning("抽奖管理卡发送失败(%s)：%s", _aid, _adm_res.get("error"))
             except Exception as _ae:
@@ -3108,7 +3215,8 @@ def _lottery_setup_handle_event(bot: Dict[str, Any], event: Dict[str, Any],
 
     def _res(steps, notices, message="", tip="", alert=False):
         cards = [{"text": n["text"], "kind": n.get("kind", "text"),
-                  "markup": n.get("markup", {}), "lottery": n.get("lottery")}
+                  "markup": n.get("markup", {}), "parse_mode": n.get("parse_mode", ""),
+                  "lottery": n.get("lottery")}
                  for n in notices]
         if not tip:
             bad = any(s.get("status") in ("err", "blocked") for s in steps)
@@ -5713,6 +5821,908 @@ def list_saved(bot_id: str = "", limit: int = 80) -> List[Dict[str, Any]]:
         conn.close()
 
 
+_VAR_NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.]*$")
+
+# 通用模板变量：任何节点 / 消息模板里都能写（运行时由事件上下文自动填充）
+COMMON_TEMPLATE_VARS: List[Dict[str, str]] = [
+    {"name": "vars.名称", "desc": "自定义变量（变量管理维护）或上游节点 / 连线存入的变量"},
+    {"name": "text", "desc": "用户发送的文本 / 命令参数"},
+    {"name": "first_name", "desc": "发送者昵称"},
+    {"name": "username", "desc": "发送者用户名（@ 后部分）"},
+    {"name": "user_id", "desc": "发送者 Telegram 用户 ID"},
+    {"name": "chat_id", "desc": "当前会话 / 群 ID"},
+    {"name": "command", "desc": "触发的命令"},
+    {"name": "args", "desc": "命令参数"},
+    {"name": "callback", "desc": "按钮回调数据 callback_data"},
+    {"name": "cb_key", "desc": "回调数据第一段（冒号前）"},
+    {"name": "cb_arg", "desc": "回调数据冒号后的参数"},
+    {"name": "cb_p1", "desc": "回调数据第 1 段参数"},
+    {"name": "cb_p2", "desc": "回调数据第 2 段参数"},
+    {"name": "cb_p3", "desc": "回调数据第 3 段参数"},
+    {"name": "message_id", "desc": "当前消息 ID"},
+    {"name": "media_type", "desc": "媒体类型（photo / video / …）"},
+    {"name": "file_id", "desc": "媒体 file_id"},
+    {"name": "file_name", "desc": "媒体文件名"},
+    {"name": "caption", "desc": "媒体说明文字"},
+    {"name": "member_names", "desc": "成员名单"},
+    {"name": "bot_name", "desc": "Bot 名称"},
+    {"name": "http_response", "desc": "HTTP 请求节点返回内容"},
+]
+
+# 卡片模板占位符目录：列出每张卡片的模板字段及其可用 {{占位符}} 与含义（只读，运行时由节点填充）
+TEMPLATE_VAR_CARDS: List[Dict[str, Any]] = [
+    {"type": "action.save_db", "fields": [
+        {"key": "template", "label": "消息模板", "vars": [
+            {"name": "text", "desc": "用户消息正文（模板渲染结果写入 content / 文本类列）"},
+            {"name": "first_name", "desc": "发送者昵称"},
+            {"name": "vars.名称", "desc": "自定义变量 / 节点变量"},
+        ]},
+    ]},
+    {"type": "action.media_nav", "fields": [
+        {"key": "template", "label": "消息模板", "vars": [
+            {"name": "title", "desc": "标题"},
+            {"name": "view", "desc": "视图（分类总览 / 文件列表）"},
+            {"name": "category", "desc": "当前分类"},
+            {"name": "total", "desc": "条目总数"},
+            {"name": "count", "desc": "本页条目数"},
+            {"name": "page", "desc": "当前页码"},
+            {"name": "pages", "desc": "总页数"},
+            {"name": "list", "desc": "列表内容，每行一项"},
+            {"name": "names", "desc": "名称，顿号分隔"},
+        ]},
+    ]},
+    {"type": "action.video_manage", "fields": [
+        {"key": "template", "label": "消息模板", "vars": [
+            {"name": "title", "desc": "标题"},
+            {"name": "total", "desc": "视频总数"},
+            {"name": "count", "desc": "本页视频数"},
+            {"name": "page", "desc": "当前页码"},
+            {"name": "pages", "desc": "总页数"},
+            {"name": "list", "desc": "视频列表，每行一个（名称+大小）"},
+            {"name": "names", "desc": "视频名称，顿号分隔"},
+            {"name": "admin", "desc": "管理员提示"},
+        ]},
+    ]},
+    {"type": "action.channel_manage", "fields": [
+        {"key": "template", "label": "消息模板", "vars": [
+            {"name": "mode", "desc": "审批模式"},
+            {"name": "total", "desc": "待审批数"},
+            {"name": "list", "desc": "待审批申请列表，每行一条"},
+            {"name": "names", "desc": "申请人，顿号分隔"},
+            {"name": "channels", "desc": "频道成员数行"},
+        ]},
+    ]},
+    {"type": "action.user_manage", "fields": [
+        {"key": "tpl_home", "label": "统计页消息模板", "vars": [
+            {"name": "title", "desc": "菜单标题"},
+            {"name": "total", "desc": "用户总数"},
+            {"name": "msgs", "desc": "累计消息数"},
+            {"name": "admins", "desc": "管理员数"},
+            {"name": "blocks", "desc": "黑名单数"},
+            {"name": "notice", "desc": "操作提示"},
+        ]},
+        {"key": "tpl_list", "label": "列表页消息模板", "vars": [
+            {"name": "title", "desc": "菜单标题"},
+            {"name": "view", "desc": "页面名（用户列表 / 管理员 / 黑名单）"},
+            {"name": "count", "desc": "当前视图人数"},
+            {"name": "page", "desc": "当前页码"},
+            {"name": "pages", "desc": "总页数"},
+            {"name": "list", "desc": "名单，每行一位用户"},
+            {"name": "names", "desc": "名单，顿号分隔"},
+        ]},
+    ]},
+    {"type": "action.poll", "fields": [
+        {"key": "template", "label": "消息模板", "vars": [
+            {"name": "question", "desc": "投票问题"},
+            {"name": "list", "desc": "选项列表，每行一个（带序号）"},
+            {"name": "options", "desc": "原始选项，每行一个"},
+            {"name": "count", "desc": "选项数"},
+            {"name": "anonymous", "desc": "匿名 / 实名"},
+            {"name": "multiple", "desc": "单选 / 多选"},
+        ]},
+    ]},
+    {"type": "action.lottery", "fields": [
+        {"key": "template", "label": "消息模板", "vars": [
+            {"name": "title", "desc": "活动标题 / 抽奖结果标题"},
+            {"name": "mode", "desc": "抽奖算法（随机抽取 / 顺序轮流 / 随机数字）"},
+            {"name": "total", "desc": "参与 / 报名人数"},
+            {"name": "count", "desc": "中奖人数 / 开奖个数"},
+            {"name": "winners", "desc": "中奖名单，顿号分隔"},
+            {"name": "list", "desc": "中奖名单，每行一位"},
+            {"name": "range", "desc": "随机数字范围（即时开奖）"},
+            {"name": "error", "desc": "错误信息（即时开奖失败时）"},
+            {"name": "desc", "desc": "活动说明（发起抽奖）"},
+            {"name": "join", "desc": "参与方式说明（发起抽奖）"},
+            {"name": "draw", "desc": "开奖条件说明（发起抽奖）"},
+            {"name": "prizes", "desc": "奖项列表，每行一个奖项（发起抽奖）"},
+            {"name": "reason", "desc": "开奖原因 / 错误原因"},
+            {"name": "status", "desc": "活动状态（发起抽奖：open / drawn）"},
+        ]},
+    ]},
+    {"type": "action.chat_info", "fields": [
+        {"key": "template", "label": "消息模板", "vars": [
+            {"name": "chat_id", "desc": "群 / 频道 ID"},
+            {"name": "title", "desc": "群 / 频道名称"},
+            {"name": "type", "desc": "类型（群组 / 超级群 / 频道）"},
+            {"name": "member_count", "desc": "成员数"},
+            {"name": "description", "desc": "群 / 频道简介"},
+            {"name": "invite_link", "desc": "邀请链接"},
+            {"name": "pinned", "desc": "置顶消息"},
+            {"name": "permissions", "desc": "权限说明"},
+            {"name": "user_id", "desc": "查询的成员 ID（填写查询成员时）"},
+            {"name": "user_status", "desc": "该成员身份状态（填写查询成员时）"},
+        ]},
+    ]},
+    {"type": "action.group_settings", "fields": [
+        {"key": "admins_template", "label": "管理员列表模板", "vars": [
+            {"name": "count", "desc": "管理员人数"},
+            {"name": "list", "desc": "管理员列表，每行「• 名称（身份）」"},
+            {"name": "names", "desc": "管理员名单，顿号分隔"},
+            {"name": "chat_id", "desc": "群 / 频道 ID"},
+        ]},
+    ]},
+    {"type": "action.group_members", "fields": [
+        {"key": "template", "label": "消息模板", "vars": [
+            {"name": "total", "desc": "总人数"},
+            {"name": "roles", "desc": "身份统计"},
+            {"name": "list", "desc": "成员名单，每行一条"},
+            {"name": "chat_id", "desc": "群 / 频道 ID"},
+        ]},
+    ]},
+    {"type": "action.chat_picker", "fields": [
+        {"key": "template", "label": "消息模板", "vars": [
+            {"name": "title", "desc": "面板标题"},
+            {"name": "total", "desc": "群组 / 频道数"},
+            {"name": "list", "desc": "群组 / 频道列表，每行一个"},
+            {"name": "tip", "desc": "底部提示"},
+        ]},
+    ]},
+    {"type": "action.query_messages", "fields": [
+        {"key": "template", "label": "消息模板", "vars": [
+            {"name": "count", "desc": "命中条数"},
+            {"name": "list", "desc": "记录列表，每行一条"},
+        ]},
+    ]},
+    {"type": "action.query_logs", "fields": [
+        {"key": "template", "label": "消息模板", "vars": [
+            {"name": "count", "desc": "命中条数"},
+            {"name": "list", "desc": "日志列表，每行一条"},
+        ]},
+    ]},
+    {"type": "action.db_query", "fields": [
+        {"key": "template", "label": "消息模板", "vars": [
+            {"name": "count", "desc": "返回行数"},
+            {"name": "columns", "desc": "列名（| 分隔）"},
+            {"name": "header", "desc": "表头行"},
+            {"name": "list", "desc": "记录列表，每行一条"},
+        ]},
+    ]},
+    {"type": "action.stop_poll", "fields": [
+        {"key": "template", "label": "消息模板", "vars": [
+            {"name": "question", "desc": "投票问题"},
+            {"name": "list", "desc": "选项得票，每行一个"},
+            {"name": "options", "desc": "同 list"},
+            {"name": "count", "desc": "选项数"},
+            {"name": "total", "desc": "总投票人数"},
+        ]},
+    ]},
+    {"type": "action.quiz", "fields": [
+        {"key": "template", "label": "消息模板", "vars": [
+            {"name": "question", "desc": "测验题目"},
+            {"name": "list", "desc": "选项列表，每行一个（带序号）"},
+            {"name": "options", "desc": "原始选项，每行一个"},
+            {"name": "count", "desc": "选项数"},
+            {"name": "correct", "desc": "正确答案序号"},
+            {"name": "answer", "desc": "正确答案文本"},
+            {"name": "explanation", "desc": "答案解析"},
+        ]},
+    ]},
+    {"type": "action.invite_link", "fields": [
+        {"key": "template", "label": "消息模板", "vars": [
+            {"name": "link", "desc": "邀请链接"},
+            {"name": "action", "desc": "操作名称"},
+            {"name": "name", "desc": "链接名称"},
+            {"name": "chat_id", "desc": "群 / 频道 ID"},
+        ]},
+    ]},
+    {"type": "action.media_stats", "fields": [
+        {"key": "template", "label": "消息模板", "vars": [
+            {"name": "dir", "desc": "目录"},
+            {"name": "total", "desc": "文件总数"},
+            {"name": "size", "desc": "总大小（MB）"},
+            {"name": "photo", "desc": "图片数量"},
+            {"name": "video", "desc": "视频数量"},
+            {"name": "audio", "desc": "音频数量"},
+            {"name": "other", "desc": "其他类型数量"},
+        ]},
+    ]},
+    {"type": "action.data_stats", "fields": [
+        {"key": "template", "label": "消息模板", "vars": [
+            {"name": "users", "desc": "用户数"},
+            {"name": "messages", "desc": "消息数"},
+            {"name": "saved", "desc": "保存记录数"},
+            {"name": "logs", "desc": "日志数"},
+        ]},
+    ]},
+]
+
+
+def _bot_canvas_node_types(bot_id: str = "") -> Optional[set]:
+    """取 Bot 当前画布（全部画布）上已存在的节点类型集合；Bot 不存在时返回 None。"""
+    if not bot_id:
+        return None
+    bot = get_bot(bot_id)
+    if not bot:
+        return None
+    types: set = set()
+    try:
+        for cv in _bot_canvases(bot):
+            g = cv.get("graph") or {}
+            for n in (g.get("nodes") or []):
+                if isinstance(n, dict) and n.get("type"):
+                    types.add(str(n["type"]))
+    except Exception as e:
+        _log.warning("读取画布节点类型失败（bot=%s）：%s", bot_id, e)
+    return types
+
+
+def list_template_vars(bot_id: str = "") -> Dict[str, Any]:
+    """卡片模板占位符目录（供变量管理页展示，含卡片名 / 图标 / 模板字段 / 占位符说明）。
+
+    传入 bot_id 时只返回该 Bot 画布上确实存在的卡片；未传或 Bot 不存在时返回完整目录。
+    """
+    only = _bot_canvas_node_types(bot_id) if bot_id else None
+    cards: List[Dict[str, Any]] = []
+    for c in TEMPLATE_VAR_CARDS:
+        if only is not None and c["type"] not in only:
+            continue
+        node = NODE_MAP.get(c["type"]) or {}
+        cards.append({
+            "type": c["type"],
+            "name": str(node.get("name") or c["type"]),
+            "icon": str(node.get("icon") or "bi-braces"),
+            "fields": c.get("fields") or [],
+        })
+    return {"common": COMMON_TEMPLATE_VARS, "cards": cards,
+            "canvas_only": only is not None, "node_types": sorted(only or [])}
+
+
+def list_vars(bot_id: str = "") -> List[Dict[str, Any]]:
+    """列出 Bot 在「变量管理」中维护的全局变量（按名称排序）。"""
+    if not bot_id:
+        return []
+    try:
+        _ensure_bot_data(bot_id)
+        conn = _bot_conn(bot_id)
+        try:
+            rows = conn.execute(
+                "SELECT name, value, note, updated_at FROM tgbot_vars "
+                "WHERE bot_id=? ORDER BY name", (str(bot_id),)).fetchall()
+            return [dict(r) for r in rows]
+        finally:
+            conn.close()
+    except Exception as e:
+        _log.warning("读取 Bot 变量失败（bot=%s）：%s", bot_id, e)
+        return []
+
+
+def get_bot_vars(bot_id: str = "") -> Dict[str, str]:
+    """取 Bot 全局变量字典（注入运行时 {{vars.名称}}）。"""
+    return {str(r.get("name") or ""): str(r.get("value") or "")
+            for r in list_vars(bot_id) if r.get("name")}
+
+
+def save_bot_var(bot_id: str, name: str, value: Any = "", note: str = "") -> Dict[str, Any]:
+    """新增 / 更新 Bot 全局变量。"""
+    if not bot_id:
+        return {"ok": False, "error": "缺少 Bot ID"}
+    name = str(name or "").strip()
+    if not name:
+        return {"ok": False, "error": "请填写变量名"}
+    if len(name) > 60:
+        return {"ok": False, "error": "变量名最长 60 个字符"}
+    if not _VAR_NAME_RE.match(name) or ".." in name:
+        return {"ok": False, "error": "变量名仅支持字母、数字、下划线和点，且需以字母/数字/下划线开头"}
+    val = str(value if value is not None else "")
+    if len(val) > 20000:
+        return {"ok": False, "error": "变量值最长 20000 个字符"}
+    note = str(note or "").strip()[:200]
+    try:
+        _ensure_bot_data(bot_id)
+        with _bot_tx(bot_id) as conn:
+            conn.execute(
+                """INSERT INTO tgbot_vars (bot_id, name, value, note, updated_at)
+                   VALUES (?,?,?,?,?)
+                   ON CONFLICT(bot_id, name) DO UPDATE SET
+                     value=excluded.value, note=excluded.note, updated_at=excluded.updated_at""",
+                (str(bot_id), name, val, note, time.time()))
+        return {"ok": True, "name": name}
+    except Exception as e:
+        _log.warning("保存 Bot 变量失败（bot=%s）：%s", bot_id, e)
+        return {"ok": False, "error": "保存变量失败，请稍后重试"}
+
+
+def delete_bot_var(bot_id: str, name: str) -> bool:
+    """删除 Bot 全局变量。"""
+    if not bot_id or not name:
+        return False
+    try:
+        _ensure_bot_data(bot_id)
+        with _bot_tx(bot_id) as conn:
+            conn.execute("DELETE FROM tgbot_vars WHERE bot_id=? AND name=?",
+                         (str(bot_id), str(name)))
+        return True
+    except Exception as e:
+        _log.warning("删除 Bot 变量失败（bot=%s）：%s", bot_id, e)
+        return False
+
+
+# ---------------- 变量管理：占位符真实内容预览 ----------------
+# 点击变量管理里的 {{占位符}} 时，按当前 Bot 的真实配置 / 本地数据 / 群信息
+# 解析该字段此刻的真实内容；拿不到时返回 available=False，前端显示「暂未获取」。
+_PV_MARK_OPEN = "@@TGBPV@@"
+_PV_MARK_CLOSE = "@@/TGBPV@@"
+_PV_CACHE: Dict[str, Any] = {}
+_PV_CACHE_LOCK = threading.Lock()
+_PV_CACHE_TTL = 20.0
+
+
+def _pv_cache_get(key: str) -> Optional[Any]:
+    with _PV_CACHE_LOCK:
+        ent = _PV_CACHE.get(key)
+    if not ent or (time.time() - float(ent.get("at") or 0)) > _PV_CACHE_TTL:
+        return None
+    return ent.get("v")
+
+
+def _pv_cache_set(key: str, val: Any) -> None:
+    with _PV_CACHE_LOCK:
+        if len(_PV_CACHE) > 300:
+            # 简单清理过期项，避免长时间运行后无限增长
+            now = time.time()
+            for k in [k for k, e in _PV_CACHE.items()
+                      if now - float((e or {}).get("at") or 0) > _PV_CACHE_TTL]:
+                _PV_CACHE.pop(k, None)
+        _PV_CACHE[key] = {"at": time.time(), "v": val}
+
+
+def _pv_result(name: str, value: str = "", available: bool = False,
+               hint: str = "") -> Dict[str, Any]:
+    return {"ok": True, "name": name, "value": str(value or ""),
+            "available": bool(available), "hint": str(hint or "")}
+
+
+def _pv_unavailable(name: str, hint: str) -> Dict[str, Any]:
+    return _pv_result(name, "", False, hint or "暂未获取")
+
+
+def _pv_base_event(bot_id: str) -> Dict[str, str]:
+    """取最近一条真实消息，作为预览上下文（没有记录时返回空值）。"""
+    ev = {"chat_id": "", "chat_type": "private", "user_id": "", "first_name": "",
+          "username": "", "text": "", "message_id": "", "media_type": "",
+          "file_id": "", "file_name": "", "caption": "", "command": "", "args": "",
+          "_has_msg": ""}
+    msgs: List[Dict[str, Any]] = []
+    try:
+        msgs = list_messages(bot_id, limit=30)
+    except Exception:
+        msgs = []
+    pick = next((m for m in msgs if str(m.get("direction") or "") == "in"), None)
+    if pick is None and msgs:
+        pick = msgs[0]
+    if not pick:
+        return ev
+    ev["_has_msg"] = "1"
+    ev["chat_id"] = str(pick.get("chat_id") or "")
+    ev["chat_type"] = str(pick.get("chat_type") or "private")
+    ev["user_id"] = str(pick.get("user_id") or "")
+    ev["first_name"] = str(pick.get("user_name") or "")
+    ev["username"] = str(pick.get("username") or "")
+    ev["text"] = str(pick.get("text") or "")
+    ev["message_id"] = str(pick.get("message_id") or "")
+    ev["media_type"] = str(pick.get("media_type") or "")
+    ev["file_id"] = str(pick.get("file_id") or "")
+    ev["file_name"] = str(pick.get("file_name") or "")
+    if ev["text"].startswith("/"):
+        _parts = ev["text"].split(None, 1)
+        ev["command"] = _parts[0].split("@")[0]
+        ev["args"] = _parts[1] if len(_parts) > 1 else ""
+    return ev
+
+
+def _pv_find_node(bot: Dict[str, Any], card_type: str) -> Optional[Dict[str, Any]]:
+    """在 Bot 的各画布里找第一张该类型的卡片（取真实参数用于预览）。"""
+    graphs: List[Dict[str, Any]] = []
+    for cv in (bot.get("canvases") or []):
+        g = cv.get("graph") if isinstance(cv, dict) else None
+        if isinstance(g, dict):
+            graphs.append(g)
+    if isinstance(bot.get("graph"), dict):
+        graphs.append(bot.get("graph"))
+    for g in graphs:
+        for n in (g.get("nodes") or []):
+            if isinstance(n, dict) and n.get("type") == card_type:
+                return n
+    return None
+
+
+def _pv_common_var(bot: Dict[str, Any], var_name: str,
+                   base_ev: Dict[str, str]) -> Dict[str, Any]:
+    bid = str(bot.get("id") or "")
+    gv = get_bot_vars(bid)
+    if var_name in ("vars.名称", "vars.*"):
+        if not gv:
+            return _pv_unavailable(var_name, "变量管理中尚未添加自定义变量")
+        val = "\n".join("%s = %s" % (k, gv[k]) for k in sorted(gv))
+        return _pv_result(var_name, val, True,
+                          "变量管理中的自定义变量（共 %d 个）" % len(gv))
+    if var_name.startswith("vars."):
+        k = var_name[5:]
+        if k in gv:
+            return _pv_result(var_name, gv[k], True, "变量管理中的自定义变量")
+        return _pv_unavailable(var_name, "变量管理中未定义该变量")
+    if var_name == "bot_name":
+        nm = str(bot.get("name") or "")
+        return _pv_result(var_name, nm, bool(nm), "当前 Bot 名称") if nm \
+            else _pv_unavailable(var_name, "未获取到 Bot 名称")
+    hint_map = {
+        "text": "最近一条收到的消息内容", "first_name": "最近一条消息的发送者昵称",
+        "username": "最近一条消息的发送者用户名", "user_id": "最近一条消息的发送者 ID",
+        "chat_id": "最近一条消息所在会话 ID", "message_id": "最近一条消息的 ID",
+        "media_type": "最近一条消息的媒体类型", "file_id": "最近一条消息的媒体 file_id",
+        "file_name": "最近一条消息的媒体文件名", "caption": "最近一条消息的媒体说明",
+        "command": "最近一条命令消息的命令", "args": "最近一条命令消息的参数",
+    }
+    if var_name in hint_map:
+        val = str(base_ev.get(var_name) or "")
+        if val and base_ev.get("_has_msg"):
+            return _pv_result(var_name, val, True, hint_map[var_name])
+        return _pv_unavailable(var_name, "暂无可用消息记录（收到一次消息后即可显示）")
+    return _pv_unavailable(var_name, "该变量在消息触发时才产生")
+
+
+def _pv_marker_text(bot: Dict[str, Any], node: Dict[str, Any], field_key: str,
+                    var_name: str, base_ev: Dict[str, str], callback: str = "") -> str:
+    """把模板字段替换成标记模板，单卡片 dry_run 一次，用真实引擎计算占位符的值。"""
+    p = dict(node.get("params") or {})
+    for suf in ("_html", "_md", "_md2"):
+        p.pop(field_key + suf, None)
+    p[field_key] = _PV_MARK_OPEN + "{{" + var_name + "}}" + _PV_MARK_CLOSE
+    if field_key == "admins_template":
+        p["action"] = "管理员列表"
+    node2 = dict(node)
+    node2["params"] = p
+    nid = str(node2.get("id") or "pv")
+    trig = {"id": "__tgbpv_t", "x": 0, "y": 0, "label": "pv",
+            "type": "trigger.callback" if callback else "trigger.command",
+            "params": {"callback": ""} if callback else {"command": "/__tgbpv__"}}
+    graph = {"nodes": [trig, node2], "edges": [{"from": "__tgbpv_t", "to": nid}]}
+    b2 = dict(bot)
+    b2["graph"] = graph
+    b2["canvases"] = [{"name": "预览", "graph": graph}]
+    b2.pop("_canvases", None)
+    ev = {"chat_type": base_ev.get("chat_type") or "private",
+          "chat_id": base_ev.get("chat_id") or "",
+          "user_id": base_ev.get("user_id") or "",
+          "first_name": base_ev.get("first_name") or "",
+          "username": base_ev.get("username") or "",
+          "message_id": base_ev.get("message_id") or "",
+          "media_type": base_ev.get("media_type") or "",
+          "file_id": base_ev.get("file_id") or "",
+          "file_name": base_ev.get("file_name") or "",
+          "caption": base_ev.get("caption") or "",
+          "source": "sim"}
+    if callback:
+        ev.update({"type": "callback", "callback": callback, "text": "",
+                   "command": "", "args": ""})
+    else:
+        ev.update({"type": "command", "command": "/__tgbpv__", "text": "/__tgbpv__"})
+    try:
+        res = _run_single_graph(b2, ev, dry_run=True)
+    except Exception as e:
+        _log.warning("模板变量预览推演失败（%s/%s）：%s", bot.get("id"), node.get("type"), e)
+        return ""
+    return "\n".join(str(x) for x in (res.get("replies") or []))
+
+
+def _pv_extract(raw: str, var_name: str) -> str:
+    if not raw:
+        return ""
+    m = re.search(re.escape(_PV_MARK_OPEN) + r"(.*?)" + re.escape(_PV_MARK_CLOSE), raw, re.S)
+    if m:
+        val = m.group(1)
+    else:
+        m2 = re.search(re.escape(_PV_MARK_OPEN) + r"(.*)$", raw, re.S)
+        if not m2:
+            return ""
+        val = m2.group(1)
+    val = val.strip("\n")
+    if not val.strip() or val.strip() == "{{%s}}" % var_name:
+        return ""
+    return val
+
+
+def _pv_chat_info(bot: Dict[str, Any], node: Dict[str, Any], var_name: str,
+                  base_ev: Dict[str, str], rctx: Dict[str, Any]) -> Dict[str, Any]:
+    bid = str(bot.get("id") or "")
+    p = node.get("params") or {}
+    chat = render_vars(str(p.get("chat_id") or ""), rctx).strip() or str(base_ev.get("chat_id") or "")
+    uid = render_vars(str(p.get("user_id") or ""), rctx).strip()
+    if var_name == "chat_id":
+        return _pv_result(var_name, chat, bool(chat), "卡片配置 / 最近会话的群 ID") if chat \
+            else _pv_unavailable(var_name, "尚未配置群 / 频道 ID，且暂无会话记录")
+    if var_name == "user_id":
+        return _pv_result(var_name, uid, bool(uid), "卡片「查询成员 ID」字段") if uid \
+            else _pv_unavailable(var_name, "卡片未配置「查询成员 ID」")
+    if var_name == "user_status":
+        if not uid:
+            return _pv_unavailable(var_name, "卡片未配置「查询成员 ID」")
+        if not chat:
+            return _pv_unavailable(var_name, "缺少群 / 频道 ID")
+        token = secret.decrypt(str(bot.get("token") or ""))
+        if not token:
+            return _pv_unavailable(var_name, "尚未配置 Bot Token")
+        ck = "ci_member:%s:%s:%s" % (bid, chat, uid)
+        cached = _pv_cache_get(ck)
+        if cached is None:
+            chat_v: Any = int(chat) if chat.lstrip("-").isdigit() else chat
+            uid_v: Any = int(uid) if uid.lstrip("-").isdigit() else uid
+            try:
+                r = call_api(token, "getChatMember",
+                             {"chat_id": chat_v, "user_id": uid_v},
+                             str(bot.get("api_base") or "https://api.telegram.org"),
+                             str(bot.get("proxy") or ""), timeout=6)
+            except Exception as e:
+                r = {"ok": False, "error": str(e)}
+            if r.get("ok"):
+                cached = {"status": str((r.get("result") or {}).get("status") or ""),
+                          "error": ""}
+            else:
+                cached = {"status": "", "error": str(r.get("error") or "查询失败")}
+            _pv_cache_set(ck, cached)
+        st = str((cached or {}).get("status") or "")
+        if st:
+            return _pv_result(var_name, st, True, "实时读取 Telegram 群成员身份")
+        return _pv_unavailable(var_name, "未能获取成员身份：%s" % (
+            (cached or {}).get("error") or "未知原因"))
+    if var_name not in ("title", "type", "member_count", "description", "invite_link",
+                        "pinned", "permissions"):
+        return _pv_unavailable(var_name, "未知的占位符")
+    if not chat:
+        return _pv_unavailable(var_name, "尚未配置群 / 频道 ID，且暂无会话记录")
+    ck = "ci:%s:%s" % (bid, chat)
+    cached = _pv_cache_get(ck)
+    if cached is None:
+        token = secret.decrypt(str(bot.get("token") or ""))
+        info: Dict[str, Any] = {}
+        cnt: Any = None
+        err = ""
+        if token:
+            chat_v = int(chat) if chat.lstrip("-").isdigit() else chat
+            api_base = str(bot.get("api_base") or "https://api.telegram.org")
+            proxy = str(bot.get("proxy") or "")
+            try:
+                r = call_api(token, "getChat", {"chat_id": chat_v},
+                             api_base, proxy, timeout=6)
+                if r.get("ok"):
+                    info = r.get("result") if isinstance(r.get("result"), dict) else {}
+                else:
+                    err = str(r.get("error") or "查询群信息失败")
+                r2 = call_api(token, "getChatMemberCount", {"chat_id": chat_v},
+                              api_base, proxy, timeout=6)
+                if r2.get("ok"):
+                    cnt = r2.get("result")
+            except Exception as e:
+                err = str(e)
+        else:
+            err = "尚未配置 Bot Token"
+        cached = {"info": info, "cnt": cnt, "err": err}
+        _pv_cache_set(ck, cached)
+    info = (cached or {}).get("info") or {}
+    vals: Dict[str, str] = {}
+    if info or (cached or {}).get("cnt") is not None:
+        vals = _chat_info_vals(chat, info, (cached or {}).get("cnt"))
+    else:
+        # API 获取失败：回退本地已记录的群标题 / 类型
+        try:
+            for row in list_bot_chats(bid):
+                if str(row.get("chat_id") or "") == str(chat):
+                    tmap = {"group": "群组", "supergroup": "超级群", "channel": "频道"}
+                    vals = {"title": str(row.get("title") or chat),
+                            "type": tmap.get(str(row.get("chat_type") or ""), "会话")}
+                    break
+        except Exception:
+            vals = {}
+    val = str(vals.get(var_name) or "")
+    if val and vals:
+        hint = "实时读取 Telegram 群信息" if (info or (cached or {}).get("cnt") is not None) \
+            else "读取本地记录的群信息（实时查询失败：%s）" % ((cached or {}).get("err") or "未知原因")
+        return _pv_result(var_name, val, True, hint)
+    return _pv_unavailable(var_name, "暂未获取到群信息%s" % (
+        ("：" + (cached or {}).get("err")) if (cached or {}).get("err") else "（请确认机器人已加入该群）"))
+
+
+def _pv_group_members(bot: Dict[str, Any], node: Dict[str, Any], var_name: str,
+                      base_ev: Dict[str, str], rctx: Dict[str, Any]) -> Dict[str, Any]:
+    bid = str(bot.get("id") or "")
+    p = node.get("params") or {}
+    chat = render_vars(str(p.get("chat_id") or ""), rctx).strip() or str(base_ev.get("chat_id") or "")
+    if not chat:
+        return _pv_unavailable(var_name, "尚未配置群 / 频道 ID，且暂无会话记录")
+    if var_name == "chat_id":
+        return _pv_result(var_name, chat, True, "卡片配置 / 最近会话的群 ID")
+    q_mem = render_vars(str(p.get("q") or ""), rctx).strip()
+    role_lbl = str(p.get("role") or "全部").strip()
+    role_map = {"群主": "owner", "管理员": "admin", "机器人": "bot", "普通用户": "member"}
+    role_key = role_map.get(role_lbl, "")
+    try:
+        lim = max(1, min(int(float(p.get("limit") or 50)), 200))
+    except (TypeError, ValueError):
+        lim = 50
+    try:
+        res = group_members_query(bid, chat, q_mem, role_key, lim, 0)
+    except Exception as e:
+        return _pv_unavailable(var_name, "读取群成员失败：%s" % str(e)[:80])
+    rc = res.get("role_counts") or {}
+    roles = "群主 %d / 管理员 %d / 机器人 %d / 普通用户 %d" % (
+        int(rc.get("owner") or 0), int(rc.get("admin") or 0),
+        int(rc.get("bot") or 0), int(rc.get("member") or 0))
+    labels = {"owner": "群主", "admin": "管理员", "bot": "机器人", "member": "普通用户"}
+    items = res.get("items") or []
+    lines: List[str] = []
+    for x in items:
+        nm = str(x.get("first_name") or "") or (
+            ("@" + str(x.get("username") or "")) if x.get("username")
+            else ("用户 " + str(x.get("user_id") or "")))
+        role_l = labels.get(str(x.get("role") or "member"), "普通用户")
+        last_t = float(x.get("last_time") or 0)
+        tm_s = time.strftime("%Y-%m-%d %H:%M", time.localtime(last_t)) if last_t > 0 else "暂无发言"
+        lines.append("• %s [%s]%s · ID %s · 发言 %d 条 · %s" % (
+            nm, role_l,
+            ((" @" + str(x.get("username") or "")) if x.get("username") else ""),
+            str(x.get("user_id") or ""), int(x.get("messages") or 0), tm_s))
+    if not items:
+        lines.append("（没有符合条件的已知成员）")
+    if res.get("admins_known") is False:
+        lines.append("⚠ 暂时无法读取群管理员表，群主与管理员可能显示为普通用户")
+    vals = {"total": str(int(res.get("total") or 0)), "roles": roles,
+            "list": "\n".join(lines), "chat_id": chat}
+    val = str(vals.get(var_name) or "")
+    if val:
+        return _pv_result(var_name, val, True, "读取本地群成员记录（共 %d 人）" % int(res.get("total") or 0))
+    return _pv_unavailable(var_name, "未知的占位符")
+
+
+def _pv_group_admins(bot: Dict[str, Any], node: Dict[str, Any], var_name: str,
+                     base_ev: Dict[str, str], rctx: Dict[str, Any]) -> Dict[str, Any]:
+    bid = str(bot.get("id") or "")
+    p = node.get("params") or {}
+    chat = render_vars(str(p.get("chat_id") or ""), rctx).strip() or str(base_ev.get("chat_id") or "")
+    if not chat:
+        return _pv_unavailable(var_name, "尚未配置群 / 频道 ID，且暂无会话记录")
+    if var_name == "chat_id":
+        return _pv_result(var_name, chat, True, "卡片配置 / 最近会话的群 ID")
+    if var_name not in ("count", "list", "names"):
+        return _pv_unavailable(var_name, "未知的占位符")
+    try:
+        admins = _group_admins_cached(bid, chat)
+    except Exception as e:
+        admins = {}
+        _log.warning("预览管理员列表失败：%s", e)
+    if not admins:
+        return _pv_unavailable(var_name, "暂未获取到管理员列表（机器人需在群内且为管理员）")
+    lines: List[str] = []
+    names: List[str] = []
+    for _uid, ad in admins.items():
+        nm = str(ad.get("name") or ad.get("username") or _uid or "")
+        role = "群主" if ad.get("role") == "owner" else (
+            "管理员" + (" · " + str(ad.get("title")) if ad.get("title") else ""))
+        lines.append("• %s（%s）" % (nm, role))
+        names.append(nm)
+    vals = {"count": str(len(admins)), "list": "\n".join(lines),
+            "names": "、".join(names)}
+    val = str(vals.get(var_name) or "")
+    return _pv_result(var_name, val, bool(val), "读取群管理员列表（%d 人）" % len(admins)) \
+        if val else _pv_unavailable(var_name, "暂未获取到管理员列表")
+
+
+def _pv_lottery(bot: Dict[str, Any], node: Dict[str, Any], var_name: str,
+                base_ev: Dict[str, str], rctx: Dict[str, Any]) -> Dict[str, Any]:
+    bid = str(bot.get("id") or "")
+    p = node.get("params") or {}
+    flow = str(p.get("flow") or "即时开奖")
+    if flow != "发起抽奖":
+        try:
+            lres = _lottery_run(p, rctx, 0)
+        except Exception as e:
+            return _pv_unavailable(var_name, "抽奖参数推演失败：%s" % str(e)[:80])
+        wins = lres.get("winners") or []
+        vals = {
+            "title": str(lres.get("title") or ""), "mode": str(lres.get("mode") or ""),
+            "total": str(lres.get("total", 0)), "count": str(len(wins)),
+            "winners": "、".join(str(w) for w in wins),
+            "list": "\n".join("• " + str(w) for w in wins),
+            "range": "%s-%s" % (lres.get("lo", ""), lres.get("hi", "")),
+            "error": str(lres.get("error") or ""),
+            "reason": str(lres.get("error") or ""),
+        }
+        if var_name in ("desc", "join", "draw", "prizes", "status"):
+            return _pv_unavailable(var_name, "仅「发起抽奖」模式可用")
+        val = str(vals.get(var_name) or "")
+        if val:
+            return _pv_result(var_name, val, True, "按当前卡片配置的即时开奖结果（随机抽取每次刷新）")
+        why = {"winners": "当前没有中奖名单", "list": "当前没有中奖名单",
+               "error": "本次开奖没有错误"}.get(var_name, "暂未获取")
+        return _pv_unavailable(var_name, why)
+    # 发起抽奖：优先读当前进行中 / 已开奖的活动会话，无会话则按卡片当前配置预览
+    try:
+        cfg = _lot_campaign_params(p, rctx)
+    except Exception as e:
+        return _pv_unavailable(var_name, "抽奖参数解析失败：%s" % str(e)[:80])
+    state: Dict[str, Any] = {"participants": [], "msg_counts": {}}
+    status = "open"
+    reason = ""
+    nid = str(node.get("id") or "")
+    k = _lottery_session_key(nid, str(rctx.get("chat_id") or ""), cfg.get("tag") or "0")
+    try:
+        row = _lot_session_get(bid, k)
+    except Exception:
+        row = None
+    hint = "按当前卡片配置预览（尚未发起抽奖）"
+    if row:
+        try:
+            stored_state = json.loads(str(row.get("state") or "{}"))
+            if isinstance(stored_state, dict):
+                state = stored_state
+        except Exception:
+            pass
+        try:
+            stored_cfg = json.loads(str(row.get("params") or "{}"))
+            if isinstance(stored_cfg, dict) and stored_cfg:
+                cfg = dict(cfg, **stored_cfg)
+        except Exception:
+            pass
+        status = str(row.get("status") or "open")
+        hint = "读取当前抽奖活动数据（%s）" % ("已开奖" if status == "drawn" else "进行中")
+    elif cfg.get("join_mode") == "按名单参与":
+        for nm, wt in _lottery_entries(cfg.get("participants") or "",
+                                       cfg.get("mode") == "权重抽取"):
+            state["participants"].append({"id": "", "name": nm, "w": wt, "n": 1})
+    jm = cfg.get("join_mode") or "点击按钮参与"
+    if jm == "点击按钮参与":
+        join_txt = "点击下方「" + str(cfg.get("join_btn", "🎉 我要参与")) + "」报名"
+    elif jm == "发送关键词参与":
+        join_txt = "发送「" + str(cfg.get("keyword", "我要抽奖")) + "」报名"
+    elif jm == "按钮+关键词":
+        join_txt = "点「" + str(cfg.get("join_btn", "🎉 我要参与")) + "」或发送「" + \
+                   str(cfg.get("keyword", "我要抽奖")) + "」报名"
+    elif jm == "群消息计数参与":
+        join_txt = "在本群发言满 " + str(cfg.get("min_messages", 10)) + " 条自动获得参与资格"
+    else:
+        join_txt = "按预设名单参与"
+    dt = cfg.get("draw_trigger") or "满足人数开奖"
+    if dt == "指定时间开奖":
+        draw_txt = _lottery_fmt_time(cfg.get("draw_at")) or str(cfg.get("draw_time") or "指定时间")
+        draw_txt += " 自动开奖"
+    elif dt == "满足人数开奖":
+        draw_txt = "满 " + str(cfg.get("target_count", 10)) + " 人自动开奖"
+    elif dt == "时间或人数先到":
+        draw_txt = "满 " + str(cfg.get("target_count", 10)) + " 人或 " + (
+            _lottery_fmt_time(cfg.get("draw_at")) or str(cfg.get("draw_time") or "指定时间")) + " 先到即开奖"
+    else:
+        draw_txt = "由管理员手动开奖（「" + str(cfg.get("draw_btn", "🏁 立即开奖")) + "」）"
+    prize_lines: List[str] = []
+    for pz in (cfg.get("prizes") or []):
+        if not isinstance(pz, dict):
+            continue
+        try:
+            pq = max(1, int(pz.get("qty") or 1))
+        except (TypeError, ValueError):
+            pq = 1
+        pval = str(pz.get("value") or "").strip()
+        prize_lines.append("🏅 " + str(pz.get("name") or "奖品") + " ×" + str(pq) +
+                           (("（价值 " + pval + "）") if pval else ""))
+    winners = (state.get("winners") or []) if status == "drawn" else []
+    vals = {
+        "title": str(cfg.get("title") or "🎉 抽奖活动"),
+        "desc": str(cfg.get("desc") or ""),
+        "mode": str(cfg.get("mode") or "随机抽取"),
+        "total": str(len(state.get("participants") or [])),
+        "count": str(cfg.get("count", 1)),
+        "winners": "、".join(str(w) for w in winners),
+        "list": "\n".join("• " + str(w) for w in winners),
+        "prizes": "\n".join(prize_lines),
+        "join": join_txt, "draw": draw_txt, "reason": str(reason or ""),
+        "status": status, "range": str(cfg.get("range") or "1-100"),
+        "error": "",
+    }
+    if var_name == "error":
+        return _pv_unavailable(var_name, "仅即时开奖失败时才有值")
+    val = str(vals.get(var_name) or "")
+    if val:
+        return _pv_result(var_name, val, True, hint)
+    why = {"winners": "尚未开奖（暂无中奖名单）", "list": "尚未开奖（暂无中奖名单）",
+           "desc": "卡片未填写活动说明"}.get(var_name, "暂未获取")
+    return _pv_unavailable(var_name, why)
+
+
+def preview_template_var(bot_id: str, card_type: str = "", var_name: str = "",
+                         field_key: str = "") -> Dict[str, Any]:
+    """变量管理中点击占位符：返回该字段此刻的真实内容；无内容返回 available=False。"""
+    bot_id = str(bot_id or "").strip()
+    card_type = str(card_type or "").strip()
+    var_name = str(var_name or "").strip()
+    field_key = str(field_key or "").strip()
+    if not bot_id:
+        return {"ok": False, "error": "缺少 Bot ID"}
+    if not var_name:
+        return {"ok": False, "error": "缺少变量名"}
+    bot = get_bot(bot_id, include_token=True)
+    if not bot:
+        return {"ok": False, "error": "Bot 不存在或已删除"}
+    base_ev = _pv_base_event(bot_id)
+    rctx: Dict[str, Any] = dict(base_ev)
+    rctx["vars"] = dict(get_bot_vars(bot_id))
+    rctx["bot_id"] = bot_id
+    rctx["bot_name"] = str(bot.get("name") or "")
+    # 通用变量 / 自定义变量
+    if card_type in ("", "__common") or var_name in ("vars.名称", "vars.*") \
+            or var_name.startswith("vars."):
+        return _pv_common_var(bot, var_name, base_ev)
+    card = next((c for c in TEMPLATE_VAR_CARDS if c["type"] == card_type), None)
+    if not card:
+        return _pv_unavailable(var_name, "未知的卡片类型")
+    fdef = None
+    for f in card.get("fields") or []:
+        if f.get("key") == field_key:
+            fdef = f
+            break
+    if fdef is None:
+        for f in card.get("fields") or []:
+            if any(v.get("name") == var_name for v in (f.get("vars") or [])):
+                fdef = f
+                break
+    if fdef is None:
+        return _pv_unavailable(var_name, "该卡片没有这个占位符")
+    node = _pv_find_node(bot, card_type)
+    card_name = str((NODE_MAP.get(card_type) or {}).get("name") or card_type)
+    if not node:
+        return _pv_unavailable(var_name, "当前 Bot 画布中没有「%s」卡片，请先添加并配置" % card_name)
+    if card_type == "action.save_db":
+        if var_name == "text":
+            val = str(base_ev.get("text") or "")
+            return _pv_result(var_name, val, bool(val), "最近一条收到的消息内容") if val \
+                else _pv_unavailable(var_name, "暂无消息记录（收到一次消息后即可显示）")
+        if var_name == "first_name":
+            val = str(base_ev.get("first_name") or "")
+            return _pv_result(var_name, val, bool(val), "最近一条消息的发送者昵称") if val \
+                else _pv_unavailable(var_name, "暂无消息记录（收到一次消息后即可显示）")
+        return _pv_unavailable(var_name, "未知的占位符")
+    if card_type == "action.chat_info":
+        return _pv_chat_info(bot, node, var_name, base_ev, rctx)
+    if card_type == "action.group_members":
+        return _pv_group_members(bot, node, var_name, base_ev, rctx)
+    if card_type == "action.group_settings" and fdef.get("key") == "admins_template":
+        return _pv_group_admins(bot, node, var_name, base_ev, rctx)
+    if card_type == "action.lottery":
+        return _pv_lottery(bot, node, var_name, base_ev, rctx)
+    callback = ""
+    if card_type == "action.user_manage" and fdef.get("key") == "tpl_list":
+        callback = "uman:%s:list:0" % str(node.get("id") or "")
+    raw = _pv_marker_text(bot, node, str(fdef.get("key") or "template"),
+                          var_name, base_ev, callback=callback)
+    val = _pv_extract(raw, var_name)
+    if not val:
+        return _pv_unavailable(var_name, "暂未获取到该字段内容（可能尚未配置或本次触发生成）")
+    if card_type == "action.invite_link" and "+EXAMPLE" in val:
+        return _pv_unavailable(var_name, "邀请链接需实际执行卡片创建后才有值")
+    hint = "按当前卡片真实配置 / 本地数据计算"
+    if card_type == "action.user_manage":
+        hint = "读取 Bot 本地用户数据（%s）" % (
+            "列表首屏" if fdef.get("key") == "tpl_list" else "统计页")
+    return _pv_result(var_name, val, True, hint)
+
+
 def _parse_kv(raw: Any) -> Dict[str, str]:
     """解析「字段名=值」多行文本或 JSON 对象，用于附加字段 / 数据库字段映射。"""
     s = str(raw or "").strip()
@@ -6852,6 +7862,8 @@ def _media_nav_run(node: Dict[str, Any], event: Dict[str, Any], ctx: Dict[str, A
     title = render_vars(p.get("title", ""), ctx) or "🎬 媒体导航"
     kind = p.get("send_kind") or "发送视频"
     caption_tpl = str(p.get("caption") or "")
+    tpl_nv, pm_nv = _tpl_by_mode(p, "template")
+    use_tpl_nv = bool(tpl_nv.strip())
     cb = str(event.get("callback") or "")
     rest = cb[len(prefix):] if cb.startswith(prefix) else ""
 
@@ -6926,17 +7938,38 @@ def _media_nav_run(node: Dict[str, Any], event: Dict[str, Any], ctx: Dict[str, A
             rows.append(row)
         return {"inline_keyboard": rows}
 
+    def nav_vals(items: List[Tuple[str, str, int]], page: int, cname: str, view: str) -> Dict[str, str]:
+        total_pages = _tg_pages(len(items), per_page)
+        chunk = items[page * per_page:(page + 1) * per_page]
+        item_lines = ["• %s（%s）" % (nm2, _fmt_size(sz2)) for nm2, _fp2, sz2 in chunk]
+        return {"title": title, "mode": mode, "view": view, "category": cname or "",
+                "total": str(len(items)), "count": str(len(chunk)),
+                "page": str(page + 1), "pages": str(total_pages),
+                "list": "\n".join(item_lines),
+                "names": "、".join(nm2 for nm2, _fp2, _sz2 in chunk)}
+
     if rest == "" or rest == "root":
         # 入口：显示分类（无分类 / 单分类时直接进列表）
         if len(cats) <= 1:
             cname, items = cats[0] if cats else ("", [])
             text = title + "\n共 %d 个文件" % len(items)
+            if use_tpl_nv:
+                text = render_vars(_chat_info_apply_tpl(tpl_nv, nav_vals(items, 0, cname, "文件列表")), ctx)
             step["detail"] = "媒体导航（%s）：%d 个文件" % (mode, len(items))
-            add_reply(text, markup=items_kb(cname, items, 0), send=True)
+            add_reply(text, markup=items_kb(cname, items, 0), send=True,
+                      parse_mode=pm_nv if use_tpl_nv else "")
             return
         text = title + "\n选择分类浏览（共 %d 个分类）" % len(cats)
+        if use_tpl_nv:
+            text = render_vars(_chat_info_apply_tpl(tpl_nv, {
+                "title": title, "mode": mode, "view": "分类总览", "category": "",
+                "total": str(len(cats)), "count": str(len(cats)), "page": "1", "pages": "1",
+                "list": "\n".join("• %s（%d）" % (c2, len(it2)) for c2, it2 in cats),
+                "names": "、".join(c2 for c2, _it2 in cats),
+            }), ctx)
         step["detail"] = "媒体导航：%d 个分类" % len(cats)
-        add_reply(text, markup=cats_kb(), send=True)
+        add_reply(text, markup=cats_kb(), send=True,
+                  parse_mode=pm_nv if use_tpl_nv else "")
         return
     if rest == "noop":
         step["detail"] = "页码提示（无操作）"
@@ -6957,8 +7990,11 @@ def _media_nav_run(node: Dict[str, Any], event: Dict[str, Any], ctx: Dict[str, A
         total_pages = _tg_pages(len(items), per_page)
         page = min(page, total_pages - 1)
         text = "%s · %s\n共 %d 个文件 · 第 %d/%d 页" % (title, cname or "全部", len(items), page + 1, total_pages)
+        if use_tpl_nv:
+            text = render_vars(_chat_info_apply_tpl(tpl_nv, nav_vals(items, page, cname or "全部", "文件列表")), ctx)
         step["detail"] = "媒体导航「%s」第 %d/%d 页" % (cname or "全部", page + 1, total_pages)
-        add_reply(text, markup=items_kb(cname, items, page), send=True)
+        add_reply(text, markup=items_kb(cname, items, page), send=True,
+                  parse_mode=pm_nv if use_tpl_nv else "")
         return
     if rest.startswith("s:"):
         fh = rest[2:]
@@ -7031,8 +8067,9 @@ def _video_manage_run(node: Dict[str, Any], event: Dict[str, Any], ctx: Dict[str
     def list_page(page: int) -> None:
         total_pages = _tg_pages(len(files), per_page)
         page = max(0, min(page, total_pages - 1))
+        chunk = files[page * per_page:(page + 1) * per_page]
         rows = []
-        for name, fp, size in files[page * per_page:(page + 1) * per_page]:
+        for name, fp, size in chunk:
             row = [_tg_btn("▶ " + name[:36], prefix + "s:" + _fhash(fp))]
             if admins:
                 row.append(_tg_btn("🗑", prefix + "d:" + _fhash(fp)))
@@ -7046,11 +8083,21 @@ def _video_manage_run(node: Dict[str, Any], event: Dict[str, Any], ctx: Dict[str
                 nav.append(_tg_btn("下一页 ▶", prefix + "p:%d" % (page + 1)))
         if nav:
             rows.append(nav)
+        admin_note = ("管理员：" + user_id) if admins and is_admin else ""
         text = "%s\n共 %d 个视频 · 第 %d/%d 页%s" % (
             title, len(files), page + 1, total_pages,
-            ("\n管理员：" + user_id) if admins and is_admin else "")
+            ("\n" + admin_note) if admin_note else "")
+        tpl_vm, pm_vm = _tpl_by_mode(p, "template")
+        if tpl_vm.strip():
+            text = render_vars(_chat_info_apply_tpl(tpl_vm, {
+                "title": title, "total": str(len(files)), "count": str(len(chunk)),
+                "page": str(page + 1), "pages": str(total_pages), "admin": admin_note,
+                "list": "\n".join("• %s（%s）" % (nm2, _fmt_size(sz2)) for nm2, _f2, sz2 in chunk),
+                "names": "、".join(nm2 for nm2, _f2, _s2 in chunk),
+            }), ctx)
         step["detail"] = "视频列表第 %d/%d 页（共 %d 个）" % (page + 1, total_pages, len(files))
-        add_reply(text, markup={"inline_keyboard": rows}, send=True)
+        add_reply(text, markup={"inline_keyboard": rows}, send=True,
+                  parse_mode=pm_vm if tpl_vm.strip() else "")
 
     if rest == "" or rest.startswith("p:"):
         try:
@@ -7188,11 +8235,28 @@ def _channel_manage_run(node: Dict[str, Any], bot: Dict[str, Any], event: Dict[s
     pend = {k: v for k, v in (_join_pending.get(bot_id) or {}).items()
             if (not chat_filter) or v.get("chat_id") in chat_filter}
     text = "📢 频道与加群管理\n审批模式：" + mode + "\n待审批申请：" + str(len(pend)) + " 条"
+    ch_lines = []
     if chat_filter and not dry:
         for c in chat_filter[:5]:
             r = call_api(token, "getChatMemberCount", {"chat_id": c}, api_base, proxy)
             if r.get("ok"):
-                text += "\n频道 " + c + " 成员数：" + str(r.get("result"))
+                ch_lines.append("频道 " + c + " 成员数：" + str(r.get("result")))
+    channels_txt = "\n".join(ch_lines)
+    if channels_txt:
+        text += "\n" + channels_txt
+    pend_names = []
+    pend_lines = []
+    for key, info in pend.items():
+        nm = info.get("first_name") or info.get("username") or info.get("user_id") or "?"
+        pend_names.append(str(nm))
+        pend_lines.append("• %s（%s · %s）" % (nm, info.get("user_id") or "-", info.get("chat_id") or "-"))
+    tpl_ch, pm_ch = _tpl_by_mode(p, "template")
+    if tpl_ch.strip():
+        text = render_vars(_chat_info_apply_tpl(tpl_ch, {
+            "mode": mode, "total": str(len(pend)), "count": str(len(pend)),
+            "list": "\n".join(pend_lines) if pend_lines else "（暂无待审批申请）",
+            "names": "、".join(pend_names), "channels": channels_txt,
+        }), ctx)
     rows = []
     for key, info in list(pend.items())[:20]:
         nm = info.get("first_name") or info.get("username") or info.get("user_id") or "?"
@@ -7203,7 +8267,8 @@ def _channel_manage_run(node: Dict[str, Any], bot: Dict[str, Any], event: Dict[s
             rows.append([_tg_btn("✅ " + str(nm)[:20] + "（已自动批准）", prefix + "noop")])
     rows.append([_tg_btn("🔄 刷新", prefix + "list")])
     step["detail"] = "频道管理：%s · 待审批 %d 条" % (mode, len(pend))
-    add_reply(text, markup={"inline_keyboard": rows}, send=True)
+    add_reply(text, markup={"inline_keyboard": rows}, send=True,
+              parse_mode=pm_ch if tpl_ch.strip() else "")
 
 
 def _user_manage_run(node: Dict[str, Any], bot: Dict[str, Any], event: Dict[str, Any],
@@ -7287,9 +8352,18 @@ def _user_manage_run(node: Dict[str, Any], bot: Dict[str, Any], event: Dict[str,
         blocks = set(x["user_id"] for x in list_bot_blocks(bot_id))
         tpl_list, _pm_l = _tpl_by_mode(p, "tpl_list")
         if tpl_list.strip():
+            ul_names = [_uname(str(u.get("user_id") or ""), u.get("first_name"), u.get("username"))
+                        for u in chunk]
+            ul_lines = []
+            for u in chunk:
+                uu2 = str(u.get("user_id") or "")
+                fl2 = ("🛡" if uu2 in admins else "") + ("⛔" if uu2 in blocks else "")
+                ul_lines.append("• %s %s（ID %s）" % (_uname(uu2, u.get("first_name"), u.get("username")),
+                                                      fl2, uu2))
             txt = render_vars(_chat_info_apply_tpl(tpl_list, {
                 "title": title, "view": "用户列表", "count": str(total),
-                "page": str(page + 1), "pages": str(pages)}), ctx)
+                "page": str(page + 1), "pages": str(pages),
+                "list": "\n".join(ul_lines), "names": "、".join(ul_names)}), ctx)
         else:
             txt = title + " · 用户列表\n共 %d 人 · 第 %d/%d 页" % (total, page + 1, pages)
         rows = [_tabs("users", total, len(admins), len(blocks))]
@@ -7328,9 +8402,13 @@ def _user_manage_run(node: Dict[str, Any], bot: Dict[str, Any], event: Dict[str,
         rows.append([_tg_btn("🏠 统计", prefix + "home")])
         step["detail"] = "管理员列表：%d 人" % len(admins)
         tpl_list, _pm_a = _tpl_by_mode(p, "tpl_list")
+        ad_lines = ["• %s（ID %s）" % (_uname(str(a["user_id"]), a.get("first_name"), a.get("username")),
+                                     a["user_id"]) for a in admins[:20]]
         txt = (render_vars(_chat_info_apply_tpl(tpl_list, {
             "title": title, "view": "管理员", "count": str(len(admins)),
-            "page": "1", "pages": "1"}), ctx) if tpl_list.strip()
+            "page": "1", "pages": "1", "list": "\n".join(ad_lines),
+            "names": "、".join(_uname(str(a["user_id"]), a.get("first_name"), a.get("username"))
+                              for a in admins[:20])}), ctx) if tpl_list.strip()
             else title + " · 管理员（%d 人）" % len(admins))
         rows.extend(kb_um)
         add_reply(txt, markup={"inline_keyboard": rows}, send=True,
@@ -7348,9 +8426,13 @@ def _user_manage_run(node: Dict[str, Any], bot: Dict[str, Any], event: Dict[str,
         rows.append([_tg_btn("🏠 统计", prefix + "home")])
         step["detail"] = "黑名单：%d 人" % len(blocks)
         tpl_list, _pm_b = _tpl_by_mode(p, "tpl_list")
+        bl_lines = ["• %s（ID %s）" % (_uname(str(b["user_id"]), b.get("first_name"), b.get("username")),
+                                     b["user_id"]) for b in blocks[:20]]
         txt = (render_vars(_chat_info_apply_tpl(tpl_list, {
             "title": title, "view": "黑名单", "count": str(len(blocks)),
-            "page": "1", "pages": "1"}), ctx) if tpl_list.strip()
+            "page": "1", "pages": "1", "list": "\n".join(bl_lines),
+            "names": "、".join(_uname(str(b["user_id"]), b.get("first_name"), b.get("username"))
+                              for b in blocks[:20])}), ctx) if tpl_list.strip()
             else title + " · 黑名单（%d 人）" % len(blocks))
         rows.extend(kb_um)
         add_reply(txt, markup={"inline_keyboard": rows}, send=True,
@@ -7492,8 +8574,14 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
     for extra in ("media_type", "file_id", "file_name", "caption", "member_names", "message_id"):
         ctx[extra] = str(event.get(extra) or "")
     ctx.update(_cb_dynamic_vars(ctx["callback"]))
+    # 注入「变量管理」维护的 Bot 全局变量（事件 / 节点内同名变量优先覆盖）
+    try:
+        if ctx["bot_id"]:
+            ctx["vars"] = dict(get_bot_vars(ctx["bot_id"]))
+    except Exception:
+        ctx["vars"] = {}
     if isinstance(event.get("vars"), dict):
-        ctx["vars"] = dict(event.get("vars") or {})
+        ctx["vars"].update(dict(event.get("vars") or {}))
     if event.get("_input_var"):
         ctx.setdefault("vars", {})[str(event.get("_input_var"))] = str(event.get("text") or "")
     # 注入当前机器人全局管理员账号（Bot 连接设置中配置，与「用户列表」管理员同一份数据）
@@ -7621,12 +8709,14 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
         steps.extend(_lot_steps)
         for _n in _lot_notices:
             add_reply(_n["text"], kind=_n["kind"], markup=_n.get("markup"),
-                      send=_n.get("send"), lottery=_n.get("lottery"))
+                      send=_n.get("send"), lottery=_n.get("lottery"),
+                      parse_mode=_n.get("parse_mode") or "")
         return _lot_res
     steps.extend(_lot_steps)
     for _n in _lot_notices:
         add_reply(_n["text"], kind=_n["kind"], markup=_n.get("markup"),
-                  send=_n.get("send"), lottery=_n.get("lottery"))
+                  send=_n.get("send"), lottery=_n.get("lottery"),
+                  parse_mode=_n.get("parse_mode") or "")
 
     # 抽奖设置向导拦截：向导按钮与文本输入自接管，不经过常规节点流
     try:
@@ -7637,7 +8727,8 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
     if _lset_res:
         for _c in _lset_res.get("cards") or []:
             add_reply(_c.get("text", ""), kind=_c.get("kind", "text"),
-                      markup=_c.get("markup"), send=True, lottery=_c.get("lottery"))
+                      markup=_c.get("markup"), send=True, lottery=_c.get("lottery"),
+                      parse_mode=_c.get("parse_mode") or "")
         return _lset_res
 
     _start_id = str(event.get("_start") or "").strip()
@@ -8326,6 +9417,14 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
                 conn_id = str(p.get("conn") or "").strip()
                 table = render_vars(str(p.get("table") or "tgbot_saved").strip(), ctx) or "tgbot_saved"
                 tag = render_vars(p.get("tag", ""), ctx) or "数据库写入"
+                tpl_db, pm_db = _tpl_by_mode(p, "template")
+                tpl_db_text = render_vars(tpl_db, ctx) if tpl_db.strip() else ""
+                # 模板渲染结果覆盖「内容 / 正文」类字段的自动匹配值（也能被 override 再覆盖）
+                map_ctx = ctx
+                if tpl_db_text.strip():
+                    map_ctx = dict(ctx)
+                    map_ctx["text"] = tpl_db_text[:MAX_TEXT]
+                    map_ctx["content"] = tpl_db_text[:MAX_TEXT]
                 # 兼容旧卡片手填的 columns 字段，统一作为「额外 / 覆盖字段」
                 overrides = _parse_kv(render_vars(p.get("override") or p.get("columns") or "", ctx))
                 if conn_id:
@@ -8337,7 +9436,7 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
                     else:
                         columns = {}
                         for c in cols:
-                            v, _ = _auto_field_value(c, bot, ctx, tag)
+                            v, _ = _auto_field_value(c, bot, map_ctx, tag)
                             if v is not None:
                                 columns[str(c.get("name") or "")] = v
                         columns.update(overrides)
@@ -8375,7 +9474,8 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
                     # 内置 tgbot_saved 表：按列名自动映射消息上下文
                     columns = {"chat_id": ctx["chat_id"], "first_name": ctx["first_name"],
                                "username": ctx["username"],
-                               "content": ctx["text"] or ctx.get("caption", ""),
+                               "content": (tpl_db_text if tpl_db_text.strip()
+                                           else (ctx["text"] or ctx.get("caption", "")))[:MAX_TEXT],
                                "tag": tag, "bot_id": str(bot.get("id") or ""),
                                "created_at": str(int(time.time()))}
                     columns.update(overrides)
@@ -8486,12 +9586,20 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
                 else:
                     anon = str(p.get("anonymous") or "匿名") != "实名"
                     multi = str(p.get("multiple") or "单选") == "多选"
-                    text = "📊 投票：" + question + "\n" + "\n".join(
-                        "%d. %s" % (i + 1, o) for i, o in enumerate(opts))
+                    numbered_pl = "\n".join("%d. %s" % (i + 1, o) for i, o in enumerate(opts))
+                    text = "📊 投票：" + question + "\n" + numbered_pl
+                    tpl_pl, pm_pl = _tpl_by_mode(p, "template")
+                    if tpl_pl.strip():
+                        text = render_vars(_chat_info_apply_tpl(tpl_pl, {
+                            "question": question, "list": numbered_pl,
+                            "options": "\n".join(opts), "count": str(len(opts)),
+                            "anonymous": "匿名" if anon else "实名",
+                            "multiple": "多选" if multi else "单选",
+                        }), ctx)
                     add_reply(text, kind="poll", poll={
                         "question": question, "options": opts,
                         "anonymous": anon, "multiple": multi,
-                    })
+                    }, parse_mode=pm_pl if tpl_pl.strip() else "")
                     step["detail"] = "发送投票：" + question[:80] + "（%d 个选项）" % len(opts)
                     if not dry_run:
                         res = call_api(token, "sendPoll",
@@ -8539,7 +9647,9 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
                     txt = _lottery_desc_text(cfg, state, "open")
                     kb = _lottery_markup(cfg, nid)
                     card = _lottery_card(cfg, state, "open", nid=nid)
-                    add_reply(txt, kind="lottery", markup=kb, lottery=card, send=True)
+                    _camp_pm = cfg.get("parse_mode") if str(cfg.get("template") or "").strip() else ""
+                    add_reply(txt, kind="lottery", markup=kb, lottery=card, send=True,
+                              parse_mode=_camp_pm)
                     # 仅管理员可点开奖时：群公告不显示开奖/进度按钮，另给管理员私聊发管理卡
                     _admin_note = ""
                     if cfg.get("admin_only_draw") and not dry_run and token:
@@ -8549,10 +9659,12 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
                         _admin_ids = ctx_admins(bot)
                         for _aid in _admin_ids:
                             try:
+                                _adm_payload = {"chat_id": _aid, "text": _admin_txt,
+                                                "reply_markup": _admin_kb}
+                                if _camp_pm:
+                                    _adm_payload["parse_mode"] = _camp_pm
                                 _adm_res = call_api(
-                                    token, "sendMessage",
-                                    {"chat_id": _aid, "text": _admin_txt,
-                                     "reply_markup": _admin_kb}, api_base, proxy)
+                                    token, "sendMessage", _adm_payload, api_base, proxy)
                                 if not _adm_res.get("ok"):
                                     _log.warning("抽奖管理卡发送失败(%s)：%s", _aid,
                                                  _adm_res.get("error"))
@@ -8596,6 +9708,21 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
                     cur = _cget(ckey) if (_cur_mode and not dry_run) else 0
                     lres = _lottery_run(p, ctx, cur)
                     ltxt = _lottery_text(lres)
+                    tpl_lr, pm_lr = _tpl_by_mode(p, "template")
+                    if tpl_lr.strip():
+                        _wins_lr = lres.get("winners") or []
+                        ltxt = render_vars(_chat_info_apply_tpl(tpl_lr, {
+                            "title": str(lres.get("title") or ""),
+                            "mode": str(lres.get("mode") or ""),
+                            "total": str(lres.get("total", 0)),
+                            "count": str(len(_wins_lr)),
+                            "winners": "、".join(_wins_lr),
+                            "list": "\n".join("• " + str(w) for w in _wins_lr),
+                            "range": "%s-%s" % (lres.get("lo", ""), lres.get("hi", "")),
+                            "error": str(lres.get("error") or ""),
+                            "desc": "", "join": "", "draw": "", "prizes": "",
+                            "reason": str(lres.get("error") or ""),
+                        }), ctx)
                     sv = lres["save_as"]
                     if lres["ok"]:
                         joined = "、".join(lres["winners"])
@@ -8612,7 +9739,8 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
                     else:
                         step["status"] = "err"; step["detail"] = lres["error"]
                         error = step["detail"]
-                    add_reply(ltxt, kind="lottery", lottery=lres, send=lres["ok"])
+                    add_reply(ltxt, kind="lottery", lottery=lres, send=lres["ok"],
+                              parse_mode=pm_lr if tpl_lr.strip() else "")
             elif ntype == "action.location":
                 try:
                     lat = float(render_vars(p.get("latitude") or "0", ctx) or 0)
@@ -9165,14 +10293,22 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
                             rows = cur.fetchmany(qlimit)
                         finally:
                             conn.close()
-                        lines = [" | ".join(str(c) for c in cols)] if cols else []
-                        for r in rows:
-                            lines.append(" | ".join(str(x) for x in tuple(r))[:300])
-                        summary = ("查询返回 %d 行\n" % len(rows) + "\n".join(lines)) if rows else "查询没有返回数据"
+                        header_line = " | ".join(str(c) for c in cols) if cols else ""
+                        row_lines = [" | ".join(str(x) for x in tuple(r))[:300] for r in rows]
+                        summary = ("查询返回 %d 行\n" % len(rows) + "\n".join(
+                            ([header_line] if header_line else []) + row_lines)) if rows else "查询没有返回数据"
+                        tpl_dq, pm_dq = _tpl_by_mode(p, "template")
+                        if tpl_dq.strip():
+                            summary = render_vars(_chat_info_apply_tpl(tpl_dq, {
+                                "count": str(len(rows)), "columns": header_line,
+                                "header": header_line,
+                                "list": "\n".join(row_lines),
+                            }), ctx)
                         save_as = str(p.get("save_as") or "").strip()
                         if save_as:
                             ctx.setdefault("vars", {})[save_as] = summary
-                        add_reply("🗄 " + summary[:3600])
+                        add_reply((summary if tpl_dq.strip() else "🗄 " + summary)[:3600],
+                                  parse_mode=pm_dq if tpl_dq.strip() else "")
                         step["detail"] = "数据库查询：返回 %d 行" % len(rows)
                     except Exception as ex:
                         step["status"] = "err"; step["detail"] = "SQL 执行失败：" + str(ex)[:120]
@@ -9365,13 +10501,20 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
                 if not mid and dry_run:
                     mid = "测试消息"
                 name = str(p.get("save_as") or "poll_result").strip() or "poll_result"
+                tpl_sp, pm_sp = _tpl_by_mode(p, "template")
                 if not mid:
                     step["status"] = "err"; step["detail"] = "缺少投票消息 ID"
                     error = step["detail"]
                 elif dry_run:
-                    ctx.setdefault("vars", {})[name] = "（模拟）投票已结束"
+                    summary_sp = "（模拟）投票已结束"
+                    if tpl_sp.strip():
+                        summary_sp = render_vars(_chat_info_apply_tpl(tpl_sp, {
+                            "question": "", "list": "", "options": "", "count": "0",
+                            "total": "0"}), ctx)
+                    ctx.setdefault("vars", {})[name] = summary_sp
                     step["detail"] = "结束投票 #" + mid + "（模拟）"
-                    add_reply("📊 " + step["detail"])
+                    add_reply(summary_sp if tpl_sp.strip() else "📊 " + summary_sp,
+                              parse_mode=pm_sp if tpl_sp.strip() else "")
                 else:
                     mid_v = int(mid) if mid.isdigit() else mid
                     res = call_api(token, "stopPoll",
@@ -9388,8 +10531,17 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
                         summary = "投票已结束：" + str(data.get("question") or "") + \
                                   ("\n" + "\n".join(lines) if lines else "") + \
                                   "\n总投票人数：%s" % data.get("total_voter_count", 0)
+                        if tpl_sp.strip():
+                            summary = render_vars(_chat_info_apply_tpl(tpl_sp, {
+                                "question": str(data.get("question") or ""),
+                                "list": "\n".join(lines),
+                                "options": "\n".join(lines),
+                                "count": str(len(lines)),
+                                "total": str(data.get("total_voter_count", 0)),
+                            }), ctx)
                         ctx.setdefault("vars", {})[name] = summary
-                        add_reply("📊 " + summary)
+                        add_reply(summary if tpl_sp.strip() else "📊 " + summary,
+                                  parse_mode=pm_sp if tpl_sp.strip() else "")
                         step["detail"] = "结束投票 #" + mid + "，结果写入 vars." + name
             elif ntype == "action.quiz":
                 question = render_vars(p.get("question", ""), ctx).strip()
@@ -9406,10 +10558,19 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
                     error = step["detail"]
                 else:
                     expl = render_vars(p.get("explanation", ""), ctx).strip()
-                    text = "❓ 测验：" + question + "\n" + "\n".join(
-                        "%d. %s" % (i + 1, o) for i, o in enumerate(opts))
+                    numbered_qz = "\n".join("%d. %s" % (i + 1, o) for i, o in enumerate(opts))
+                    text = "❓ 测验：" + question + "\n" + numbered_qz
+                    tpl_qz, pm_qz = _tpl_by_mode(p, "template")
+                    if tpl_qz.strip():
+                        text = render_vars(_chat_info_apply_tpl(tpl_qz, {
+                            "question": question, "list": numbered_qz,
+                            "options": "\n".join(opts), "count": str(len(opts)),
+                            "correct": str(correct + 1), "answer": opts[correct],
+                            "explanation": expl,
+                        }), ctx)
                     add_reply(text, kind="poll", poll={
-                        "question": question, "options": opts, "anonymous": True, "multiple": False})
+                        "question": question, "options": opts, "anonymous": True, "multiple": False},
+                        parse_mode=pm_qz if tpl_qz.strip() else "")
                     step["detail"] = "发送测验：" + question[:80] + "（答案 %d）" % (correct + 1)
                     if not dry_run:
                         payload = {"chat_id": ctx["chat_id"] or "", "question": question, "options": opts,
@@ -9472,6 +10633,7 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
                 title = render_vars(p.get("title", ""), ctx).strip() or "🤖 机器人已加入的群组 / 频道"
                 mode = str(p.get("mode") or "我拉入的").strip()
                 save_as = str(p.get("save_as") or "bot_chats").strip() or "bot_chats"
+                tpl_cp, pm_cp = _tpl_by_mode(p, "template")
                 uid = str(ctx.get("user_id") or "")
                 g_admins = set(str(x) for x in (ctx.get("_global_admins") or ()))
                 rows_all = list_bot_chats(bid, only_member=True, limit=50)
@@ -9481,19 +10643,29 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
                             or str(r.get("added_by") or "") == uid]
                 else:
                     rows = rows_all
+                item_lines = []
+                for r in rows:
+                    nm = str(r.get("title") or r.get("username") or r.get("chat_id") or "")
+                    kind = {"channel": "📢 频道", "supergroup": "👥 超级群",
+                            "group": "👥 群组"}.get(str(r.get("chat_type") or ""), "👥 群组")
+                    item_lines.append("• %s（%s · %s）" % (nm, kind, r.get("chat_id")))
+                tip_cp = ("请点击下方按钮选择要管理的群组 / 频道：" if rows
+                          else "请先把机器人拉进群聊或频道（并设为管理员），再回来查看。")
+                list_cp = "\n".join(item_lines) if item_lines else "还没有可管理的群组 / 频道。"
                 lines = [title, ""]
                 if rows:
-                    for r in rows:
-                        nm = str(r.get("title") or r.get("username") or r.get("chat_id") or "")
-                        kind = {"channel": "频道", "supergroup": "超级群",
-                                "group": "群组"}.get(str(r.get("chat_type") or ""), "群组")
-                        lines.append("• %s（%s · %s）" % (nm, kind, r.get("chat_id")))
+                    lines.extend(item_lines)
                     lines.append("")
-                    lines.append("请点击下方按钮选择要管理的群组 / 频道：")
+                    lines.append(tip_cp)
                 else:
-                    lines.append("还没有可管理的群组 / 频道。")
-                    lines.append("请先把机器人拉进群聊或频道（并设为管理员），再回来查看。")
+                    lines.append(list_cp)
+                    lines.append(tip_cp)
                 summary = "\n".join(lines)
+                if tpl_cp.strip():
+                    summary = render_vars(_chat_info_apply_tpl(tpl_cp, {
+                        "title": title, "total": str(len(rows)),
+                        "list": list_cp, "tip": tip_cp,
+                    }), ctx)
                 ctx.setdefault("vars", {})[save_as] = summary
                 kb = None
                 if rows:
@@ -9504,7 +10676,8 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
                         btns.append({"text": (nm[:28] or str(r.get("chat_id"))), "callback_data": data})
                     kb = {"inline_keyboard": [[b] for b in btns]}
                 step["detail"] = "已加入群组列表：%d 个" % len(rows)
-                add_reply(summary, markup=kb or {}, send=True)
+                add_reply(summary[:3600], markup=kb or {}, send=True,
+                          parse_mode=pm_cp if tpl_cp.strip() else "")
             elif ntype == "action.forum_topic":
                 act = str(p.get("action") or "创建话题").strip()
                 chat = render_vars(p.get("chat_id", ""), ctx).strip() or str(ctx.get("chat_id") or "") or ("测试群" if dry_run else "")

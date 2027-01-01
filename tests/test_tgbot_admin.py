@@ -1301,9 +1301,10 @@ def test_logic_control_nodes_and_engine():
     logic_types = [c["type"] for c in tb.NODE_CATALOG if c.get("group") == "logic"]
     for t in ("logic.condition", "logic.setvar", "logic.delay", "logic.random",
               "logic.extract", "logic.timewindow", "logic.combo", "logic.math",
-              "logic.randomin", "logic.textop", "logic.timecalc", "logic.jget"):
+              "logic.randomin", "logic.textop", "logic.timecalc", "logic.jget",
+              "logic.loop", "logic.break", "logic.array"):
         assert t in logic_types, t
-    assert len(logic_types) == 12
+    assert len(logic_types) == 15
 
     # 原条件分支新增运算符
     def _cond(op, val, target="", field="text"):
@@ -4428,3 +4429,365 @@ def test_template_var_preview_real_content_and_api(tmp_path, monkeypatch):
     css = open(os.path.join(os.path.dirname(__file__), "..", "app", "templates", "ide", "css",
                             "65_TG_Bot_可视化编排.css"), encoding="utf-8").read()
     assert ".tgb-vm-pop" in css and ".tgb-vm-pop-pre" in css
+
+
+def test_loop_card_catalog_engine_nested_and_export(tmp_path):
+    """循环卡片：逻辑控制目录 + 在线引擎（遍历/次数/空列表/上限/嵌套）+ 导出独立引擎同步支持。"""
+    # 1) 目录：logic 分组，字段齐全，归类到前端「流程控制」子类
+    spec = tb.NODE_MAP.get("logic.loop")
+    assert spec and spec["group"] == "logic" and spec["name"] == "循环"
+    keys = {f["key"] for f in spec["fields"]}
+    assert {"mode", "items", "count", "var_item", "var_index", "max_loop"} <= keys
+    assert any(n["type"] == "logic.loop" and n["group"] == "logic" for n in tb.NODE_CATALOG)
+
+    def edge(eid, a, b, branch=""):
+        return {"id": eid, "from": a, "to": b, "branch": branch}
+
+    def mk(name, nodes, edges):
+        bot = tb.create_bot({"name": name, "bot_type": "flow",
+                             "graph": {"nodes": nodes, "edges": edges}})
+        return bot
+
+    ev = {"type": "command", "command": "/loop", "text": "/loop",
+          "chat_id": "100", "user_id": "200", "source": "test"}
+
+    # 2) 遍历列表：循环体里用 {{vars.xxx}} 取当前项，累加变量可跨轮保留；结束分支继续后续节点
+    nodes = [
+        _node("t", "trigger.command", command="/loop"),
+        _node("l", "logic.loop", mode="遍历列表", items="苹果\n香蕉\n橘子",
+              var_item="fruit", var_index="idx", max_loop="10"),
+        _node("s", "logic.setvar", name="acc", value="{{vars.acc}}{{vars.idx}}.{{vars.fruit}};"),
+        _node("r", "action.reply", text="第{{vars.idx}}项：{{vars.fruit}}"),
+        _node("e", "action.reply", text="循环结束，共{{vars.idx}}项：{{vars.acc}}"),
+    ]
+    edges = [
+        edge("e1", "t", "l"), edge("e2", "l", "s", "yes"), edge("e3", "s", "r"),
+        edge("e4", "r", "l"), edge("e5", "l", "e", "no"),
+    ]
+    bot = mk("循环·遍历列表", nodes, edges)
+    res = tb.run_graph(bot, ev, dry_run=True)
+    assert res.get("error") in (None, "")
+    assert res["replies"] == ["第1项：苹果", "第2项：香蕉", "第3项：橘子",
+                              "循环结束，共3项：1.苹果;2.香蕉;3.橘子;"]
+    # 步骤里能看到每轮循环与结束
+    details = [str(s.get("detail") or "") for s in res["steps"] if s.get("type") == "logic.loop"]
+    assert details[0].startswith("循环 1/3") and details[-1].startswith("循环结束（共 3 次）")
+
+    # 3) 按次数：{{vars.item}} 为 1..N
+    nodes2 = [
+        _node("t", "trigger.command", command="/loop"),
+        _node("l", "logic.loop", mode="按次数", count="3", var_item="times",
+              var_index="n", max_loop="10"),
+        _node("r", "action.reply", text="{{vars.n}}/{{vars.times}}"),
+        _node("e", "action.reply", text="done"),
+    ]
+    edges2 = [edge("e1", "t", "l"), edge("e2", "l", "r", "yes"), edge("e3", "r", "l"),
+              edge("e4", "l", "e", "no")]
+    bot2 = mk("循环·按次数", nodes2, edges2)
+    r2 = tb.run_graph(bot2, ev, dry_run=True)
+    assert r2["replies"] == ["1/1", "2/2", "3/3", "done"]
+    # 次数支持变量
+    nodes2[1]["params"]["count"] = "{{vars.n}}"
+    bot2b = mk("循环·次数变量", nodes2, edges2)
+    r2b = tb.run_graph(bot2b, dict(ev, vars={"n": "2"}), dry_run=True)
+    assert r2b["replies"] == ["1/1", "2/2", "done"]
+
+    # 4) 空列表 / 0 次：不执行循环体，直接走结束分支
+    nodes3 = [dict(x) for x in nodes2]
+    nodes3[1] = _node("l", "logic.loop", mode="遍历列表", items="\n  \n", max_loop="5")
+    bot3 = mk("循环·空列表", nodes3, edges2)
+    assert tb.run_graph(bot3, ev, dry_run=True)["replies"] == ["done"]
+    nodes3[1] = _node("l", "logic.loop", mode="按次数", count="0", max_loop="5")
+    bot3b = mk("循环·零次", nodes3, edges2)
+    assert tb.run_graph(bot3b, ev, dry_run=True)["replies"] == ["done"]
+
+    # 5) 最大循环次数上限：列表 10 项、上限 3 -> 只跑 3 轮（防死循环）
+    nodes4 = [dict(x) for x in nodes]
+    nodes4[1] = _node("l", "logic.loop", mode="遍历列表",
+                      items="\n".join("项%d" % i for i in range(1, 11)),
+                      var_item="fruit", var_index="idx", max_loop="3")
+    bot4 = mk("循环·上限", nodes4, edges)
+    r4 = tb.run_graph(bot4, ev, dry_run=True)
+    assert r4["replies"][-1] == "循环结束，共3项：1.项1;2.项2;3.项3;"
+    # 上限字段最大 100，防止配置超大死循环
+    nodes4[1]["params"]["max_loop"] = "99999"
+    nodes4[1]["params"]["items"] = "x\ny"
+    bot4b = mk("循环·上限钳制", nodes4, edges)
+    assert "共2项" in tb.run_graph(bot4b, ev, dry_run=True)["replies"][-1]
+
+    # 6) 嵌套循环：外层每轮重新从头跑内层
+    nodes5 = [
+        _node("t", "trigger.command", command="/loop"),
+        _node("lo", "logic.loop", mode="遍历列表", items="A\nB",
+              var_item="o", var_index="oi", max_loop="5"),
+        _node("li", "logic.loop", mode="遍历列表", items="1\n2",
+              var_item="i", var_index="ii", max_loop="5"),
+        _node("r", "action.reply", text="{{vars.oi}}{{vars.o}}-{{vars.ii}}{{vars.i}}"),
+        _node("e", "action.reply", text="end"),
+    ]
+    edges5 = [
+        edge("e1", "t", "lo"), edge("e2", "lo", "li", "yes"), edge("e3", "li", "r", "yes"),
+        edge("e4", "r", "li"), edge("e5", "li", "lo", "no"), edge("e6", "lo", "e", "no"),
+    ]
+    bot5 = mk("嵌套循环", nodes5, edges5)
+    r5 = tb.run_graph(bot5, ev, dry_run=True)
+    assert r5["replies"] == ["1A-11", "1A-22", "2B-11", "2B-22", "end"]
+
+    # 7) 导出独立引擎：同一份图在导出的 bot.py 里同样按循环执行
+    import os
+    from app.services.ide import tgbot_export as tge
+    src = tge._STANDALONE_BOT_PY
+    compile(src, "bot.py", "exec")
+    assert "logic.loop" in src and "def _loop_epoch" in src
+    ns = {"__name__": "standalone_loop_test", "__file__": "/tmp/bot.py"}
+    exec(compile(src, "bot.py", "exec"), ns)
+    ns["DATA_DIR"] = str(tmp_path / "tgel")
+    ns["DB_PATH"] = str(tmp_path / "tgel" / "bot.db")
+    graph = {"nodes": [
+        _node("t", "trigger.command", command="/loop"),
+        _node("l", "logic.loop", mode="遍历列表", items="x\ny", var_item="it",
+              var_index="idx", max_loop="5"),
+        _node("r", "action.reply", text="{{vars.idx}}:{{vars.it}}"),
+        _node("e", "action.reply", text="ok"),
+    ], "edges": [
+        edge("e1", "t", "l"), edge("e2", "l", "r", "yes"), edge("e3", "r", "l"),
+        edge("e4", "l", "e", "no"),
+    ]}
+    ns["CONFIG"] = {"name": "导出循环", "token": "", "graph": graph,
+                    "canvases": [{"id": "main", "name": "主画布", "graph": graph}]}
+    out = []
+    ns["say"] = lambda d, t="", chat_id="", detail="": out.append(t) if d == "out" else None
+    ns["call_api"] = lambda *a, **k: {"ok": True, "result": {}}
+    res_e = ns["_run_single_graph"](ev, graph=graph)
+    assert out == ["1:x", "2:y", "ok"] and not res_e.get("error"), res_e
+
+    # 8) 前端：逻辑控制分类映射、循环端口标签（循环体 / 结束）、隐藏多余 out 端口与连线说明
+    js = open(os.path.join(os.path.dirname(__file__), "..", "app", "templates", "ide", "js",
+                           "69_TG_Bot_可视化拖动编排.js"), encoding="utf-8").read()
+    assert '"logic.loop": "logic:flow"' in js
+    assert "TGB_BRANCH_LABELS" in js and '"logic.loop": { yes: "循环体", no: "结束" }' in js
+    assert 'isLoop ? "" :' in js
+    css = open(os.path.join(os.path.dirname(__file__), "..", "app", "templates", "ide", "css",
+                            "65_TG_Bot_可视化编排.css"), encoding="utf-8").read()
+    assert ".tgb-port-tag { white-space: nowrap; }" in css
+
+
+def test_loop_empty_and_variable_array_break_and_array_ops(tmp_path):
+    """循环卡片：空列表试跑、从上游数组变量循环、中途退出循环、嵌套 break、数组处理算法与导出引擎同步。"""
+    def edge(eid, a, b, branch=""):
+        return {"id": eid, "from": a, "to": b, "branch": branch}
+
+    def mk(name, nodes, edges):
+        return tb.create_bot({"name": name, "bot_type": "flow",
+                              "graph": {"nodes": nodes, "edges": edges}})
+
+    ev = {"type": "command", "command": "/go", "text": "/go",
+          "chat_id": "100", "user_id": "200", "source": "test"}
+
+    # 1) 卡片目录：退出循环 / 数组处理
+    bk = tb.NODE_MAP.get("logic.break")
+    ar = tb.NODE_MAP.get("logic.array")
+    assert bk and bk["name"] == "退出循环" and {f["key"] for f in bk["fields"]} == {"when"}
+    assert ar and ar["name"] == "数组处理"
+    assert {"source", "op", "field", "param", "name"} <= {f["key"] for f in ar["fields"]}
+    ops = [f for f in ar["fields"] if f["key"] == "op"][0]["options"]
+    assert {"排序（升序）", "排序（降序）", "去重", "反转", "筛选包含", "取前 N 项",
+            "求和", "平均值", "最大值", "最小值", "拼接文本", "追加元素"} <= set(ops)
+
+    # 2) 空列表试跑：不执行循环体，直接走「结束」分支，流程正常继续
+    nodes0 = [
+        _node("t", "trigger.command", command="/go"),
+        _node("l", "logic.loop", mode="遍历列表", items="\n  \n", max_loop="5"),
+        _node("b", "action.reply", text="循环体不应执行"),
+        _node("e", "action.reply", text="空列表直接结束"),
+    ]
+    edges0 = [edge("e1", "t", "l"), edge("e2", "l", "b", "yes"), edge("e3", "b", "l"),
+              edge("e4", "l", "e", "no")]
+    r0 = tb.run_graph(mk("空列表试跑", nodes0, edges0), ev, dry_run=True)
+    print("EMPTY STEPS", [(x.get("type"), x.get("detail")) for x in r0["steps"]])
+    assert r0["replies"] == ["空列表直接结束"]
+    ls0 = [x for x in r0["steps"] if x.get("type") == "logic.loop"]
+    assert ls0 and ls0[0]["detail"] == "循环结束（共 0 次）"
+    assert not any(x.get("id") == "b" for x in r0["steps"])
+    # 按次数 0 次同样直接结束
+    nodes0[1] = _node("l", "logic.loop", mode="按次数", count="0", max_loop="5")
+    r0b = tb.run_graph(mk("按次数0次", nodes0, edges0), ev, dry_run=True)
+    assert r0b["replies"] == ["空列表直接结束"]
+
+    # 3) 从上游数组变量循环：JSON 取值得到数组对象（非字符串），循环对象项用 {{vars.row.字段}}
+    jnodes = [
+        _node("t", "trigger.command", command="/go"),
+        _node("j", "logic.jget",
+              source='{"data":[{"name":"苹果","score":30},{"name":"香蕉","score":10},{"name":"橙子","score":20}]}',
+              path="data", name="rows"),
+        _node("l", "logic.loop", items="{{vars.rows}}", var_item="row", max_loop="10"),
+        _node("r", "action.reply", text="{{vars.index}}:{{vars.row.name}}={{vars.row.score}}"),
+        _node("e", "action.reply", text="done"),
+    ]
+    jedges = [edge("e1", "t", "j"), edge("e2", "j", "l"), edge("e3", "l", "r", "yes"),
+              edge("e4", "r", "l"), edge("e5", "l", "e", "no")]
+    rj = tb.run_graph(mk("JSON数组循环", jnodes, jedges), ev, dry_run=True)
+    print("JGET ARRAY", rj["replies"])
+    assert rj["replies"] == ["1:苹果=30", "2:香蕉=10", "3:橙子=20", "done"]
+
+    # 3b) 变量值是 Python 单引号列表文本（如 ['CC','MM']）时同样按数组解析
+    py_bot = mk("单引号列表循环", [
+        _node("t", "trigger.command", command="/go"),
+        _node("l", "logic.loop", items="{{vars.list}}", var_item="o", var_index="oi", max_loop="5"),
+        _node("r", "action.reply", text="{{vars.oi}}{{vars.o}}"),
+        _node("e", "action.reply", text="end"),
+    ], [edge("e1", "t", "l"), edge("e2", "l", "r", "yes"), edge("e3", "r", "l"),
+        edge("e4", "l", "e", "no")])
+    tb.save_bot_var(py_bot["id"], "list", "['CC','MM']")
+    rp = tb.run_graph(py_bot, ev, dry_run=True)
+    print("PY LIST LOOP", rp["replies"])
+    assert rp["replies"] == ["1CC", "2MM", "end"]
+
+    # 4) 从数据库查询卡片获取数组循环：db_rows_list（对象数组，列名->值）
+    db_bot = mk("数据库数组上游", [
+        _node("t", "trigger.command", command="/go"),
+        _node("d", "action.db_query", sql="SELECT name, score FROM loop_items ORDER BY score DESC",
+              save_as="db_rows"),
+        _node("l", "logic.loop", items="{{vars.db_rows_list}}", var_item="it", max_loop="9"),
+        _node("r", "action.reply", text="{{vars.it.name}}:{{vars.it.score}}"),
+        _node("e", "action.reply", text="db done"),
+    ], [edge("e1", "t", "d"), edge("e2", "d", "l"), edge("e3", "l", "r", "yes"),
+        edge("e4", "r", "l"), edge("e5", "l", "e", "no")])
+    tb._ensure_bot_data(db_bot["id"])
+    conn = tb._bot_conn(db_bot["id"])
+    conn.execute("CREATE TABLE IF NOT EXISTS loop_items (name TEXT, score INTEGER)")
+    conn.execute("DELETE FROM loop_items")
+    conn.executemany("INSERT INTO loop_items(name, score) VALUES(?,?)",
+                     [("甲", 3), ("乙", 9), ("丙", 5)])
+    conn.commit()
+    conn.close()
+    rd = tb.run_graph(db_bot, ev, dry_run=True)
+    print("DB ARRAY", rd["replies"])
+    assert [x for x in rd["replies"] if ":" in x][-3:] == ["乙:9", "丙:5", "甲:3"]
+    assert rd["replies"][-1] == "db done"
+
+    # 5) 中途退出循环：条件分支 → 退出循环（无条件）提前结束并走「结束」分支
+    nodesb = [
+        _node("t", "trigger.command", command="/go"),
+        _node("z", "logic.setvar", name="acc", value="0"),
+        _node("l", "logic.loop", mode="按次数", count="10", var_item="n", var_index="i", max_loop="20"),
+        _node("m", "logic.math", a="{{vars.acc}}", op="加", b="{{vars.i}}", name="acc"),
+        _node("c", "logic.condition", field="vars.acc", op="gte", value="6"),
+        _node("k", "logic.break"),
+        _node("e", "action.reply", text="提前结束 acc={{vars.acc}} i={{vars.i}}"),
+    ]
+    bedges = [edge("e1", "t", "z"), edge("e2", "z", "l"), edge("e3", "l", "m", "yes"),
+              edge("e4", "m", "c"), edge("e5", "c", "k", "yes"), edge("e6", "c", "l", "no"),
+              edge("e7", "l", "e", "no")]
+    rb = tb.run_graph(mk("中途退出", nodesb, bedges), ev, dry_run=True)
+    print("BREAK REPLIES", rb["replies"], [x.get("detail") for x in rb["steps"] if x.get("type") == "logic.loop"])
+    assert rb["replies"] == ["提前结束 acc=6 i=3"]
+    lsb = [x for x in rb["steps"] if x.get("type") == "logic.loop"]
+    assert lsb[-1]["detail"] == "循环结束（共 3 次，中途退出）"
+    assert any(x.get("type") == "logic.break" and "中途退出循环" in str(x.get("detail")) for x in rb["steps"])
+
+    # 退出循环自带条件：不满足时从出边继续（连回循环卡片），满足时退出
+    nodesw = [dict(x) for x in nodesb]
+    nodesw[5] = _node("k", "logic.break", when="vars.acc|gte|6")
+    edgesw = [edge("e1", "t", "z"), edge("e2", "z", "l"), edge("e3", "l", "m", "yes"),
+              edge("e4", "m", "k"), edge("e5", "k", "l"), edge("e6", "l", "e", "no")]
+    rw = tb.run_graph(mk("退出条件", nodesw, edgesw), ev, dry_run=True)
+    print("BREAK WHEN", rw["replies"])
+    assert rw["replies"] == ["提前结束 acc=6 i=3"]
+    assert sum(1 for x in rw["steps"]
+               if x.get("type") == "logic.break" and "未满足退出条件" in str(x.get("detail"))) == 2
+
+    # 6) 嵌套循环里内层 break：只退出内层，外层继续下一轮
+    nodesn = [
+        _node("t", "trigger.command", command="/go"),
+        _node("lo", "logic.loop", items="A\nB", var_item="o", var_index="oi", max_loop="5"),
+        _node("li", "logic.loop", mode="按次数", count="5", var_item="n", var_index="ni", max_loop="9"),
+        _node("kb", "logic.break", when="vars.ni|gte|2"),
+        _node("r", "action.reply", text="{{vars.o}}/{{vars.ni}}"),
+        _node("e", "action.reply", text="outer end"),
+    ]
+    edgesn = [edge("e1", "t", "lo"), edge("e2", "lo", "li", "yes"), edge("e3", "li", "kb", "yes"),
+              edge("e4", "kb", "r"), edge("e5", "r", "li"), edge("e6", "li", "lo", "no"),
+              edge("e7", "lo", "e", "no")]
+    rn = tb.run_graph(mk("嵌套break", nodesn, edgesn), ev, dry_run=True)
+    print("NESTED BREAK", rn["replies"])
+    assert rn["replies"] == ["A/1", "B/1", "outer end"]
+
+    # 7) 数组处理算法：排序 / 去重 / 筛选 / 取前N / 统计 / 拼接 / 追加 / 打乱
+    arrjson = ('[{"name":"苹果","score":30,"tag":"水果"},{"name":"香蕉","score":10,"tag":"水果"},'
+               '{"name":"橙子","score":20,"tag":"水果"},{"name":"苹果","score":30,"tag":"水果"}]')
+    anodes = [
+        _node("t", "trigger.command", command="/go"),
+        _node("j", "logic.jget", source=arrjson, path="", name="rows"),
+        _node("u", "logic.array", source="{{vars.rows}}", op="去重", name="uniq"),
+        _node("s", "logic.array", source="{{vars.uniq}}", op="排序（降序）", field="score", name="sorted"),
+        _node("f", "logic.array", source="{{vars.sorted}}", op="取前 N 项", param="2", name="top2"),
+        _node("sm", "logic.array", source="{{vars.sorted}}", op="求和", field="score", name="total"),
+        _node("av", "logic.array", source="{{vars.sorted}}", op="平均值", field="score", name="avg"),
+        _node("mx", "logic.array", source="{{vars.sorted}}", op="最大值", field="score", name="mx"),
+        _node("mn", "logic.array", source="{{vars.sorted}}", op="最小值", field="score", name="mn"),
+        _node("ct", "logic.array", source="{{vars.uniq}}", op="计数", name="cnt"),
+        _node("fl", "logic.array", source="{{vars.uniq}}", op="筛选包含", field="name", param="香", name="flt"),
+        _node("rv", "logic.array", source="{{vars.sorted}}", op="反转", name="rev"),
+        _node("jn", "logic.array", source="{{vars.top2}}", op="拼接文本", field="name", param="、", name="joined"),
+        _node("ad", "logic.array", op="追加元素", param="新项", name="extra"),
+        _node("sf", "logic.array", source="{{vars.uniq}}", op="随机打乱", name="shuf"),
+        _node("out", "action.reply",
+              text="{{vars.cnt}}|{{vars.total}}|{{vars.avg}}|{{vars.mx}}|{{vars.mn}}|{{vars.joined}}|"
+                   "{{vars.top2}}|{{vars.flt}}|{{vars.rev}}|{{vars.extra}}|{{vars.shuf}}"),
+    ]
+    aedges = [edge("e%d" % i, anodes[i - 1]["id"], anodes[i]["id"]) for i in range(1, len(anodes))]
+    ra = tb.run_graph(mk("数组算法", anodes, aedges), ev, dry_run=True)
+    rep = ra["replies"][0]
+    print("ARRAY REPLY", rep[:400])
+    assert rep.startswith("3|60|20|30|10|苹果、橙子|"), rep[:80]
+    assert "香蕉" in rep and rep.count("苹果") >= 2
+    # top2 升序为空的去重结果排序（降序）前两项 = 苹果 30、橙子 20
+    assert '"score": 30' in rep and '"score": 20' in rep and '"score": 10' not in rep.split("|")[6]
+    assert rep.split("|")[9] == '["新项"]'
+    # 随机打乱后仍为 3 项，且包含三种水果
+    shuf = rep.split("|")[10]
+    assert shuf.count('"name"') == 3 and all(x in shuf for x in ("苹果", "香蕉", "橙子"))
+    # 数组结果保留为 list 类型，可供后续循环 / 模板引用
+    assert isinstance(ra["replies"], list)
+
+    # 8) 导出独立引擎同步：数组循环 + 中途退出 + 数组追加/排序
+    from app.services.ide import tgbot_export as tge
+    src = tge._STANDALONE_BOT_PY
+    compile(src, "bot.py", "exec")
+    assert "logic.break" in src and "logic.array" in src and "def _src_items" in src
+    ns = {"__name__": "standalone_loop2_test", "__file__": "/tmp/bot.py"}
+    exec(compile(src, "bot.py", "exec"), ns)
+    ns["DATA_DIR"] = str(tmp_path / "tge2")
+    ns["DB_PATH"] = str(tmp_path / "tge2" / "bot.db")
+    graph = {"nodes": [
+        _node("t", "trigger.command", command="/go"),
+        _node("j", "logic.jget",
+              source='[{"name":"甲"},{"name":"乙"},{"name":"丙"}]', path="", name="rows"),
+        _node("l", "logic.loop", items="{{vars.rows}}", var_item="row", max_loop="9"),
+        _node("a", "logic.array", op="追加元素", param="{{vars.row.name}}", name="acc"),
+        _node("c", "logic.condition", field="vars.index", op="gte", value="2"),
+        _node("k", "logic.break"),
+        _node("s", "logic.array", source="{{vars.acc}}", op="排序（降序）", name="sorted"),
+        _node("r", "action.reply", text="{{vars.sorted}}"),
+    ], "edges": [
+        edge("e1", "t", "j"), edge("e2", "j", "l"), edge("e3", "l", "a", "yes"),
+        edge("e4", "a", "c"), edge("e5", "c", "k", "yes"), edge("e6", "c", "l", "no"),
+        edge("e7", "l", "s", "no"), edge("e8", "s", "r"),
+    ]}
+    ns["CONFIG"] = {"name": "导出循环数组", "token": "", "graph": graph,
+                    "canvases": [{"id": "main", "name": "主画布", "graph": graph}]}
+    out = []
+    ns["say"] = lambda d, t="", chat_id="", detail="": out.append(t) if d == "out" else None
+    ns["call_api"] = lambda *a, **k: {"ok": True, "result": {}}
+    res_e = ns["_run_single_graph"](ev, graph=graph)
+    print("EXPORT LOOP2", out, res_e.get("error"))
+    assert not res_e.get("error"), res_e
+    assert len(out) == 1 and out[0] == '["甲", "乙"]', out
+
+    # 9) 前端：分类映射、退出循环摘要与提示
+    import os
+    js = open(os.path.join(os.path.dirname(__file__), "..", "app", "templates", "ide", "js",
+                           "69_TG_Bot_可视化拖动编排.js"), encoding="utf-8").read()
+    assert '"logic.break": "logic:flow", "logic.array": "logic:var"' in js
+    assert 'n.type === "logic.break"' in js and "中途退出当前循环" in js

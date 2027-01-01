@@ -11,6 +11,7 @@
   接收外部 Webhook 入站 JSON。所有收发动向写 tgbot_logs，前端可实时查看。
 * 仅依赖标准库 + 项目已有的 store_db / secret / proxyutil，不引入第三方 Bot 框架。
 """
+import ast
 import base64
 import collections
 import datetime
@@ -65,7 +66,7 @@ _log = get_logger()
 MAX_NODES = 200
 MAX_EDGES = 400
 MAX_CANVASES = 20
-MAX_STEPS = 60
+MAX_STEPS = 120
 MAX_TEXT = 3900
 LOG_KEEP = 300
 TG_TIMEOUT = 15
@@ -367,6 +368,49 @@ NODE_CATALOG = [
      "desc": "向下游节点执行前等待若干秒（最多 10 秒）",
      "fields": [
          {"key": "seconds", "label": "秒数", "type": "number", "value": "1"},
+     ]},
+    {"type": "logic.loop", "name": "循环", "group": "logic", "icon": "bi-arrow-repeat", "color": "#fb923c",
+     "desc": "遍历列表或按次数循环：走「循环体」端口执行，循环体末尾连回本卡片继续下一轮；走「结束」端口继续后续流程。"
+             "列表可直接填变量数组（如 {{vars.db_rows_list}}）；当前项是对象时用 {{vars.item.字段}} 取字段；"
+             "循环体内可放「退出循环」卡片中途结束",
+     "fields": [
+         {"key": "mode", "label": "循环方式", "type": "select",
+          "options": ["遍历列表", "按次数"], "value": "遍历列表"},
+         {"key": "items", "label": "列表内容（每行一项，或变量数组）", "type": "textarea", "rows": 3,
+          "value": "第一项\n第二项\n第三项",
+          "placeholder": "每行一项，支持 {{vars.xxx}}；若整段只填一个数组变量（如 {{vars.db_rows_list}}）"
+                         "或 JSON 数组文本，则直接按数组元素循环，对象项可用 {{vars.item.字段}}"},
+         {"key": "count", "label": "循环次数（按次数模式）", "type": "text", "value": "3",
+          "placeholder": "支持数字或 {{vars.xxx}}"},
+         {"key": "var_item", "label": "当前项存入变量名", "type": "text", "value": "item",
+          "placeholder": "循环体内用 {{vars.item}} 引用；对象项自动展开 {{vars.item.字段}}"},
+         {"key": "var_index", "label": "当前序号存入变量名", "type": "text", "value": "index",
+          "placeholder": "从 1 开始，循环体内用 {{vars.index}} 引用"},
+         {"key": "max_loop", "label": "最大循环次数", "type": "number", "value": "20",
+          "placeholder": "防止死循环，默认 20，上限 100"},
+     ]},
+    {"type": "logic.break", "name": "退出循环", "group": "logic", "icon": "bi-box-arrow-right", "color": "#fb923c",
+     "desc": "放在循环体内：满足退出条件（留空=总是退出）时立即结束当前循环，转到循环卡片的「结束」分支继续后续流程；"
+             "不满足条件时从输出端口继续往下连线执行",
+     "fields": [
+         {"key": "when", "label": "退出条件（可选）", "type": "text",
+          "placeholder": "留空=总是退出；可填 字段|运算符|值，如 vars.sum|gte|100"},
+     ]},
+    {"type": "logic.array", "name": "数组处理", "group": "logic", "icon": "bi-bar-chart-steps", "color": "#fb923c",
+     "desc": "对数组做排序、去重、反转、筛选、取前 N 项、求和、平均、最值、拼接或追加元素，结果存入变量供循环 / 模板使用",
+     "fields": [
+         {"key": "source", "label": "数组来源", "type": "text", "value": "{{vars.db_rows_list}}",
+          "placeholder": "数组变量（如 {{vars.db_rows_list}}）、JSON 数组文本，或每行一项文本"},
+         {"key": "op", "label": "处理方式", "type": "select",
+          "options": ["排序（升序）", "排序（降序）", "去重", "反转", "随机打乱", "筛选包含", "筛选不包含",
+                      "取前 N 项", "取后 N 项", "计数", "求和", "平均值", "最大值", "最小值", "拼接文本", "追加元素"],
+          "value": "排序（升序）"},
+         {"key": "field", "label": "取字段（可选）", "type": "text",
+          "placeholder": "元素是对象时按字段排序 / 统计 / 筛选，如 name、score"},
+         {"key": "param", "label": "参数（筛选词 / N / 分隔符 / 追加值）", "type": "text",
+          "placeholder": "取前 N 项的 N、拼接分隔符（默认逗号）、追加元素的值；筛选可用 | 分隔多个关键词"},
+         {"key": "name", "label": "结果存入变量名", "type": "text", "value": "result",
+          "placeholder": "数组类操作存为数组，统计 / 拼接类存为文本"},
      ]},
     {"type": "logic.random", "name": "随机概率", "group": "logic", "icon": "bi-shuffle", "color": "#f472b6",
      "desc": "按概率走「是 / 否」两个分支",
@@ -8549,6 +8593,112 @@ def _user_manage_run(node: Dict[str, Any], bot: Dict[str, Any], event: Dict[str,
         _home()
 
 
+_PURE_VAR_RE = re.compile(r"^\s*\{\{\s*([A-Za-z0-9_.]+)\s*\}\}\s*$")
+
+
+def _src_items(raw: Any, ctx: Dict[str, Any], cap: int = 100) -> List[Any]:
+    """解析数组 / 循环数据源：支持变量数组（list 或 JSON 数组）、JSON 数组文本、每行一项文本。"""
+    s = str(raw if raw is not None else "")
+    m = _PURE_VAR_RE.match(s)
+    val: Any = None
+    if m:
+        key = m.group(1)
+        if key.startswith("vars."):
+            val = (ctx.get("vars") or {}).get(key[5:])
+        else:
+            val = ctx.get(key)
+        if isinstance(val, (list, tuple)):
+            return list(val)[:cap]
+        if isinstance(val, str):
+            s = val
+        elif val is None:
+            return []
+        else:
+            s = json.dumps(val, ensure_ascii=False)
+    else:
+        s = render_vars(s, ctx)
+    t = s.strip()
+    if t.startswith("[") and t.endswith("]"):
+        parsed = None
+        try:
+            parsed = json.loads(t)
+        except (ValueError, TypeError):
+            pass
+        if not isinstance(parsed, list):
+            # 兼容 Python 字面量写法（单引号 / True / None），如 ['CC','MM']
+            try:
+                parsed = ast.literal_eval(t)
+            except (ValueError, SyntaxError, TypeError, MemoryError):
+                parsed = None
+        if isinstance(parsed, list):
+            return list(parsed)[:cap]
+    return [x.strip() for x in s.replace("\r", "").split("\n") if x.strip() != ""][:cap]
+
+
+def _loop_bind_item(vars_map: Dict[str, Any], var_item: str, item: Any) -> None:
+    """把当前循环项写入变量；元素是对象 / 数组时同时展开 item.字段 / item.序号 供模板引用。"""
+    vn = str(var_item or "item").strip() or "item"
+    vars_map[vn] = item if isinstance(item, (dict, list)) else ("" if item is None else str(item))
+    if isinstance(item, dict):
+        for k, v in item.items():
+            kk = re.sub(r"[^A-Za-z0-9_\u4e00-\u9fff.]", "_", str(k))[:40]
+            if kk:
+                vars_map[vn + "." + kk] = v if isinstance(v, (dict, list, int, float, bool)) else ("" if v is None else str(v))
+    elif isinstance(item, list):
+        for j, v in enumerate(item[:20]):
+            vars_map[vn + "." + str(j)] = v if isinstance(v, (dict, list, int, float, bool)) else ("" if v is None else str(v))
+
+
+def _array_field_val(item: Any, field: str) -> Any:
+    """取数组元素字段值（支持点号路径）；field 为空时返回元素本身。"""
+    f = str(field or "").strip()
+    if not f:
+        return item
+    cur: Any = item
+    for seg in [x for x in f.split(".") if x != ""]:
+        if isinstance(cur, dict) and seg in cur:
+            cur = cur[seg]
+        elif isinstance(cur, list):
+            try:
+                cur = cur[int(seg)]
+            except (ValueError, IndexError):
+                return ""
+        else:
+            return ""
+    return cur
+
+
+def _arr_num(v: Any) -> Optional[float]:
+    """数组统计用数值解析（布尔值、空串视为非数字）。"""
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    return _to_float(v)
+
+
+def _fmt_num(n: float) -> str:
+    """数字文本输出：整数不带 .0，小数最多 6 位并去尾零。"""
+    if abs(n - round(n)) < 1e-9:
+        return str(int(round(n)))
+    return ("%.6f" % n).rstrip("0").rstrip(".")
+
+
+def _loop_epoch(ctx: Dict[str, Any]) -> tuple:
+    """循环上下文指纹：把各循环卡片当前迭代序号纳入已访问键，使循环体能按轮次重复执行。"""
+    lp = ctx.get("_loops") if isinstance(ctx, dict) else None
+    if not isinstance(lp, dict) or not lp:
+        return ()
+    out = []
+    for k, v in lp.items():
+        if isinstance(v, dict):
+            try:
+                out.append((str(k), int(v.get("i") or 0)))
+            except (ValueError, TypeError):
+                out.append((str(k), 0))
+    return tuple(sorted(out))
+
+
 def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool = False) -> Dict[str, Any]:
     """执行单个节点图；dry_run=True 时只推演流程，不实际调用 Telegram 发送接口。"""
     graph = _clean_graph(bot.get("graph"))
@@ -8794,7 +8944,7 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
         node = nodes.get(nid)
         if not node:
             continue
-        key = (nid, via_branch)
+        key = (nid, via_branch, _loop_epoch(parent_ctx))
         if key in seen:
             continue
         seen.add(key)
@@ -8810,7 +8960,186 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
         step = {"node": node["label"], "type": ntype, "id": nid, "status": "ok"}
         branch = ""
         try:
-            if ntype == "logic.condition":
+            if ntype == "logic.loop":
+                loops = ctx.get("_loops")
+                if not isinstance(loops, dict):
+                    loops = {}
+                    ctx["_loops"] = loops
+                st = loops.get(nid)
+                if not isinstance(st, dict):
+                    # 首次进入：解析循环源（列表 / 次数），并限制上限防止死循环
+                    mode = str(p.get("mode") or "遍历列表").strip()
+                    v_item = str(p.get("var_item") or "item").strip() or "item"
+                    v_idx = str(p.get("var_index") or "index").strip() or "index"
+                    try:
+                        cap = int(float(render_vars(str(p.get("max_loop") or "20"), ctx) or 20))
+                    except (ValueError, TypeError):
+                        cap = 20
+                    cap = max(1, min(cap, 100))
+                    if mode == "按次数":
+                        try:
+                            total = int(float(render_vars(str(p.get("count") or "0"), ctx) or 0))
+                        except (ValueError, TypeError):
+                            total = 0
+                        total = max(0, min(total, cap))
+                        items = [str(i + 1) for i in range(total)]
+                    else:
+                        items = _src_items(p.get("items", ""), ctx, cap)
+                    st = {"items": items, "i": 0, "ran": 0, "var_item": v_item,
+                          "var_index": v_idx, "mode": mode}
+                    loops[nid] = st
+                items = st.get("items") if isinstance(st.get("items"), list) else []
+                idx = int(st.get("i") or 0)
+                _stk = list(ctx.get("_loop_stack") or [])
+                if idx < len(items):
+                    st["i"] = idx + 1
+                    st["ran"] = int(st.get("ran") or 0) + 1
+                    _cur = items[idx]
+                    _loop_bind_item(ctx.setdefault("vars", {}), st.get("var_item") or "item", _cur)
+                    ctx["vars"][st.get("var_index") or "index"] = str(idx + 1)
+                    if nid not in _stk:
+                        _stk.append(nid)
+                    ctx["_loop_stack"] = _stk
+                    branch = "yes"
+                    _cur_txt = _cur if isinstance(_cur, str) else json.dumps(_cur, ensure_ascii=False)
+                    step["detail"] = "循环 %d/%d：%s=%s" % (
+                        idx + 1, len(items), st.get("var_item") or "item",
+                        _cur_txt[:80] or "（空）")
+                else:
+                    branch = "no"
+                    # 本轮循环结束：清掉状态，嵌套在外层循环里时下一轮可重新开始
+                    loops.pop(nid, None)
+                    ctx["_loop_stack"] = [x for x in _stk if x != nid]
+                    _ran = int(st.get("ran") or 0)
+                    if _ran < len(items):
+                        step["detail"] = "循环结束（共 %d 次，中途退出）" % _ran
+                    else:
+                        step["detail"] = "循环结束（共 %d 次）" % len(items)
+            elif ntype == "logic.break":
+                _stk = list(ctx.get("_loop_stack") or [])
+                _loop_id = str(_stk[-1]) if _stk else ""
+                _when = str(p.get("when") or "").strip()
+                _hit = True
+                if _when:
+                    _parts = [x.strip() for x in re.split(r"[|｜]", _when)]
+                    _fld = _parts[0] if _parts else ""
+                    if _fld:
+                        _op = _parts[1] if len(_parts) > 1 and _parts[1] else "nonempty"
+                        _tgt = render_vars(_parts[2] if len(_parts) > 2 else "", ctx)
+                        _hit = _cond_eval(_field_value(_fld, ctx), _op, _tgt)
+                    else:
+                        _hit = False
+                if not _loop_id:
+                    step["status"] = "err"
+                    step["detail"] = "退出循环不在循环体内：请放到循环卡片「循环体」之后的流程里"
+                    error = step["detail"]
+                elif _hit:
+                    _loops_b = ctx.get("_loops")
+                    _st_b = _loops_b.get(_loop_id) if isinstance(_loops_b, dict) else None
+                    if isinstance(_st_b, dict):
+                        _items_b = _st_b.get("items") or []
+                        _st_b["i"] = len(_items_b)
+                        _st_b["broke"] = True
+                    ctx["_break_loop"] = _loop_id
+                    branch = "__break__"
+                    step["detail"] = "中途退出循环" + (("（满足条件 " + _when[:60] + "）") if _when else "")
+                else:
+                    step["detail"] = "未满足退出条件，继续循环"
+            elif ntype == "logic.array":
+                _op = str(p.get("op") or "排序（升序）").strip()
+                _name = str(p.get("name") or "result").strip() or "result"
+                _field = str(p.get("field") or "").strip()
+                _param = render_vars(str(p.get("param") or ""), ctx).strip()
+                _vmap = ctx.setdefault("vars", {})
+                _res_list: Optional[List[Any]] = None
+                _res_txt: Optional[str] = None
+                if _op == "追加元素":
+                    _cur_arr = _vmap.get(_name)
+                    if isinstance(_cur_arr, list):
+                        _arr = list(_cur_arr)
+                    elif _cur_arr is None or _cur_arr == "":
+                        _arr = []
+                    else:
+                        _arr = _src_items("{{vars.%s}}" % _name, ctx, 500)
+                    _arr.append(_param)
+                    _res_list = _arr[:500]
+                else:
+                    _arr = _src_items(p.get("source", ""), ctx, 500)
+                    if _op in ("排序（升序）", "排序（降序）"):
+                        def _arr_skey(_it):
+                            _v = _array_field_val(_it, _field)
+                            _n = _arr_num(_v)
+                            if _n is not None:
+                                return (0, _n, "")
+                            return (1, 0.0, str(_v))
+                        _res_list = sorted(_arr, key=_arr_skey, reverse=("降序" in _op))
+                    elif _op == "去重":
+                        _seen_k = set()
+                        _out_u: List[Any] = []
+                        for _it in _arr:
+                            _k = json.dumps(_it, ensure_ascii=False, sort_keys=True) if isinstance(_it, (dict, list)) else str(_it)
+                            if _k not in _seen_k:
+                                _seen_k.add(_k)
+                                _out_u.append(_it)
+                        _res_list = _out_u
+                    elif _op == "反转":
+                        _res_list = list(reversed(_arr))
+                    elif _op == "随机打乱":
+                        _res_list = list(_arr)
+                        random.shuffle(_res_list)
+                    elif _op in ("筛选包含", "筛选不包含"):
+                        _kws = [x.strip() for x in re.split(r"[|｜,，]", _param) if x.strip()]
+                        _out_f: List[Any] = []
+                        for _it in _arr:
+                            _v = _array_field_val(_it, _field) if _field else _it
+                            _vs = _v if isinstance(_v, str) else json.dumps(_v, ensure_ascii=False)
+                            _hit_f = any(_kw.lower() in _vs.lower() for _kw in _kws) if _kws else bool(_vs.strip())
+                            if (_op == "筛选包含") == _hit_f:
+                                _out_f.append(_it)
+                        _res_list = _out_f
+                    elif _op in ("取前 N 项", "取后 N 项"):
+                        try:
+                            _n = max(0, int(float(_param or "5")))
+                        except (ValueError, TypeError):
+                            _n = 5
+                        _res_list = _arr[:_n] if _op == "取前 N 项" else (_arr[-_n:] if _n > 0 else [])
+                    elif _op == "计数":
+                        _res_txt = str(len(_arr))
+                    elif _op in ("求和", "平均值", "最大值", "最小值"):
+                        _nums: List[float] = []
+                        for _it in _arr:
+                            _v = _array_field_val(_it, _field) if _field else _it
+                            _nv = _arr_num(_v)
+                            if _nv is not None:
+                                _nums.append(_nv)
+                        if not _nums:
+                            _res_txt = "0"
+                        elif _op == "求和":
+                            _res_txt = _fmt_num(sum(_nums))
+                        elif _op == "平均值":
+                            _res_txt = _fmt_num(sum(_nums) / len(_nums))
+                        elif _op == "最大值":
+                            _res_txt = _fmt_num(max(_nums))
+                        else:
+                            _res_txt = _fmt_num(min(_nums))
+                    elif _op == "拼接文本":
+                        _sep = _param.replace("\\n", "\n") if _param != "" else ", "
+                        _parts: List[str] = []
+                        for _it in _arr:
+                            _v = _array_field_val(_it, _field) if _field else _it
+                            _parts.append(_v if isinstance(_v, str) else json.dumps(_v, ensure_ascii=False))
+                        _res_txt = _sep.join(_parts)
+                    else:
+                        _res_list = _arr
+                if _res_list is not None:
+                    _vmap[_name] = _res_list
+                    _dump = json.dumps(_res_list, ensure_ascii=False)
+                    step["detail"] = "vars.%s = %d 项：%s" % (_name, len(_res_list), _dump[:120])
+                else:
+                    _res_txt = "" if _res_txt is None else _res_txt
+                    _vmap[_name] = _res_txt
+                    step["detail"] = "vars.%s = %s" % (_name, _res_txt[:120] or "（空）")
+            elif ntype == "logic.condition":
                 branch = "yes" if _cond_true(node, ctx) else "no"
                 step["detail"] = "分支 → " + ("是" if branch == "yes" else "否")
             elif ntype == "logic.random":
@@ -9068,12 +9397,15 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
                                     break
                         if not ok or cur is None:
                             out = render_vars(str(p.get("default") or ""), ctx)
+                        elif isinstance(cur, (list, dict)):
+                            out = cur
                         elif isinstance(cur, str):
                             out = cur
                         else:
                             out = json.dumps(cur, ensure_ascii=False)
                         ctx.setdefault("vars", {})[name] = out
-                        step["detail"] = "vars." + name + " = " + (out[:120] or "（空）")
+                        _out_s = out if isinstance(out, str) else json.dumps(out, ensure_ascii=False)
+                        step["detail"] = "vars." + name + " = " + (_out_s[:120] or "（空）")
             elif ntype == "logic.extract":
                 var_name = str(p.get("var_name") or "match").strip() or "match"
                 pattern = render_vars(str(p.get("pattern") or ""), ctx)
@@ -10147,6 +10479,11 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
                     role_key = role_map.get(role_lbl, "")
                     labels = {"owner": "群主", "admin": "管理员", "bot": "机器人", "member": "普通用户"}
                     if dry_run:
+                        items_mem = [
+                            {"user_id": "1", "first_name": "群主", "role": "owner", "messages": 1, "last_time": 0},
+                            {"user_id": "2", "first_name": "管理员", "role": "admin", "messages": 2, "last_time": 0},
+                            {"user_id": "3", "first_name": "普通用户", "role": "member", "messages": 1, "last_time": 0},
+                        ]
                         summary = ("👥 群成员列表（模拟）：共 3 位（群主 1 / 管理员 1 / 机器人 0 / 普通用户 1）\n"
                                    "• 群主 [群主] · ID 1 · 发言 1 条\n"
                                    "• 管理员 [管理员] · ID 2 · 发言 2 条\n"
@@ -10193,6 +10530,7 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
                         step["detail"] = "群成员列表：共 %d 位" % int(res_mem.get("total") or 0)
                     if save_as:
                         ctx.setdefault("vars", {})[save_as] = summary
+                        ctx["vars"][save_as + "_list"] = list(items_mem or [])
                     if do_reply:
                         add_reply(summary, send=True,
                                   markup=kb_gm,
@@ -10226,6 +10564,7 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
                 save_as = str(p.get("save_as") or "").strip()
                 if save_as:
                     ctx.setdefault("vars", {})[save_as] = summary
+                    ctx["vars"][save_as + "_list"] = [dict(r) for r in rows]
                 # 模板模式无前缀；无论模板与否均需发送（send=True），否则真实模式用户收不到结果
                 add_reply((summary if tpl_qm.strip() else "🔎 " + summary)[:3600], send=True,
                           markup=kb_qm,
@@ -10262,6 +10601,7 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
                 save_as = str(p.get("save_as") or "").strip()
                 if save_as:
                     ctx.setdefault("vars", {})[save_as] = summary
+                    ctx["vars"][save_as + "_list"] = [dict(l) for l in logs]
                 # 模板模式无前缀；无论模板与否均需发送（send=True），否则真实模式用户收不到结果
                 add_reply((summary if tpl_ql.strip() else "📋 " + summary)[:3600], send=True,
                           markup=kb_ql,
@@ -10307,6 +10647,15 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
                         save_as = str(p.get("save_as") or "").strip()
                         if save_as:
                             ctx.setdefault("vars", {})[save_as] = summary
+                            _cols_dq = [str(c) for c in cols]
+                            _rows_dict: List[Dict[str, Any]] = []
+                            for _r in rows:
+                                _vals = [x for x in tuple(_r)]
+                                _rows_dict.append({
+                                    (_cols_dq[i] if i < len(_cols_dq) else str(i)): _vals[i]
+                                    for i in range(min(len(_cols_dq), len(_vals)))
+                                } if _cols_dq else list(_vals))
+                            ctx["vars"][save_as + "_list"] = _rows_dict
                         add_reply((summary if tpl_dq.strip() else "🗄 " + summary)[:3600],
                                   parse_mode=pm_dq if tpl_dq.strip() else "")
                         step["detail"] = "数据库查询：返回 %d 行" % len(rows)
@@ -10667,6 +11016,13 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
                         "list": list_cp, "tip": tip_cp,
                     }), ctx)
                 ctx.setdefault("vars", {})[save_as] = summary
+                ctx["vars"][save_as + "_list"] = [
+                    {"chat_id": str(r.get("chat_id") or ""),
+                     "title": str(r.get("title") or r.get("username") or r.get("chat_id") or ""),
+                     "username": str(r.get("username") or ""),
+                     "chat_type": str(r.get("chat_type") or "")}
+                    for r in rows
+                ]
                 kb = None
                 if rows:
                     btns = []
@@ -11269,6 +11625,14 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
                 _ed = "，".join(str(k) + "=" + str(v)[:40] for k, v in edge_vars.items())
                 step["detail"] = (str(step.get("detail") or "") + " · 连线数据 {" + _ed[:200] + "}").lstrip(" ·")
             steps.append(step)
+            # 中途退出循环：把控制权交回所属循环卡片，由它走「结束」分支继续后续流程
+            if branch == "__break__":
+                _bl = str(ctx.get("_break_loop") or "")
+                if _bl:
+                    _snap_b = dict(ctx)
+                    _snap_b["vars"] = dict(ctx.get("vars") or {})
+                    q.append((_bl, "__break__", _snap_b, {}))
+                continue
             # 分支推进：条件 / 概率 / 时间段节点只走命中的 yes/no；其余节点走所有出边
             snap = dict(ctx)
             snap["vars"] = dict(ctx.get("vars") or {})

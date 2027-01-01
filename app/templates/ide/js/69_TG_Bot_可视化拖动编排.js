@@ -39,6 +39,7 @@ const TGB = {
   scale: 1, panX: 0, panY: 0,
   bottomTab: "test",
   varsBot: "", varsRows: [], varsAdd: false, varsEdit: "", // 变量管理页状态
+  customVars: [], customVarsBot: "", // 当前 Bot 自定义变量（供输入框 {{ 提示显示 {{vars.名称}}）
   varsMeta: null, varsPhQ: "", varsPhAll: false, varsPhOpen: {}, // 卡片模板占位符目录 / 搜索 / 展开状态
   testMode: "message",     // message / callback / webhook（由测试区下拉框切换）
   testExtra: {},           // 触发入口附加字段：media_type / member_names / type 等
@@ -70,6 +71,9 @@ const TGB = {
   flow: { nodes: {}, edges: {}, timers: [] },  // 测试执行路径高亮 + 连线传输特效
   varHint: null,           // 输入框 {{ 模板变量自动提示状态
   nfActiveVar: "",         // 实时预览中当前点选高亮的模板变量名
+  nfReal: {},              // 实时效果内置变量真实值缓存：${botId}|${type}|${var} -> {available,value,hint,at}
+  nfRealPending: {},       // 正在请求中的变量 key
+  nfRealNow: {},           // 当前渲染节点可用的真实值：var -> string
   simOpen: true,           // 模拟 Telegram 聊天窗口是否显示
   simMsgs: [],             // 模拟聊天记录 { who:'user'|'bot'|'sys', text, time, kind, media, markup }
   simBusy: false,          // 模拟发送中（避免连点）
@@ -603,7 +607,7 @@ function tgbBuildApp() {
     '<button id="tgbZoomIn" title="放大"><i class="bi bi-plus-lg"></i></button>' +
     '<button id="tgbZoomOut" title="缩小"><i class="bi bi-dash-lg"></i></button>' +
     '<button id="tgbZoomFit" title="复位视图"><i class="bi bi-arrows-fullscreen"></i></button>' +
-    '<button id="tgbAutoLayout" title="按流程自动整理节点位置"><i class="bi bi-layout-three-columns"></i></button>' +
+    '<button id="tgbAutoLayout" title="自动排序卡片：按流程从左到右自动排版，自动避让重叠（可 Ctrl+Z 撤销）"><i class="bi bi-magic"></i></button>' +
     '<button id="tgbAutoExpand" title="自动展开画布（隐藏左右面板，状态自动保存）"><i class="bi bi-arrows-angle-expand"></i></button>' +
     '<button id="tgbClear" title="清空画布节点"><i class="bi bi-trash"></i></button>' +
     '<button id="tgbSimToggle" title="显示 / 隐藏模拟 Telegram 聊天窗口"><i class="bi bi-telegram"></i></button>' +
@@ -1193,6 +1197,7 @@ function tgbSelectBot(id, keepUndo) {
     return;
   }
   TGB.currentId = id || "";
+  tgbNfRealClear();
   try { localStorage.setItem("ide.tgbot.currentBot", TGB.currentId); } catch (_) {}
   TGB.selectedId = "";
   TGB.selectedIds = [];
@@ -1233,6 +1238,7 @@ function tgbSelectBot(id, keepUndo) {
   if (id && TGB.bottomTab === "users") tgbLoadUsers(id);
   if (id && TGB.bottomTab === "db") tgbLoadDb(id);
   if (id && TGB.bottomTab === "vars") tgbLoadVars(id);
+  else tgbVarsPrefetch(id || "");
   tgbRefreshMsgBadge();
 }
 
@@ -1327,7 +1333,8 @@ const TGB_CAT_TYPE_SUB = {
   "logic.math": "logic:var", "logic.randomin": "logic:var",
   "logic.textop": "logic:var", "logic.timecalc": "logic:var",
   "logic.jget": "logic:var",
-  "logic.delay": "logic:flow",
+  "logic.delay": "logic:flow", "logic.loop": "logic:flow",
+  "logic.break": "logic:flow", "logic.array": "logic:var",
   "action.reply": "action:send", "action.keyboard": "action:send",
   "action.setmenu": "action:send", "action.edit_message": "action:send",
   "action.delete_message": "action:send", "action.answer_callback": "action:send",
@@ -2533,16 +2540,29 @@ function tgbNodeSummary(n) {
   const spec = tgbNodeSpec(n.type);
   const f = (spec.fields || [])[0];
   const v = f ? (n.params || {})[f.key] : "";
+  if (n.type === "logic.break") {
+    return '<span class="tgb-v">' + tgbEsc(v ? ("条件：" + String(v).slice(0, 90)) : "中途退出当前循环") + "</span>";
+  }
   if (!v) return '<span style="opacity:.6">点击右侧配置参数</span>';
   return '<span class="tgb-k">' + tgbEsc(f.label) + "</span>" +
     '<span class="tgb-v">' + tgbEsc(String(v).slice(0, 90)) + "</span>";
 }
 const TGB_BRANCH_TYPES = {
   "logic.condition": 1, "logic.random": 1, "logic.timewindow": 1, "logic.combo": 1,
+  "logic.loop": 1,
 };
+// 分支端口标签：循环卡片用「循环体 / 结束」，其余条件类卡片用「是 / 否」
+const TGB_BRANCH_LABELS = {
+  "logic.loop": { yes: "循环体", no: "结束" },
+};
+function tgbBranchLabels(type) {
+  return TGB_BRANCH_LABELS[type] || { yes: "是", no: "否" };
+}
 function tgbNodeHtml(n) {
   const spec = tgbNodeSpec(n.type);
   const isCond = !!TGB_BRANCH_TYPES[n.type];
+  const isLoop = n.type === "logic.loop";
+  const brLab = tgbBranchLabels(n.type);
   const edges = tgbGraph().edges || [];
   const linkCls =
     (edges.some(function (e) { return e.to === n.id; }) ? " has-in" : "") +
@@ -2558,9 +2578,11 @@ function tgbNodeHtml(n) {
       tgbEsc(n.label || spec.name) + '</b><button class="tgb-n-x" data-del="' + tgbEsc(n.id) +
       '" title="删除节点">×</button></div>' +
     '<div class="tgb-n-body">' + tgbNodeSummary(n) + "</div>" +
-    '<span class="tgb-port out" data-port="out" title="拖线连接到下一个节点"></span>' +
-    (isCond ? '<span class="tgb-port-tag yes">是</span><span class="tgb-port yes" data-port="yes"></span>' +
-      '<span class="tgb-port-tag no">否</span><span class="tgb-port no" data-port="no"></span>' : "") +
+    (isLoop ? "" : '<span class="tgb-port out" data-port="out" title="拖线连接到下一个节点"></span>') +
+    (isCond ? '<span class="tgb-port-tag yes">' + tgbEsc(brLab.yes) + '</span>' +
+      '<span class="tgb-port yes" data-port="yes" title="' + tgbEsc(brLab.yes) + '"></span>' +
+      '<span class="tgb-port-tag no">' + tgbEsc(brLab.no) + '</span>' +
+      '<span class="tgb-port no" data-port="no" title="' + tgbEsc(brLab.no) + '"></span>' : "") +
     "</div>";
 }
 function tgbSelectedIds() {
@@ -3535,9 +3557,36 @@ function tgbNfSampleVars() {
   };
 }
 function tgbNfSampleVal(k) {
+  if (k.indexOf("vars.") === 0) {
+    const nm = k.slice(5);
+    const hit = (TGB.customVars || []).filter(function (r) { return r && r.name === nm; })[0];
+    if (hit) return String(hit.value == null ? "" : hit.value);
+    return "示例值";
+  }
+  if (TGB.nfRealNow && Object.prototype.hasOwnProperty.call(TGB.nfRealNow, k)) return TGB.nfRealNow[k];
   const vars = tgbNfSampleVars();
-  if (k.indexOf("vars.") === 0) return "示例值";
   return Object.prototype.hasOwnProperty.call(vars, k) ? vars[k] : null;
+}
+/* 该变量当前显示的是否为真实值（否则为示例值） */
+function tgbNfValIsReal(k) {
+  if (String(k || "").indexOf("vars.") === 0) {
+    const nm = String(k).slice(5);
+    return !!(TGB.customVars || []).filter(function (r) { return r && r.name === nm; })[0];
+  }
+  return !!(TGB.nfRealNow && Object.prototype.hasOwnProperty.call(TGB.nfRealNow, k));
+}
+/* 从节点参数中收集用到的 {{变量}} 名 */
+function tgbNfVarsInNode(n) {
+  const out = [], seen = {};
+  let txt = "";
+  try { txt = JSON.stringify((n && n.params) || {}); } catch (e) { txt = ""; }
+  const re = /\{\{\s*([\w.]+)\s*\}\}/g;
+  let m;
+  while ((m = re.exec(txt)) !== null) {
+    const k = m[1];
+    if (!seen[k]) { seen[k] = 1; out.push(k); }
+  }
+  return out;
 }
 function tgbNfRenderText(raw) {
   return String(raw == null ? "" : raw).replace(/\{\{\s*([\w.]+)\s*\}\}/g, function (m, k) {
@@ -3826,9 +3875,11 @@ function tgbNfFmtRich(raw, mode, active) {
 function tgbNfVarBarHtml(active) {
   if (active) {
     const v = tgbNfSampleVal(active);
+    const real = tgbNfValIsReal(active);
     return '<div class="tgb-nfp-varbar is-on"><i class="bi bi-braces"></i> ' +
       '<b>{{' + tgbEsc(active) + "}}</b> → <span>" + tgbEsc(v == null ? "示例值" : v) +
-      '</span><em>点变量切换</em></div>';
+      '</span>' + (real ? "" : '<em class="tgb-nfp-varbar-smp" title="暂无真实数据，当前显示示例值">示例</em>') +
+      '<em>点变量切换</em></div>';
   }
   return '<div class="tgb-nfp-varbar"><i class="bi bi-braces"></i> 点击 {{变量}} 切换 · 实时效果同步</div>';
 }
@@ -4152,6 +4203,48 @@ function tgbNfPreviewHtml(n) {
     '<div class="tgb-nfp-chat-nm"><b>' + tgbEsc(d.name || "Telegram Bot") + "</b><span>bot · 在线</span></div></div>" +
     '<div class="tgb-nfp-stage">' + body + "</div>";
 }
+const TGB_NF_REAL_TTL = 15000;
+/* 为实时效果准备内置变量真实值：命中缓存直接用，缺失/过期则异步向服务端取（最近消息、Bot 配置、卡片真实数据） */
+function tgbNfRealPrepare(n) {
+  TGB.nfRealNow = {};
+  const botId = TGB.currentId || (TGB.draft && TGB.draft.id) || "";
+  if (!botId) return;
+  if (!TGB.nfReal) TGB.nfReal = {};
+  if (!TGB.nfRealPending) TGB.nfRealPending = {};
+  const now = Date.now();
+  const common = (TGB.meta && TGB.meta.variables) || [];
+  tgbNfVarsInNode(n).forEach(function (k) {
+    if (k.indexOf("vars.") === 0) return;  // 自定义变量本地直接取真实值
+    const type = common.indexOf(k) >= 0 ? "" : ((n && n.type) || "");
+    const key = botId + "|" + type + "|" + k;
+    const c = TGB.nfReal[key];
+    if (c && (now - (c.at || 0)) < TGB_NF_REAL_TTL) {
+      if (c.available && c.value !== "") TGB.nfRealNow[k] = c.value;
+      return;
+    }
+    if (TGB.nfRealPending[key]) return;
+    TGB.nfRealPending[key] = 1;
+    const url = "/api/tgbot/var_preview?bot_id=" + encodeURIComponent(botId) +
+      "&type=" + encodeURIComponent(type) + "&field=&var=" + encodeURIComponent(k);
+    tgbApi(url).then(function (d) {
+      delete TGB.nfRealPending[key];
+      TGB.nfReal[key] = {
+        available: !!(d && d.ok && d.available),
+        value: String((d && d.value) || ""),
+        hint: String((d && d.hint) || ""),
+        at: Date.now(),
+      };
+      if (TGB.floatOpen && TGB.floatNodeId === n.id) tgbNfPreviewRefresh();
+    }).catch(function () {
+      delete TGB.nfRealPending[key];
+    });
+  });
+}
+function tgbNfRealClear() {
+  TGB.nfReal = {};
+  TGB.nfRealPending = {};
+  TGB.nfRealNow = {};
+}
 function tgbNfPreviewRefresh() {
   const el = $("tgbNfPreview");
   if (!el || !TGB.floatOpen) return;
@@ -4188,6 +4281,7 @@ function tgbNfPreviewRefresh() {
   }
   const n = tgbGraph().nodes.find(function (x) { return x.id === TGB.selectedId; });
   if (!n) { el.innerHTML = '<div class="tgb-nfp-empty">请先选中一个节点</div>'; return; }
+  tgbNfRealPrepare(n);
   el.innerHTML = tgbNfPreviewHtml(n);
 }
 function tgbNfActiveVarSet(name) {
@@ -5297,7 +5391,9 @@ function tgbRenderInspector() {
     const gn = tgbGraph().nodes || [];
     const from = gn.find(function (x) { return x.id === selEdge.from; });
     const to = gn.find(function (x) { return x.id === selEdge.to; });
-    const bt = selEdge.branch === "yes" ? "（是）" : selEdge.branch === "no" ? "（否）" : "";
+    const brLab = tgbBranchLabels(from && from.type);
+    const bt = selEdge.branch === "yes" ? "（" + brLab.yes + "）" :
+      selEdge.branch === "no" ? "（" + brLab.no + "）" : "";
     box.innerHTML = '<div class="tgb-ins-hd" style="color:#ffd166"><i class="bi bi-link-45deg"></i> 连线属性</div>' +
       '<div class="tgb-ins-desc">连接：' + tgbEsc(from ? (from.label || from.type) : selEdge.from) + bt +
       " → " + tgbEsc(to ? (to.label || to.type) : selEdge.to) + "</div>" +
@@ -5362,21 +5458,53 @@ function tgbVarHintClose() {
   if (p) p.style.display = "none";
   TGB.varHint = null;
 }
+/* 当前 Bot 自定义变量候选项（来源：变量管理 {{vars.名称}}），与内置模板变量合并成提示列表 */
+function tgbVarHintItems() {
+  const base = (TGB.meta && TGB.meta.variables) || [];
+  const out = [];
+  base.forEach(function (v) {
+    if (v === "vars.<名称>") return;
+    out.push({ v: v, desc: TGB_VAR_DESC[v] || "模板变量", custom: false, note: "" });
+  });
+  const custom = TGB.customVars || [];
+  custom.forEach(function (r) {
+    if (!r || !r.name) return;
+    const info = tgbVarTypeInfo(r.value);
+    const desc = "自定义变量" + (info && info.short ? " · " + info.short : "");
+    out.push({
+      v: "vars." + r.name, desc: desc, note: r.note || "", custom: true,
+      val: String(r.value === undefined || r.value === null ? "" : r.value),
+    });
+  });
+  if (!custom.length) {
+    out.push({ v: "vars.<名称>", desc: "自定义变量（可在底部「变量管理」新增）", custom: false, note: "" });
+  }
+  return out;
+}
+/* 弹窗开着时，自定义变量异步加载 / 变量管理修改后实时刷新候选项 */
+function tgbVarHintRefreshOpen() {
+  const h = TGB.varHint;
+  if (!h || !h.el) return;
+  if (h.mode === "replace") tgbVarHintShowVar(h.el, { start: h.start, end: h.end, name: h.curVar, token: "" });
+  else tgbVarHintCheck(h.el);
+}
 function tgbVarPopupRender(h) {
   const p = tgbVarPopup();
   const isReplace = h.mode === "replace";
+  const isVarsKw = h.kw && String(h.kw).indexOf("vars.") === 0;
   const title = isReplace
     ? "模板变量 · 点击切换（当前「" + (h.curVar || "") + "」）"
-    : "模板变量" + (h.kw ? " · 匹配「" + tgbEsc(h.kwRaw || h.kw) + "」" : "");
+    : (isVarsKw ? "自定义变量" : "模板变量") + (h.kw ? " · 匹配「" + tgbEsc(h.kwRaw || h.kw) + "」" : "");
   const tip = isReplace ? "↑↓ 选择 · Enter / 单击 替换 · Esc 关闭" : "↑↓ 选择 · Enter 插入 · Esc 关闭";
   p.innerHTML = '<div class="tgb-var-pop-hd"><i class="bi bi-braces"></i> ' + title +
     '<span class="tip">' + tip + '</span></div>' +
-    '<div class="tgb-var-pop-list">' + h.items.map(function (v, i) {
-      const cur = isReplace && v === h.curVar;
+    '<div class="tgb-var-pop-list">' + h.items.map(function (it, i) {
+      const cur = isReplace && it.v === h.curVar;
       return '<div class="tgb-var-pop-item' + (i === h.active ? " active" : "") + (cur ? " is-cur" : "") +
-        '" data-i="' + i + '">' +
-        '<span class="v">{{' + tgbEsc(v) + "}}</span>" +
-        '<span class="desc">' + (cur ? "当前 · " : "") + tgbEsc(TGB_VAR_DESC[v] || "模板变量") + "</span></div>";
+        (it.custom ? " is-custom" : "") + '" data-i="' + i + '"' +
+        (it.val !== undefined ? ' title="值：' + tgbEsc(it.val.length > 160 ? it.val.slice(0, 160) + "…" : it.val) + '"' : "") + '>' +
+        '<span class="v">{{' + tgbEsc(it.v) + "}}</span>" +
+        '<span class="desc">' + (cur ? "当前 · " : "") + tgbEsc(it.desc) + "</span></div>";
     }).join("") + "</div>";
   const r = h.el.getBoundingClientRect();
   p.style.display = "block";
@@ -5417,9 +5545,10 @@ function tgbVarTokenAt(el, pos) {
 }
 /* 点击已有 {{变量}}：当前变量置顶第一条供切换，并高亮实时效果中对应示例值 */
 function tgbVarHintShowVar(el, tok) {
-  const vars = (TGB.meta && TGB.meta.variables) || [];
-  if (!vars.length) { tgbVarHintClose(); return; }
-  const items = [tok.name].concat(vars.filter(function (v) { return v !== tok.name; }));
+  const all = tgbVarHintItems();
+  const cur = all.filter(function (x) { return x.v === tok.name; })[0] ||
+    { v: tok.name, desc: TGB_VAR_DESC[tok.name] || "自定义变量", custom: tok.name.indexOf("vars.") === 0, note: "" };
+  const items = [cur].concat(all.filter(function (x) { return x.v !== tok.name; }));
   TGB.varHint = {
     el: el, start: tok.start, end: tok.end, mode: "replace",
     curVar: tok.name, kw: "", items: items, active: 0
@@ -5436,8 +5565,10 @@ function tgbVarHintCheck(el) {
   const m = before.match(/\{\{([^{}\n]*)$/);
   if (!m) { tgbVarHintClose(); return; }
   const kw = (m[1] || "").trim().toLowerCase();
-  const vars = (TGB.meta && TGB.meta.variables) || [];
-  const items = vars.filter(function (v) { return !kw || String(v).toLowerCase().indexOf(kw) >= 0; });
+  const items = tgbVarHintItems().filter(function (it) {
+    if (!kw) return true;
+    return (it.v + " " + it.desc + " " + (it.note || "")).toLowerCase().indexOf(kw) >= 0;
+  });
   if (!items.length) { tgbVarHintClose(); return; }
   TGB.varHint = {
     el: el, start: pos - m[0].length, end: pos, mode: "insert",
@@ -5447,8 +5578,9 @@ function tgbVarHintCheck(el) {
 }
 function tgbVarHintAccept(idx) {
   const h = TGB.varHint;
-  if (!h || !h.items[idx]) return;
-  const el = h.el, v = h.items[idx];
+  const item = h && h.items[idx];
+  if (!item) return;
+  const el = h.el, v = item.v;
   const pos = h.mode === "replace" ? h.end
     : (typeof el.selectionStart === "number" ? el.selectionStart : el.value.length);
   const ins = "{{" + v + "}}";
@@ -6018,6 +6150,7 @@ function tgbFloatOpen() {
   }
   TGB.floatOpen = true;
   TGB.floatNodeId = n.id;
+  tgbNfRealClear();
   tgbKbPreviewRefresh();
   tgbNfPreviewRefresh();
   tgbBindFormExtras(el, n, "float");
@@ -6493,36 +6626,168 @@ function tgbDeleteNode(id) {
   }
   tgbMarkDirty(); tgbRenderCanvas(); tgbRenderInspector();
 }
+/* 自动排序卡片：按流程方向（从左到右）分层排版
+   - 循环回连（回边）不参与分层，避免循环的卡片全部堆在第一层
+   - 按卡片实际高度纵向堆叠，互不重叠；同层按连线重心排序减少交叉
+   - 排完自动适配视口，可 Ctrl+Z 撤销 */
 function tgbAutoLayout() {
   const g = tgbGraph(), nodes = g.nodes || [], edges = g.edges || [];
-  if (!nodes.length) return;
-  const out = {}, indeg = {};
-  nodes.forEach(function (n) { out[n.id] = []; indeg[n.id] = 0; });
-  edges.forEach(function (e) {
-    if (out[e.from] && indeg[e.to] !== undefined) { out[e.from].push(e.to); indeg[e.to]++; }
+  if (!nodes.length) { toast("画布还没有卡片，先拖入卡片再自动排序", "err"); return; }
+  const nbox = $("tgbNodes");
+  const byId = {}, size = {}, orig = {};
+  nodes.forEach(function (n) {
+    byId[n.id] = n;
+    orig[n.id] = { x: Number(n.x || 0), y: Number(n.y || 0) };
+    let w = 208, h = 96;
+    const el = nbox && nbox.querySelector('.tgb-node[data-id="' + tgbEsc(n.id) + '"]');
+    if (el) { w = el.offsetWidth || w; h = el.offsetHeight || h; }
+    size[n.id] = { w: w, h: h };
   });
-  const layer = {}, q = [];
-  nodes.forEach(function (n) { if (!indeg[n.id]) { layer[n.id] = 0; q.push(n.id); } });
+  /* 1) 连线去重 + DFS 标出回边，只保留 DAG 边（回边不参与分层） */
+  const adj = {}, seenPair = {};
+  nodes.forEach(function (n) { adj[n.id] = []; });
+  edges.forEach(function (e) {
+    if (!e || !byId[e.from] || !byId[e.to] || e.from === e.to) return;
+    const k = e.from + ">" + e.to;
+    if (seenPair[k]) return;
+    seenPair[k] = 1;
+    adj[e.from].push(e.to);
+  });
+  const order = nodes.slice().sort(function (a, b) {
+    return (orig[a.id].y - orig[b.id].y) || (orig[a.id].x - orig[b.id].x);
+  });
+  const color = {}, dagAdj = {}, dagPred = {};
+  nodes.forEach(function (n) { color[n.id] = 0; dagAdj[n.id] = []; dagPred[n.id] = []; });
+  function dfs(id) {
+    color[id] = 1;
+    (adj[id] || []).forEach(function (to) {
+      if (color[to] === 1) return;          // 指回当前路径上的节点：回边（循环）
+      dagAdj[id].push(to); dagPred[to].push(id);
+      if (!color[to]) dfs(to);
+    });
+    color[id] = 2;
+  }
+  order.forEach(function (n) { if (!color[n.id]) dfs(n.id); });
+  /* 2) 最长路径分层（Kahn 拓扑序） */
+  const indeg = {}, layer = {}, q = [];
+  nodes.forEach(function (n) { indeg[n.id] = dagPred[n.id].length; layer[n.id] = 0; });
+  nodes.forEach(function (n) { if (!indeg[n.id]) q.push(n.id); });
   let guard = 0;
-  while (q.length && guard++ < 500) {
+  while (q.length && guard++ < 20000) {
     const id = q.shift();
-    (out[id] || []).forEach(function (to) {
-      layer[to] = Math.max(layer[to] || 0, (layer[id] || 0) + 1);
-      indeg[to]--;
-      if (!indeg[to]) q.push(to);
+    (dagAdj[id] || []).forEach(function (to) {
+      layer[to] = Math.max(layer[to], layer[id] + 1);
+      indeg[to] -= 1;
+      if (indeg[to] <= 0) q.push(to);
     });
   }
-  nodes.forEach(function (n) { if (layer[n.id] === undefined) layer[n.id] = 0; });
-  const buckets = {};
+  const connected = nodes.filter(function (n) { return dagAdj[n.id].length || dagPred[n.id].length; });
+  const isolated = nodes.filter(function (n) { return !(dagAdj[n.id].length || dagPred[n.id].length); });
+  const placement = {};   // id -> { x, y }
+  const PAD_X = 60, PAD_Y = 60, GAP_X = 74, GAP_Y = 34;
+
+  if (!connected.length) {
+    /* 全是孤立卡片：按原顺序排成网格 */
+    const cols = Math.min(4, Math.max(1, Math.ceil(Math.sqrt(nodes.length))));
+    let rowY = PAD_Y, maxX = PAD_X;
+    for (let r = 0; r * cols < order.length; r++) {
+      const row = order.slice(r * cols, r * cols + cols);
+      let colX = PAD_X, rowH = 0;
+      row.forEach(function (n) {
+        placement[n.id] = { x: Math.round(colX), y: Math.round(rowY) };
+        colX += size[n.id].w + GAP_X;
+        maxX = Math.max(maxX, colX - GAP_X);
+        rowH = Math.max(rowH, size[n.id].h);
+      });
+      rowY += rowH + GAP_Y;
+    }
+  } else {
+    /* 3) 分层 + 层内重心排序 */
+    const buckets = {};
+    let maxLayer = 0;
+    connected.forEach(function (n) {
+      const l = layer[n.id];
+      (buckets[l] = buckets[l] || []).push(n);
+      if (l > maxLayer) maxLayer = l;
+    });
+    if (isolated.length) buckets[maxLayer + 1] = isolated.slice();
+    const layerKeys = Object.keys(buckets).map(Number).sort(function (a, b) { return a - b; });
+    layerKeys.forEach(function (lk) {
+      buckets[lk].sort(function (a, b) {
+        return (orig[a.id].y - orig[b.id].y) || (orig[a.id].x - orig[b.id].x);
+      });
+    });
+    const bcMap = {};
+    function bcPass(dir) {
+      const seq = dir > 0 ? layerKeys : layerKeys.slice().reverse();
+      seq.forEach(function (lk) {
+        const arr = buckets[lk];
+        const idx = {};
+        arr.forEach(function (n, i) { idx[n.id] = i; });
+        arr.forEach(function (n) {
+          const rel = dir > 0 ? dagPred[n.id] : dagAdj[n.id];
+          const prev = buckets[lk + (dir > 0 ? -1 : 1)];
+          let sum = 0, cnt = 0;
+          if (prev) {
+            const prevIdx = {};
+            prev.forEach(function (x, j) { prevIdx[x.id] = j; });
+            (rel || []).forEach(function (pid) {
+              if (prevIdx[pid] !== undefined) { sum += prevIdx[pid]; cnt++; }
+            });
+          }
+          bcMap[n.id] = cnt ? sum / cnt : idx[n.id];
+        });
+        arr.sort(function (a, b) {
+          return (bcMap[a.id] - bcMap[b.id]) ||
+            (orig[a.id].y - orig[b.id].y) || (orig[a.id].x - orig[b.id].x);
+        });
+      });
+    }
+    bcPass(1); bcPass(-1); bcPass(1);
+    /* 4) 坐标计算：列宽按该层最大卡片宽，列高按实际高度堆叠，各列垂直居中 */
+    const colInfo = {};
+    let maxH = 0, totalW = 0;
+    layerKeys.forEach(function (lk) {
+      const arr = buckets[lk];
+      let colH = 0, colW = 0;
+      arr.forEach(function (n, i) {
+        colH += size[n.id].h + (i ? GAP_Y : 0);
+        colW = Math.max(colW, size[n.id].w);
+      });
+      colInfo[lk] = { x: PAD_X + totalW, h: colH, w: colW };
+      totalW += colW + GAP_X;
+      if (colH > maxH) maxH = colH;
+    });
+    layerKeys.forEach(function (lk) {
+      const arr = buckets[lk], ci = colInfo[lk];
+      let y = PAD_Y + (maxH - ci.h) / 2;
+      arr.forEach(function (n) {
+        placement[n.id] = { x: Math.round(ci.x), y: Math.round(y) };
+        y += size[n.id].h + GAP_Y;
+      });
+    });
+  }
+  /* 5) 写入坐标 + 适配视口（自动缩放到能看全所有卡片） */
+  let maxX = 0, maxY = 0;
   nodes.forEach(function (n) {
-    const l = layer[n.id]; (buckets[l] = buckets[l] || []).push(n);
+    const p = placement[n.id] || { x: PAD_X, y: PAD_Y };
+    n.x = p.x; n.y = p.y;
+    maxX = Math.max(maxX, p.x + size[n.id].w);
+    maxY = Math.max(maxY, p.y + size[n.id].h);
   });
-  Object.keys(buckets).forEach(function (k) {
-    buckets[k].forEach(function (n, i) { n.x = 60 + Number(k) * 290; n.y = 70 + i * 160; });
-  });
-  TGB.scale = Math.min(TGB.scale, .9); TGB.panX = 0; TGB.panY = 0;
-  tgbMarkDirty(); tgbRenderCanvas();
-  toast("已按流程层次自动整理节点", "ok");
+  const stage = $("tgbStage");
+  const sw = stage ? stage.clientWidth : 0, sh = stage ? stage.clientHeight : 0;
+  if (sw > 120 && sh > 120) {
+    const fit = Math.min((sw - 80) / Math.max(1, maxX), (sh - 80) / Math.max(1, maxY));
+    TGB.scale = Math.max(.35, Math.min(1, fit));
+    TGB.panX = Math.max(16, (sw - maxX * TGB.scale) / 2);
+    TGB.panY = Math.max(16, (sh - maxY * TGB.scale) / 2);
+  } else {
+    TGB.scale = 1; TGB.panX = 0; TGB.panY = 0;
+  }
+  tgbMarkDirty();
+  tgbRenderCanvas();
+  toast("已自动排序 " + nodes.length + " 张卡片（按流程从左到右排版，Ctrl+Z 可撤销）", "ok");
 }
 
 /* ---------------- 保存 / 启停 / 验证 / 测试 / 日志 ---------------- */
@@ -8279,6 +8544,82 @@ function tgbDbSources(botId) {
                             sub: "data/tgbot/" + botId + ".db" }]);
 }
 /* ---------------- 变量管理：Bot 全局变量（模板 {{vars.名称}}） ---------------- */
+/* 自动分析变量值的数据类型（与循环 / 数组处理引擎的解析规则保持一致） */
+function tgbTryParseVarLiteral(t) {
+  const s = String(t || "").trim();
+  if (!s) return undefined;
+  const first = s.charAt(0), last = s.charAt(s.length - 1);
+  if (!((first === "[" && last === "]") || (first === "{" && last === "}"))) return undefined;
+  try { return JSON.parse(s); } catch (e) { /* 继续尝试 Python 字面量 */ }
+  if (s.indexOf('"') < 0) {
+    try {
+      const js = s.replace(/'/g, '"')
+        .replace(/\bTrue\b/g, "true").replace(/\bFalse\b/g, "false").replace(/\bNone\b/g, "null");
+      return JSON.parse(js);
+    } catch (e2) { /* 解析失败按普通文本处理 */ }
+  }
+  return null;
+}
+function tgbVarAtomType(x) {
+  if (x === null || x === undefined) return "空值";
+  if (Array.isArray(x)) return "数组";
+  if (typeof x === "object") return "对象";
+  if (typeof x === "number") return "数字";
+  if (typeof x === "boolean") return "布尔";
+  return "文本";
+}
+function tgbVarTypeInfo(raw) {
+  const s = String(raw === undefined || raw === null ? "" : raw);
+  const t = s.trim();
+  if (!t) return { kind: "empty", tag: "空值", short: "空值", detail: "未填写内容，保存后为空字符串", hint: "" };
+  const lit = tgbTryParseVarLiteral(t);
+  if (Array.isArray(lit)) {
+    const kinds = {};
+    lit.forEach(function (x) { kinds[tgbVarAtomType(x)] = 1; });
+    const kk = Object.keys(kinds);
+    const elem = kk.length > 1 ? "混合" : (kk[0] || "无元素");
+    const sample = lit.length ? "，如 " + JSON.stringify(lit[0]).slice(0, 30) : "";
+    return {
+      kind: "array", tag: "列表（数组）", short: "列表 · " + lit.length + " 项",
+      detail: "数组 · 共 " + lit.length + " 项 · 元素：" + elem + sample,
+      hint: "可填到「循环」卡片列表内容 {{vars.变量名}} 逐项遍历；普通模板里引用会整体输出",
+    };
+  }
+  if (lit && typeof lit === "object") {
+    const ks = Object.keys(lit);
+    return {
+      kind: "object", tag: "对象（键值）", short: "对象 · " + ks.length + " 字段",
+      detail: "对象 · 共 " + ks.length + " 个字段：" + (ks.slice(0, 6).join("、") || "（空对象）"),
+      hint: "循环对象数组时用 {{vars.变量名.字段}} 取字段值",
+    };
+  }
+  if (/^-?\d+(\.\d+)?$/.test(t)) {
+    return {
+      kind: "number", tag: "数字", short: "数字",
+      detail: (/\./.test(t) ? "小数" : "整数") + " · 可参与条件比较 / 求和等数值运算", hint: "",
+    };
+  }
+  if (/^(true|false)$/i.test(t)) {
+    return { kind: "bool", tag: "布尔值", short: "布尔", detail: "真 / 假 · 可参与条件判断", hint: "" };
+  }
+  const lines = t.split(/\r?\n/);
+  if (lines.length > 1) {
+    const n = lines.filter(function (x) { return x.trim() !== ""; }).length;
+    return {
+      kind: "multiline", tag: "多行文本", short: "多行 · " + n + " 行",
+      detail: "多行文本 · 共 " + n + " 个非空行",
+      hint: "填到「循环」卡片列表内容时按每行一项解析",
+    };
+  }
+  return { kind: "text", tag: "文本", short: "文本", detail: "单行文本 · 共 " + t.length + " 个字符", hint: "" };
+}
+function tgbVarTypeHtml(raw) {
+  const info = tgbVarTypeInfo(raw);
+  return '<span class="tgb-vm-type-tag tgb-vm-t-' + info.kind + '">' + tgbEsc(info.tag) + "</span>" +
+    '<span class="tgb-vm-type-detail">' + tgbEsc(info.detail) + "</span>" +
+    (info.hint ? '<span class="tgb-vm-type-hint"><i class="bi bi-info-circle"></i> ' +
+      tgbEsc(info.hint) + "</span>" : "");
+}
 function tgbVarsFormHtml(v, editing) {
   v = v || {};
   return '<div class="tgb-vm-form">' +
@@ -8286,7 +8627,9 @@ function tgbVarsFormHtml(v, editing) {
       '<input id="tgbVarName" type="text" placeholder="如 vip_level（字母 / 数字 / 下划线 / 点）" value="' +
       tgbEsc(v.name || "") + '"' + (editing ? " disabled" : "") + "></div>" +
     '<div class="tgb-vm-form-row"><label>变量值</label>' +
-      '<textarea id="tgbVarValue" rows="2" placeholder="变量值，支持多行文本">' + tgbEsc(v.value || "") + "</textarea></div>" +
+      '<textarea id="tgbVarValue" rows="2" placeholder="变量值，支持多行文本、数组如 [&quot;A&quot;,&quot;B&quot;]">' + tgbEsc(v.value || "") + "</textarea></div>" +
+    '<div class="tgb-vm-form-row"><label>数据类型</label>' +
+      '<div class="tgb-vm-type-box" id="tgbVarTypeBox">' + tgbVarTypeHtml(v.value || "") + "</div></div>" +
     '<div class="tgb-vm-form-row"><label>备注</label>' +
       '<input id="tgbVarNote" type="text" placeholder="可选，说明这个变量给哪个节点用" value="' +
       tgbEsc(v.note || "") + '"></div>' +
@@ -8515,9 +8858,12 @@ function tgbRenderVars() {
     html += '<div class="tgb-vm-list">' + rows.map(function (r) {
       const isEd = r.name === editName;
       const val = String(r.value === undefined || r.value === null ? "" : r.value);
+      const tinfo = tgbVarTypeInfo(val);
       return '<div class="tgb-vm-row' + (isEd ? " editing" : "") + '">' +
         '<div class="tgb-vm-hd">' +
           '<code class="tgb-vm-name">{{vars.' + tgbEsc(r.name) + "}}</code>" +
+          '<span class="tgb-vm-type-badge tgb-vm-t-' + tinfo.kind + '" title="' + tgbEsc(tinfo.tag + " · " + tinfo.detail) + '">' +
+            tgbEsc(tinfo.short) + "</span>" +
           (r.note ? '<span class="tgb-vm-note">' + tgbEsc(r.note) + "</span>" : "") +
           '<span class="tgb-vm-time">' + (r.updated_at ? tgbTime(r.updated_at) : "") + "</span>" +
           '<span class="tgb-vm-ops">' +
@@ -8563,6 +8909,14 @@ function tgbRenderVars() {
     tgbRenderPhBody();
   });
   onEl(box.querySelector("#tgbVarsRefresh"), function () { tgbLoadVars(TGB.varsBot); });
+  /* 变量值实时输入时自动刷新「数据类型」分析结果 */
+  const varValEl = box.querySelector("#tgbVarValue");
+  const varTypeBox = box.querySelector("#tgbVarTypeBox");
+  if (varValEl && varTypeBox) {
+    varValEl.addEventListener("input", function () {
+      varTypeBox.innerHTML = tgbVarTypeHtml(varValEl.value);
+    });
+  }
   onEl(box.querySelector("#tgbVarsAdd"), function () {
     TGB.varsAdd = true; TGB.varsEdit = ""; tgbRenderVars();
     const nm = box.querySelector("#tgbVarName"); if (nm) nm.focus();
@@ -8592,6 +8946,20 @@ function tgbRenderVars() {
     });
   });
 }
+/* 切换 Bot 时就预取该 Bot 的自定义变量，保证输入框 {{ 提示里能直接看到 {{vars.名称}} */
+function tgbVarsPrefetch(botId) {
+  if (TGB.customVarsBot === botId) return;
+  TGB.customVarsBot = botId || "";
+  TGB.customVars = [];
+  if (!botId) return;
+  tgbApi("/api/tgbot/vars?bot_id=" + encodeURIComponent(botId)).then(function (d) {
+    if (!d || !d.ok || TGB.customVarsBot !== botId) return;
+    TGB.customVars = d.vars || [];
+    if (TGB.varsBot === botId) TGB.varsRows = TGB.customVars;
+    tgbVarHintRefreshOpen();
+    tgbNfPreviewRefresh();
+  }).catch(function () {});
+}
 function tgbLoadVars(botId) {
   const box = $("tgbVarsPane");
   if (!box || !botId) return;
@@ -8608,8 +8976,12 @@ function tgbLoadVars(botId) {
       return;
     }
     TGB.varsRows = d.vars || [];
+    TGB.customVars = TGB.varsRows;
+    TGB.customVarsBot = botId;
     if (d.template_vars) TGB.varsMeta = d.template_vars;
     tgbRenderVars();
+    tgbVarHintRefreshOpen();
+    tgbNfPreviewRefresh();
   }).catch(function (e) {
     box.innerHTML = '<div style="color:#fb7185">' + tgbEsc(tgbErr(e, "加载变量失败")) + "</div>";
   });

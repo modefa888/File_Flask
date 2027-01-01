@@ -27,9 +27,14 @@ const TGB = {
   tplCat: "",             // 全部模板：分类筛选（"" 全部 / base / test / 自定义分类 key）
   tplKeyword: "",         // 全部模板：搜索词
   currentId: "",
-  draft: null,             // { id, name, bot_type, token, api_base, proxy, graph, enabled }
+  draft: null,             // { id, name, bot_type, token, api_base, proxy, canvases:[{id,name,graph}], canvasId, graph, enabled }
+  canvasByBot: {},         // bot_id -> 上次停留的画布 ID（切换 Bot / 保存后恢复）
   selectedId: "",
+  selectedIds: [],         // 多选节点 ID 列表（Ctrl+A / 框选 / Ctrl+点击）
   selectedEdge: "",
+  marquee: null,           // 画布框选状态
+  selectMode: false,       // 框选模式：开启后空白处左键拖动框选节点（关闭时左键拖动平移画布）
+  clipboard: null,         // 节点/连线剪贴板（可跨 Bot 画布粘贴）
   lastVerifyErr: "",       // 最近一次 Token 验证失败的完整中文错误
   scale: 1, panX: 0, panY: 0,
   bottomTab: "test",
@@ -288,7 +293,7 @@ function tgbLoadMeta() {
       TGB.meta = d;
       tgbBadge(d.workers);
       // 会话恢复可能抢在 meta 返回前就打开了工作台，这里补画节点库与类型下拉
-      if ($("tgbPalette")) { tgbRenderPalette(); tgbRenderTypeOptions(); }
+      if ($("tgbPalette")) { tgbRenderPalette(); tgbRenderCanvasOptions(); }
     }
     return d;
   });
@@ -554,7 +559,10 @@ function tgbBuildApp() {
     '<span class="tgb-logo"><i class="bi bi-telegram"></i></span>' +
     '<select id="tgbBotSelect" title="切换当前编辑的 Bot"></select>' +
     '<input id="tgbName" type="text" placeholder="Bot 名称" title="Bot 名称">' +
-    '<select id="tgbType" title="Bot 类型（决定默认模板）"></select>' +
+    '<select id="tgbCanvasSelect" title="切换当前画布"></select>' +
+    '<button class="tgb-btn" id="tgbCanvasNew" title="新建画布（选择模板）"><i class="bi bi-plus-lg"></i> 新建画布</button>' +
+    '<button class="tgb-btn tgb-icon-btn" id="tgbCanvasRename" title="重命名当前画布"><i class="bi bi-pencil"></i></button>' +
+    '<button class="tgb-btn tgb-icon-btn danger" id="tgbCanvasDel" title="删除当前画布" style="display:none"><i class="bi bi-trash3"></i></button>' +
     '<button class="tgb-btn tgb-icon-btn" id="tgbSettings" title="Bot 设置（Token / API 地址 / 代理）"><i class="bi bi-gear"></i></button>' +
     "</div><div class=\"tgb-bar-right\">" +
     '<span class="tgb-status" id="tgbStatus"></span>' +
@@ -577,6 +585,7 @@ function tgbBuildApp() {
     '<div class="tgb-nodes" id="tgbNodes"></div>' +
     "</div>" +
     '<div class="tgb-stage-tools">' +
+    '<button id="tgbSelectMode" title="框选模式：开启后拖动空白处框选卡片（Shift/Ctrl+拖动也可框选）"><i class="bi bi-cursor"></i></button>' +
     '<button id="tgbCanvasSearch" title="搜索画布内容（Ctrl+F）"><i class="bi bi-search"></i></button>' +
     '<button id="tgbUndo" title="撤销（Ctrl+Z）"><i class="bi bi-arrow-counterclockwise"></i></button>' +
     '<button id="tgbRedo" title="重做（Ctrl+Y）"><i class="bi bi-arrow-clockwise"></i></button>' +
@@ -828,6 +837,7 @@ function tgbCfgAutoSaveFlush() {
     proxy: d.proxy || "",
     avatar: d.avatar || "",
     graph: tgbGraph(),
+    canvases: tgbCanvasPayload(),
   };
   if (!body.name) delete body.name;
   const url = isNew ? "/api/tgbot/bots"
@@ -1085,7 +1095,7 @@ function tgbOpenWorkbench(botId, opts) {
     renderTabsAll();
     tgbBindWorkbench();
     tgbRenderPalette();
-    tgbRenderTypeOptions();
+    tgbRenderCanvasOptions();
   }
   activate(tab);
   tgbAutoExpandInit();
@@ -1104,6 +1114,29 @@ function tgbOpenWorkbench(botId, opts) {
   return tab;
 }
 
+/* 把服务端返回的 Bot 数据规范成草稿画布列表 [{id,name,graph}]（旧 Bot 只有 graph 时生成主画布） */
+function tgbDraftCanvases(bot) {
+  let list;
+  if (bot && Array.isArray(bot.canvases) && bot.canvases.length) {
+    list = JSON.parse(JSON.stringify(bot.canvases));
+  } else {
+    list = [{ id: "main", name: "主画布",
+      graph: JSON.parse(JSON.stringify((bot && bot.graph) || { nodes: [], edges: [] })) }];
+  }
+  const seen = Object.create(null);
+  list = list.map(function (c, i) {
+    if (!c || typeof c !== "object") c = {};
+    if (!c.id || seen[c.id]) c.id = "c" + Math.random().toString(36).slice(2, 8);
+    seen[c.id] = 1;
+    if (!c.name) c.name = "画布 " + (i + 1);
+    if (!c.graph || typeof c.graph !== "object") c.graph = { nodes: [], edges: [] };
+    if (!Array.isArray(c.graph.nodes)) c.graph.nodes = [];
+    if (!Array.isArray(c.graph.edges)) c.graph.edges = [];
+    return c;
+  });
+  return list.length ? list : [{ id: "main", name: "主画布", graph: { nodes: [], edges: [] } }];
+}
+
 function tgbSelectBot(id, keepUndo) {
   // 切换 Bot 前若当前画布有未保存修改，先自动保存当前 Bot；保存失败则阻止切换，避免编辑丢失
   const _curDraft = TGB.draft;
@@ -1114,10 +1147,12 @@ function tgbSelectBot(id, keepUndo) {
       tgbCfgAutoSaveFlush();
     }
     TGB._switchSaving = true;
+    const _saveCanvases = tgbCanvasPayload();
     const _saveBody = {
       name: String(_curDraft.name || "").trim(), bot_type: _curDraft.bot_type,
       token: _curDraft.token, api_base: _curDraft.api_base, proxy: _curDraft.proxy,
       avatar: _curDraft.avatar || "", graph: JSON.parse(JSON.stringify(tgbGraph())),
+      canvases: _saveCanvases,
     };
     tgbApi("/api/tgbot/bots/" + encodeURIComponent(_curDraft.id), _saveBody, "PUT")
       .then(function (res) {
@@ -1131,6 +1166,7 @@ function tgbSelectBot(id, keepUndo) {
         const _oldBot = tgbBotById(_curDraft.id);
         if (_oldBot) {
           _oldBot.graph = _saveBody.graph;
+          _oldBot.canvases = _saveCanvases;
           if (_saveBody.name) _oldBot.name = _saveBody.name;
           _oldBot.has_token = !!((res.bot && res.bot.has_token) || _oldBot.has_token);
         }
@@ -1146,25 +1182,31 @@ function tgbSelectBot(id, keepUndo) {
   TGB.currentId = id || "";
   try { localStorage.setItem("ide.tgbot.currentBot", TGB.currentId); } catch (_) {}
   TGB.selectedId = "";
+  TGB.selectedIds = [];
   TGB.selectedEdge = "";
   TGB.lastVerifyErr = "";
+  tgbDragStateClean();
   tgbCSearchReset();
   tgbFlowClear();
   tgbSimClearTimers();
   TGB.simMsgs = [];
   const bot = tgbBotById(id);
   if (bot) {
+    const _canvases = tgbDraftCanvases(bot);
+    const _remember = TGB.canvasByBot[bot.id] || "";
+    const _cur = _canvases.find(function (c) { return c.id === _remember; }) || _canvases[0];
     TGB.draft = {
       id: bot.id, name: bot.name, bot_type: bot.bot_type, token: bot.token || "",
       has_token: !!bot.has_token,
       api_base: bot.api_base || "https://api.telegram.org", proxy: bot.proxy || "",
       avatar: bot.avatar || "", enabled: !!bot.enabled,
-      graph: JSON.parse(JSON.stringify(bot.graph || { nodes: [], edges: [] })),
+      canvases: _canvases, canvasId: _cur.id, graph: _cur.graph,
     };
   } else {
+    const _empty = { nodes: [], edges: [] };
     TGB.draft = { id: "", name: "", bot_type: "flow", token: "", has_token: false,
       api_base: "https://api.telegram.org", proxy: "", enabled: false,
-      graph: { nodes: [], edges: [] } };
+      canvases: [{ id: "main", name: "主画布", graph: _empty }], canvasId: "main", graph: _empty };
   }
   TGB.dirty = false;
   if (keepUndo) { TGB.undoBase = tgbGraphSnap(); TGB.undoMergeKey = ""; tgbSyncUndoButtons(); }
@@ -1194,14 +1236,21 @@ function tgbSyncSelect() {
   }).join("");
   if (tgbBotById(TGB.currentId)) sel.value = TGB.currentId;
 }
-function tgbRenderTypeOptions() {
-  const sel = $("tgbType");
+function tgbRenderCanvasOptions() {
+  const sel = $("tgbCanvasSelect");
   if (!sel) return;
-  const keep = (TGB.draft && TGB.draft.bot_type) || sel.value;
-  sel.innerHTML = (TGB.meta.bot_types || []).map(function (t) {
-    return '<option value="' + tgbEsc(t.id) + '">' + tgbEsc(t.name) + "</option>";
+  const d = TGB.draft;
+  const list = d ? tgbCanvasEnsure() : [];
+  const cur = d ? (list.find(function (c) { return c.id === d.canvasId; }) || list[0]) : null;
+  sel.innerHTML = list.map(function (c, i) {
+    return '<option value="' + tgbEsc(c.id) + '">画布 ' + (i + 1) + ' · ' + tgbEsc(c.name) + "</option>";
   }).join("");
-  if (keep) sel.value = keep;
+  if (cur) sel.value = cur.id;
+  sel.title = list.length > 1
+    ? "共 " + list.length + " 个画布：事件按画布顺序依次匹配，首个命中的画布执行"
+    : "当前 Bot 只有 1 个画布，点击右侧「新建画布」可添加";
+  const del = $("tgbCanvasDel");
+  if (del) del.style.display = list.length > 1 ? "" : "none";
 }
 /* 功能卡片二级分类：主分组 -> 子分类（key / 名称 / 图标） */
 const TGB_CAT_TREE = {
@@ -1796,8 +1845,9 @@ function tgbTplApply(tid) {
     return;
   }
   TGB.draft.bot_type = tid;
-  TGB.draft.graph = JSON.parse(JSON.stringify(tpl));
-  TGB.selectedId = ""; TGB.selectedEdge = "";
+  const _cid = (tgbCanvasCurrent() || {}).id || "main";
+  tgbSetGraph(tgbCanvasRekey(tpl, _cid));
+  TGB.selectedId = ""; TGB.selectedIds = []; TGB.selectedEdge = "";
   TGB.panX = 0; TGB.panY = 0; TGB.scale = 1;
   tgbRenderApp();
   tgbMarkDirty();
@@ -1882,7 +1932,9 @@ function tgbRenderApp() {
   set("tgbApiBase", d.api_base);
   set("tgbProxy", d.proxy);
   set("tgbAvatar", d.avatar);
-  const sel = $("tgbType"); if (sel) sel.value = d.bot_type;
+  tgbRenderCanvasOptions();
+  const _sm = $("tgbSelectMode"); if (_sm) _sm.classList.toggle("on", !!TGB.selectMode);
+  const _stg = $("tgbStage"); if (_stg) _stg.classList.toggle("select-mode", !!TGB.selectMode);
   const bs = $("tgbBotSelect"); if (bs && tgbBotById(d.id)) bs.value = d.id;
   tgbSyncTopToggle();
   const st = $("tgbStatus");
@@ -1921,8 +1973,8 @@ function tgbUndoStep(stack, other, tip) {
   const cur = tgbGraphSnap();
   const prev = stack.pop();
   other.push(cur);
-  TGB.draft.graph = JSON.parse(prev);
-  TGB.selectedId = ""; TGB.selectedEdge = "";
+  tgbSetGraph(JSON.parse(prev));
+  TGB.selectedId = ""; TGB.selectedIds = []; TGB.selectedEdge = "";
   TGB.dirty = true;
   TGB.undoBase = prev; TGB.undoMergeKey = "";
   tgbRenderApp();
@@ -1931,18 +1983,222 @@ function tgbUndoStep(stack, other, tip) {
 function tgbUndo() { tgbUndoStep(TGB.undoStack, TGB.redoStack, "已撤销上一步操作"); }
 function tgbRedo() { tgbUndoStep(TGB.redoStack, TGB.undoStack, "已重做操作"); }
 
-/* ---------------- 画布：节点 / 连线渲染 ---------------- */
+/* ---------------- 多画布：同一 Bot 共享 Token / 数据，可切换多个画布 ---------------- */
+function tgbCanvasEnsure() {
+  const d = TGB.draft;
+  if (!d) return [];
+  if (!Array.isArray(d.canvases) || !d.canvases.length) {
+    const g = d.graph && typeof d.graph === "object" ? d.graph : { nodes: [], edges: [] };
+    d.canvases = [{ id: "main", name: "主画布", graph: g }];
+  }
+  const seen = Object.create(null);
+  d.canvases = d.canvases.map(function (c, i) {
+    if (!c || typeof c !== "object") c = {};
+    if (!c.id || seen[c.id]) c.id = "c" + Math.random().toString(36).slice(2, 8);
+    seen[c.id] = 1;
+    if (!c.name) c.name = "画布 " + (i + 1);
+    if (!c.graph || typeof c.graph !== "object") c.graph = { nodes: [], edges: [] };
+    if (!Array.isArray(c.graph.nodes)) c.graph.nodes = [];
+    if (!Array.isArray(c.graph.edges)) c.graph.edges = [];
+    return c;
+  });
+  const cur = d.canvases.find(function (c) { return c.id === d.canvasId; }) || d.canvases[0];
+  d.canvasId = cur.id;
+  if (d.graph !== cur.graph) d.graph = cur.graph;
+  return d.canvases;
+}
+function tgbCanvasCurrent() {
+  const list = tgbCanvasEnsure();
+  if (!list.length) return null;
+  return list.find(function (c) { return c.id === TGB.draft.canvasId; }) || list[0];
+}
 function tgbGraph() {
   if (!TGB.draft) return { nodes: [], edges: [] };
-  if (!TGB.draft.graph) TGB.draft.graph = { nodes: [], edges: [] };
-  if (!Array.isArray(TGB.draft.graph.nodes)) TGB.draft.graph.nodes = [];
-  if (!Array.isArray(TGB.draft.graph.edges)) TGB.draft.graph.edges = [];
-  return TGB.draft.graph;
+  const cur = tgbCanvasCurrent();
+  if (!cur) return { nodes: [], edges: [] };
+  if (!cur.graph) cur.graph = { nodes: [], edges: [] };
+  if (!Array.isArray(cur.graph.nodes)) cur.graph.nodes = [];
+  if (!Array.isArray(cur.graph.edges)) cur.graph.edges = [];
+  TGB.draft.graph = cur.graph;
+  return cur.graph;
 }
+function tgbSetGraph(g) {
+  const d = TGB.draft;
+  if (!d) return;
+  const cur = tgbCanvasCurrent();
+  if (!cur) return;
+  const ng = g && typeof g === "object" ? g : { nodes: [], edges: [] };
+  if (!Array.isArray(ng.nodes)) ng.nodes = [];
+  if (!Array.isArray(ng.edges)) ng.edges = [];
+  cur.graph = ng;
+  d.graph = ng;
+}
+function tgbCanvasPayload() {
+  if (!TGB.draft) return [];
+  const list = tgbCanvasEnsure();
+  const cur = list.find(function (c) { return c.id === TGB.draft.canvasId; }) || list[0];
+  if (cur) cur.graph = tgbGraph();
+  return list.map(function (c) { return { id: c.id, name: c.name, graph: c.graph }; });
+}
+function tgbNewCanvasId() {
+  return "c" + Date.now().toString(36).slice(-4) + Math.random().toString(36).slice(2, 6);
+}
+/* 模板节点 ID 重新编号（前缀当前画布 ID），避免多画布间节点 / 回调 ID 冲突 */
+function tgbCanvasRekey(graph, cid) {
+  const g = JSON.parse(JSON.stringify(graph || { nodes: [], edges: [] }));
+  const prefix = String(cid || "").replace(/[^a-zA-Z0-9_]/g, "") + "_";
+  const map = Object.create(null);
+  (Array.isArray(g.nodes) ? g.nodes : []).forEach(function (n) {
+    if (!n || typeof n !== "object") return;
+    const old = String(n.id || "");
+    const nid = old ? prefix + old : prefix + Math.random().toString(36).slice(2, 8);
+    if (old) map[old] = nid;
+    n.id = nid;
+  });
+  (Array.isArray(g.edges) ? g.edges : []).forEach(function (e) {
+    if (!e || typeof e !== "object") return;
+    if (map[e.from]) e.from = map[e.from];
+    if (map[e.to]) e.to = map[e.to];
+    if (e.id) e.id = prefix + e.id;
+  });
+  return g;
+}
+function tgbCanvasSwitch(cid, silent) {
+  const d = TGB.draft;
+  if (!d || !cid) return;
+  const list = tgbCanvasEnsure();
+  const cur = list.find(function (c) { return c.id === cid; });
+  if (!cur) return;
+  d.canvasId = cur.id;
+  d.graph = cur.graph;
+  TGB.canvasByBot[d.id || ""] = cur.id;
+  TGB.selectedId = ""; TGB.selectedIds = []; TGB.selectedEdge = "";
+  TGB.linkFrom = null; TGB.tmpWire = null;
+  TGB.panX = 0; TGB.panY = 0; TGB.scale = 1;
+  tgbDragStateClean();
+  tgbCSearchReset();
+  tgbFlowClear();
+  tgbUndoReset();
+  tgbRenderApp();
+  if (!silent) toast("已切换到画布「" + cur.name + "」", "ok");
+}
+function tgbCanvasRename() {
+  const d = TGB.draft;
+  if (!d) return;
+  const cur = tgbCanvasCurrent();
+  if (!cur) return;
+  const oldName = cur.name || "";
+  const ask = (typeof uiPrompt === "function") ? uiPrompt : window.uiPrompt;
+  if (typeof ask !== "function") return;
+  Promise.resolve(ask("重命名画布", oldName, "输入画布名称")).then(function (val) {
+    if (val === null || val === undefined) return;
+    const nm = String(val).trim().slice(0, 60);
+    if (!nm || nm === oldName) return;
+    const c = tgbCanvasCurrent();
+    if (!c || c.id !== cur.id) return;
+    c.name = nm;
+    tgbRenderCanvasOptions();
+    tgbMarkDirty();
+    toast("画布已重命名为「" + nm + "」，保存 Bot 后生效", "ok");
+  });
+}
+function tgbCanvasDelete() {
+  const d = TGB.draft;
+  if (!d) return;
+  const list = tgbCanvasEnsure();
+  if (list.length <= 1) { toast("至少保留 1 个画布", "err"); return; }
+  const cur = list.find(function (c) { return c.id === d.canvasId; }) || list[0];
+  const doDel = function () {
+    const cur2 = tgbCanvasEnsure().find(function (c) { return c.id === d.canvasId; }) || list[0];
+    const idx = list.indexOf(cur2);
+    const next = list[idx + 1] || list[idx - 1] || list[0];
+    d.canvases = list.filter(function (c) { return c !== cur2; });
+    tgbCanvasSwitch(next.id, true);
+    tgbMarkDirty();
+    toast("已删除画布「" + cur2.name + "」，保存 Bot 后生效", "ok");
+  };
+  if (typeof uiConfirm === "function") {
+    Promise.resolve(uiConfirm("删除画布", "确定删除画布「" + cur.name + "」及其全部节点吗？保存 Bot 后生效。",
+      "删除", true)).then(function (ok) { if (ok) doDel(); });
+  } else doDel();
+}
+function tgbCanvasNewDialog() {
+  if (!TGB.draft) { toast("请先打开或新建一个 Bot", "err"); return; }
+  const ov = $("modalOverlay");
+  if (!ov) return;
+  const list = tgbCanvasEnsure();
+  if (list.length >= 20) { toast("单个 Bot 最多 20 个画布", "err"); return; }
+  const types = TGB.meta.bot_types || [];
+  const baseTypes = types.filter(function (t) { return t.group !== "test"; });
+  const testTypes = types.filter(function (t) { return t.group === "test"; });
+  let sel = (baseTypes[0] || types[0] || {}).id || "flow";
+  const defName = "画布 " + (list.length + 1);
+  const cardsOf = function (arr) {
+    return arr.map(function (t) {
+      const tpl = (TGB.meta.templates || {})[t.id];
+      const hasTpl = !!(tpl && Array.isArray(tpl.nodes) && tpl.nodes.length);
+      return '<div class="tgb-wiz-card' + (t.id === sel ? " sel" : "") + '" data-t="' + tgbEsc(t.id) +
+        '" style="--tgb-color:' + tgbEsc(t.color) + '">' +
+        '<div class="tgb-wiz-card-hd"><i class="bi ' + tgbEsc(t.icon) + '"></i><span>' + tgbEsc(t.name) + "</span>" +
+        (hasTpl ? "" : '<small class="tgb-cv-tpl-empty">空白</small>') + "</div>" +
+        "<p>" + tgbEsc(t.desc) + "</p></div>";
+    }).join("");
+  };
+  const sectionOf = function (title, note, arr) {
+    return arr.length ? '<div class="tgb-wiz-sec"><div class="tgb-wiz-sec-t">' + title +
+      "<small>" + note + "</small></div>" +
+      '<div class="tgb-wiz-grid">' + cardsOf(arr) + "</div></div>" : "";
+  };
+  ov.innerHTML = '<div class="ide-modal wide tgb-wizard tgb-cv-dialog">' +
+    '<div class="m-title"><i class="bi bi-window-stack"></i><span>新建画布 · 选择模板</span></div>' +
+    '<div class="m-body"><div class="tgb-wiz-groups">' +
+    sectionOf("基础模板", "为当前 Bot 新增一个独立画布并预置节点流", baseTypes) +
+    sectionOf("测试模板", "按全部功能卡片编排的示例画布", testTypes) +
+    "</div>" +
+    '<div class="tgb-wiz-fields">' +
+    '<label>画布名称</label><input id="tgbCvName" value="' + tgbEsc(defName) + '" placeholder="例如：客服问答">' +
+    '<div class="tgb-cv-tip"><i class="bi bi-info-circle"></i> 同一 Bot 的多个画布共用 Token 与数据，保存后全部画布生效；收到消息时按画布顺序依次匹配，首个命中的画布执行。</div>' +
+    "</div></div>" +
+    '<div class="m-foot"><button class="m-cancel" id="tgbCvCancel">取消</button>' +
+    '<button class="m-ok" id="tgbCvOk">创建画布</button></div></div>';
+  ov.classList.add("show");
+  const openedAt = Date.now();
+  const close = function () { ov.classList.remove("show"); ov.innerHTML = ""; };
+  ov.querySelectorAll(".tgb-wiz-card").forEach(function (c) {
+    c.onclick = function () {
+      ov.querySelectorAll(".tgb-wiz-card").forEach(function (x) { x.classList.remove("sel"); });
+      c.classList.add("sel");
+      sel = c.dataset.t;
+    };
+  });
+  $("tgbCvCancel").onclick = close;
+  $("tgbCvOk").onclick = function () {
+    const nm = ((($("tgbCvName") || {}).value) || "").trim() || defName;
+    const tpl = (TGB.meta.templates || {})[sel];
+    const cid = tgbNewCanvasId();
+    const graph = (tpl && Array.isArray(tpl.nodes))
+      ? tgbCanvasRekey(tpl, cid) : { nodes: [], edges: [] };
+    const curList = tgbCanvasEnsure();
+    if (curList.length >= 20) { toast("单个 Bot 最多 20 个画布", "err"); return; }
+    curList.push({ id: cid, name: nm, graph: graph });
+    close();
+    tgbCanvasSwitch(cid, true);
+    tgbMarkDirty();
+    toast("已新建画布「" + nm + "」，保存 Bot 后生效", "ok");
+  };
+  ov.onmousedown = function (e) { if (Date.now() - openedAt > 320 && e.target === ov) close(); };
+  ov.onkeydown = function (e) { if (Date.now() - openedAt > 320 && e.key === "Escape") close(); };
+  setTimeout(function () { const i = $("tgbCvName"); if (i) { i.focus(); i.select(); } }, 0);
+}
+
+/* ---------------- 画布：节点 / 连线渲染 ---------------- */
 
 /* 从当前节点图自动提取「命令」与「按钮功能」供测试区下拉框选择 */
 function tgbTestOptions() {
-  const nodes = tgbGraph().nodes || [];
+  const nodes = [];
+  tgbCanvasEnsure().forEach(function (c) {
+    (c.graph.nodes || []).forEach(function (n) { nodes.push(n); });
+  });
   const cmds = [], btns = [], seenC = Object.create(null), seenB = Object.create(null);
   const addBtn = function (kind, cb, label) {
     const sig = kind + "|" + cb;   // 按回调数据去重，同一按钮功能只显示一次
@@ -2252,7 +2508,7 @@ function tgbAddNode(type, x, y) {
   const n = { id: "n" + Math.random().toString(36).slice(2, 9), type: type,
     x: Math.round(x), y: Math.round(y), label: spec.name, params: p };
   tgbGraph().nodes.push(n);
-  TGB.selectedId = n.id; TGB.selectedEdge = "";
+  TGB.selectedId = n.id; TGB.selectedIds = [n.id]; TGB.selectedEdge = "";
   TGB.dirty = true;
   tgbRenderCanvas(); tgbRenderInspector(); tgbMarkDirty();
   return n;
@@ -2277,7 +2533,7 @@ function tgbNodeHtml(n) {
     (edges.some(function (e) { return e.from === n.id && !(e.branch || ""); }) ? " has-out" : "") +
     (edges.some(function (e) { return e.from === n.id && e.branch === "yes"; }) ? " has-yes" : "") +
     (edges.some(function (e) { return e.from === n.id && e.branch === "no"; }) ? " has-no" : "");
-  return '<div class="tgb-node' + (TGB.selectedId === n.id ? " sel" : "") + linkCls +
+  return '<div class="tgb-node' + (tgbIsNodeSelected(n.id) ? " sel" : "") + linkCls +
     (TGB.cSearchIds && TGB.cSearchIds.indexOf(n.id) >= 0 ? " srch-hit" : "") +
     '" data-id="' + tgbEsc(n.id) + '" title="单击选中 / 按住拖动；右键打开悬浮编辑窗口" style="left:' + n.x + "px;top:" + n.y +
     "px;--tgb-color:" + tgbEsc(spec.color) + '">' +
@@ -2290,6 +2546,191 @@ function tgbNodeHtml(n) {
     (isCond ? '<span class="tgb-port-tag yes">是</span><span class="tgb-port yes" data-port="yes"></span>' +
       '<span class="tgb-port-tag no">否</span><span class="tgb-port no" data-port="no"></span>' : "") +
     "</div>";
+}
+function tgbSelectedIds() {
+  const out = [];
+  const push = function (id) {
+    id = String(id || "");
+    if (id && out.indexOf(id) < 0) out.push(id);
+  };
+  (TGB.selectedIds || []).forEach(push);
+  if (TGB.selectedId) push(TGB.selectedId);
+  return out;
+}
+function tgbIsNodeSelected(id) {
+  return TGB.selectedId === id || (TGB.selectedIds || []).indexOf(id) >= 0;
+}
+function tgbPaintNodeSel() {
+  const nbox = $("tgbNodes");
+  if (!nbox) return;
+  Array.prototype.forEach.call(nbox.querySelectorAll(".tgb-node"), function (el) {
+    el.classList.toggle("sel", tgbIsNodeSelected(el.getAttribute("data-id")));
+  });
+}
+function tgbSetSelection(ids, primary) {
+  const uniq = [];
+  (ids || []).forEach(function (id) {
+    id = String(id || "");
+    if (id && uniq.indexOf(id) < 0) uniq.push(id);
+  });
+  TGB.selectedIds = uniq;
+  TGB.selectedId = (primary === undefined || primary === null)
+    ? (uniq.length ? uniq[uniq.length - 1] : "")
+    : String(primary || "");
+  if (TGB.selectedId && uniq.indexOf(TGB.selectedId) < 0) uniq.push(TGB.selectedId);
+  TGB.selectedEdge = "";
+  tgbPaintNodeSel();
+  tgbDrawWiresOnly();
+  tgbRenderInspector();
+}
+function tgbSelectAllNodes() {
+  const ids = (tgbGraph().nodes || []).map(function (n) { return n.id; });
+  if (!ids.length) return;
+  tgbSetSelection(ids, ids[ids.length - 1]);
+}
+function tgbMarqueeEl() {
+  const stage = $("tgbStage");
+  if (!stage) return null;
+  let el = $("tgbMarquee");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "tgbMarquee";
+    el.className = "tgb-marquee";
+    el.style.display = "none";
+    stage.appendChild(el);
+  }
+  return el;
+}
+function tgbMarqueeUpdate(sx, sy, ex, ey) {
+  const stage = $("tgbStage"), el = tgbMarqueeEl();
+  if (!stage || !el) return null;
+  const r = stage.getBoundingClientRect();
+  const left = Math.min(sx, ex), top = Math.min(sy, ey);
+  const right = Math.max(sx, ex), bottom = Math.max(sy, ey);
+  el.style.display = "block";
+  el.style.left = (left - r.left) + "px";
+  el.style.top = (top - r.top) + "px";
+  el.style.width = Math.max(0, right - left) + "px";
+  el.style.height = Math.max(0, bottom - top) + "px";
+  return { left: left, top: top, right: right, bottom: bottom };
+}
+function tgbMarqueeHide() {
+  const el = $("tgbMarquee");
+  if (el) el.style.display = "none";
+}
+const TGB_CLIP_KEY = "ide.tgbot.clipboard";
+function tgbClipboardLoad() {
+  try {
+    const raw = localStorage.getItem(TGB_CLIP_KEY);
+    if (raw) {
+      const d = JSON.parse(raw);
+      if (d && Array.isArray(d.nodes) && d.nodes.length) {
+        TGB.clipboard = d;
+        return d;
+      }
+    }
+  } catch (_) {}
+  if (TGB.clipboard && Array.isArray(TGB.clipboard.nodes) && TGB.clipboard.nodes.length) {
+    return TGB.clipboard;
+  }
+  return null;
+}
+function tgbClipboardSave(data) {
+  TGB.clipboard = data;
+  try { localStorage.setItem(TGB_CLIP_KEY, JSON.stringify(data)); } catch (_) {}
+}
+function tgbCopySelection() {
+  const ids = tgbSelectedIds();
+  if (!ids.length) return false;
+  const g = tgbGraph();
+  const nodes = (g.nodes || []).filter(function (n) { return ids.indexOf(n.id) >= 0; });
+  if (!nodes.length) return false;
+  const idSet = {};
+  nodes.forEach(function (n) { idSet[n.id] = 1; });
+  const edges = (g.edges || []).filter(function (ed) {
+    return idSet[ed.from] && idSet[ed.to];
+  });
+  tgbClipboardSave({
+    nodes: JSON.parse(JSON.stringify(nodes)),
+    edges: JSON.parse(JSON.stringify(edges)),
+    at: Date.now(),
+  });
+  return true;
+}
+function tgbDeleteSelected() {
+  const ids = tgbSelectedIds();
+  if (!ids.length) return;
+  const g = tgbGraph();
+  g.nodes = (g.nodes || []).filter(function (n) { return ids.indexOf(n.id) < 0; });
+  g.edges = (g.edges || []).filter(function (ed) {
+    return ids.indexOf(ed.from) < 0 && ids.indexOf(ed.to) < 0;
+  });
+  TGB.selectedId = ""; TGB.selectedIds = []; TGB.selectedEdge = "";
+  tgbMarkDirty(); tgbRenderCanvas(); tgbRenderInspector();
+}
+function tgbCutSelection() {
+  if (!tgbCopySelection()) return false;
+  const n = tgbSelectedIds().length;
+  tgbDeleteSelected();
+  toast("已剪切 " + n + " 个节点，可在任意画布 Ctrl+V 粘贴", "ok");
+  return true;
+}
+function tgbPasteClipboard() {
+  const data = tgbClipboardLoad();
+  if (!data) { toast("剪贴板里没有可粘贴的节点", "err"); return false; }
+  const g = tgbGraph();
+  g.nodes = g.nodes || []; g.edges = g.edges || [];
+  const used = {}, usedEdge = {};
+  g.nodes.forEach(function (n) { used[n.id] = 1; });
+  g.edges.forEach(function (ed) { usedEdge[ed.id] = 1; });
+  const newId = function () {
+    let id;
+    do { id = "n" + Math.random().toString(36).slice(2, 9); } while (used[id]);
+    used[id] = 1;
+    return id;
+  };
+  const xs = data.nodes.map(function (n) { return Number(n.x || 0); });
+  const ys = data.nodes.map(function (n) { return Number(n.y || 0); });
+  const minX = Math.min.apply(null, xs), maxX = Math.max.apply(null, xs) + 208;
+  const minY = Math.min.apply(null, ys), maxY = Math.max.apply(null, ys) + 72;
+  let dx = 40, dy = 40;
+  const stage = $("tgbStage");
+  if (stage) {
+    const r = stage.getBoundingClientRect();
+    const cx = (r.width / 2 - TGB.panX) / TGB.scale;
+    const cy = (r.height / 2 - TGB.panY) / TGB.scale;
+    dx = Math.round(cx - (minX + maxX) / 2);
+    dy = Math.round(cy - (minY + maxY) / 2);
+  }
+  const map = {}, newIds = [];
+  data.nodes.forEach(function (src) {
+    const clone = JSON.parse(JSON.stringify(src));
+    const id = newId();
+    map[src.id] = id;
+    clone.id = id;
+    clone.x = Math.round(Number(src.x || 0) + dx);
+    clone.y = Math.round(Number(src.y || 0) + dy);
+    g.nodes.push(clone);
+    newIds.push(id);
+  });
+  (data.edges || []).forEach(function (src) {
+    if (!map[src.from] || !map[src.to]) return;
+    let eid;
+    do { eid = "e" + Math.random().toString(36).slice(2, 9); } while (usedEdge[eid]);
+    usedEdge[eid] = 1;
+    const ne = JSON.parse(JSON.stringify(src));
+    ne.id = eid;
+    ne.from = map[src.from]; ne.to = map[src.to];
+    g.edges.push(ne);
+  });
+  TGB.selectedIds = newIds.slice();
+  TGB.selectedId = newIds.length ? newIds[newIds.length - 1] : "";
+  TGB.selectedEdge = "";
+  tgbMarkDirty();
+  tgbRenderCanvas();
+  tgbRenderInspector();
+  toast("已粘贴 " + newIds.length + " 个节点", "ok");
+  return true;
 }
 function tgbPortPos(nodeEl, n, port) {
   const el = nodeEl.querySelector(".tgb-port." + port);
@@ -3579,9 +4020,13 @@ function tgbNfPreviewHtml(n) {
     body = '<div class="tgb-nfp-card"><div class="tgb-nfp-card-hd"><i class="bi bi-list-task" style="color:' + cls +
       '"></i> Telegram 底部菜单 · ' + tgbEsc(p.scope || "所有聊天") + "</div>" +
       '<div class="tgb-nfp-menu">' + (lines.length ? lines.map(function (l) {
-        const m = /^(\/\S+)\s*(.*)$/.exec(l);
-        return '<div class="tgb-nfp-menu-row"><b>' + tgbEsc(m ? m[1] : l) + "</b><span>" +
-          tgbEsc(m ? m[2] : "") + "</span></div>";
+        const it = tgbParseMenuLine(l);
+        const tags = [];
+        if (it && it.scope && it.scope !== "所有聊天") tags.push(it.scope);
+        if (it && it.admin_only) tags.push("管理员");
+        const desc = (it ? it.description : "") + (tags.length ? (it && it.description ? " · " : "") + tags.join(" · ") : "");
+        return '<div class="tgb-nfp-menu-row"><b>' + tgbEsc(it ? "/" + it.command : l) + "</b><span>" +
+          tgbEsc(desc) + "</span></div>";
       }).join("") : '<div class="tgb-nfp-empty">未配置命令</div>') + "</div></div>";
   } else if (t === "action.photo" || t === "action.video" || t === "action.audio" || t === "action.document") {
     const map = { "action.photo": ["bi-card-image", "图片"], "action.video": ["bi-camera-video", "视频"],
@@ -4467,7 +4912,8 @@ function tgbNodeFormHtml(n, scope) {
     : "";
   const setMenuTip = n.type === "action.setmenu"
     ? '<div class="tgb-field"><label>底部命令菜单（无需连线自动创建）</label>' +
-      '<div class="tgb-ins-desc" style="margin:0 0 6px">每行一条「/命令 说明」（支持空格、冒号或竖线分隔，可按 <code>{{变量}}</code> 动态生成）。<b>无需连线</b>：保存或启用 Bot 时会自动扫描本卡片创建菜单，模拟窗口左下也会自动生成蓝色「菜单」按钮直接点选测试；未连接 Telegram（无 Token）时本地菜单照常可用，配置 Token 后会自动同步为真实底部菜单。下方按钮可立即手动注册（setMyCommands）。</div>' +
+      '<div class="tgb-ins-desc" style="margin:0 0 6px">每行一条：<code>/命令,说明,作用范围,是否管理员</code>（如 <code>/ban,封禁用户,仅群聊,是</code>；也兼容旧写法 <code>/命令 说明</code>；可按 <code>{{变量}}</code> 动态生成）。<b>作用范围</b>（所有聊天/仅私聊/仅群聊/仅群管理员）与<b>是否管理员</b>（是/否）会实际校验命令权限。<b>无需连线</b>：保存或启用 Bot 时会自动扫描本卡片创建菜单，模拟窗口左下也会自动生成蓝色「菜单」按钮直接点选测试；未连接 Telegram（无 Token）时本地菜单照常可用，配置 Token 后会自动同步为真实底部菜单。下方按钮可立即手动注册（setMyCommands）。</div>' +
+      '<div class="tgb-ins-desc" style="margin:0 0 6px">「生效范围」对应 Telegram 命令菜单权限：<b>所有聊天</b>（默认）/ <b>仅私聊</b> / <b>仅群聊</b> / <b>仅群管理员</b>，客户端只会在对应会话显示对应命令；可添加多张「菜单设置」卡片分别设置不同范围的命令。</div>' +
       '<div id="' + F("tgbMenuAutoSt") + '" style="font-size:10.5px;margin:0 0 6px"></div>' +
       '<button class="tgb-btn" id="' + F("tgbMenuReg") + '"><i class="bi bi-list-task"></i> 立即注册到 Telegram</button>' +
       '<div id="' + F("tgbMenuRegOut") + '" style="margin-top:6px"></div></div>'
@@ -5011,7 +5457,7 @@ function tgbCSearchFocus(idx) {
   const i = Math.max(0, Math.min(res.length - 1, Number(idx) || 0));
   TGB.cSearchIdx = i;
   const n = res[i].node;
-  TGB.selectedId = n.id; TGB.selectedEdge = "";
+  TGB.selectedId = n.id; TGB.selectedIds = [n.id]; TGB.selectedEdge = "";
   tgbRenderCanvas();
   tgbRenderInspector();
   tgbCSearchCenter(n);
@@ -5034,24 +5480,19 @@ function tgbBindWorkbench() {
   const on = function (id, ev, fn) { const el = $(id); if (el) el.addEventListener(ev, fn); };
   on("tgbBotSelect", "change", function (e) { tgbSelectBot(e.target.value); });
   on("tgbName", "input", function (e) { if (TGB.draft) { TGB.draft.name = e.target.value; tgbMarkDirty(); } });
-  on("tgbType", "change", function (e) {
-    if (!TGB.draft) return;
-    const t = e.target.value;
-    TGB.draft.bot_type = t;
-    const tpl = (TGB.meta.templates || {})[t];
-    if (tpl) {
-      // 切换模板即时生成对应节点流，之后仍可在画布上自由拖动 / 改连线
-      TGB.draft.graph = JSON.parse(JSON.stringify(tpl));
-      TGB.selectedId = ""; TGB.selectedEdge = "";
-      TGB.panX = 0; TGB.panY = 0; TGB.scale = 1;
-      tgbRenderApp();
-      tgbMarkDirty();
-      toast("已生成「" + tgbTypeInfo(t).name + "」模板画布，可继续拖动编辑", "ok");
-    } else {
-      tgbMarkDirty();
-      toast("类型已更改，保存后生效；节点图可继续自由拖动编辑", "ok");
-    }
+  on("tgbCanvasSelect", "change", function (e) { tgbCanvasSwitch(e.target.value); });
+  on("tgbSelectMode", "click", function () {
+    TGB.selectMode = !TGB.selectMode;
+    const btn = $("tgbSelectMode"), stg = $("tgbStage");
+    if (btn) btn.classList.toggle("on", TGB.selectMode);
+    if (stg) stg.classList.toggle("select-mode", TGB.selectMode);
+    toast(TGB.selectMode
+      ? "已开启框选模式：拖动空白处框选卡片，Ctrl+C 复制 / Delete 删除"
+      : "已关闭框选模式：拖动空白处平移画布", "ok");
   });
+  on("tgbCanvasNew", "click", tgbCanvasNewDialog);
+  on("tgbCanvasRename", "click", tgbCanvasRename);
+  on("tgbCanvasDel", "click", tgbCanvasDelete);
   on("tgbSettings", "click", tgbOpenSettings);
   on("tgbAdminOpen", "click", function () {
     if (!TGB.draft || !TGB.draft.id) { toast("请先保存 Bot，再打开管理后台网页", "err"); return; }
@@ -5089,7 +5530,7 @@ function tgbBindWorkbench() {
   on("tgbRedo", "click", tgbRedo);
   on("tgbClear", "click", function () {
     tgbGraph().nodes = []; tgbGraph().edges = [];
-    TGB.selectedId = ""; TGB.selectedEdge = ""; tgbMarkDirty();
+    TGB.selectedId = ""; TGB.selectedIds = []; TGB.selectedEdge = ""; tgbMarkDirty();
     tgbRenderCanvas(); tgbRenderInspector();
   });
   on("tgbTestCmd", "change", function (e) {
@@ -5202,17 +5643,32 @@ function tgbBindWorkbench() {
       TGB.panY = (e.clientY - rect.top) - before.y * TGB.scale;
       tgbApplyTransform();
     }, { passive: false });
-    // 空白处按下：平移画布 / 取消选中
+    // 空白处按下：框选模式 / Shift / Ctrl+左键拖动框选；默认左键拖动平移画布；中键 / Alt+左键也可平移
     stage.addEventListener("mousedown", function (e) {
       if (e.target.closest(".tgb-node") || e.target.closest(".tgb-stage-tools") ||
           e.target.closest(".tgb-csearch") ||
           e.target.closest(".tgb-edge") || e.target.closest(".tgb-sim")) return;
       if (e.button !== 0 && e.button !== 1) return;
-      TGB.panStart = { x: e.clientX, y: e.clientY, px: TGB.panX, py: TGB.panY, moved: false };
-      TGB.selectedId = ""; TGB.selectedEdge = "";
-      const nbox0 = $("tgbNodes");
-      if (nbox0) nbox0.querySelectorAll(".tgb-node.sel").forEach(function (el) { el.classList.remove("sel"); });
-      tgbDrawWiresOnly(); tgbRenderInspector();
+      const wantMarquee = e.button === 0 && !e.altKey &&
+        (!!TGB.selectMode || !!(e.ctrlKey || e.metaKey || e.shiftKey));
+      if (e.button === 1 || e.altKey || !wantMarquee) {
+        e.preventDefault();
+        TGB.panStart = { x: e.clientX, y: e.clientY, px: TGB.panX, py: TGB.panY, moved: false,
+          clearOnClick: e.button === 0 && !e.altKey };
+        return;
+      }
+      e.preventDefault();
+      const additive = !!(e.ctrlKey || e.metaKey || e.shiftKey);
+      TGB.selectedEdge = "";
+      TGB.panStart = null;
+      if (!additive) {
+        TGB.selectedId = ""; TGB.selectedIds = [];
+        tgbPaintNodeSel();
+        tgbDrawWiresOnly();
+        tgbRenderInspector();
+      }
+      TGB.marquee = { sx: e.clientX, sy: e.clientY, additive: additive,
+        base: additive ? tgbSelectedIds() : [], moved: false };
     });
   }
 
@@ -5247,16 +5703,38 @@ function tgbBindWorkbench() {
       const n = tgbGraph().nodes.find(function (x) { return x.id === nodeEl.dataset.id; });
       if (!n) return;
       e.preventDefault();
-      TGB.selectedId = n.id; TGB.selectedEdge = "";
-      // 只切选中 class，不重建 #tgbNodes.innerHTML：保住 mousedown 目标节点，
-      // 否则浏览器会在按下瞬间失去事件目标，出现「拖不动 / 改不了 / 卡住」
-      Array.prototype.forEach.call(nbox.querySelectorAll(".tgb-node.sel"), function (el) {
-        el.classList.remove("sel");
+      const additive = !!(e.ctrlKey || e.metaKey || e.shiftKey);
+      let ids = tgbSelectedIds();
+      if (additive) {
+        const at = ids.indexOf(n.id);
+        if (at >= 0) ids.splice(at, 1); else ids.push(n.id);
+        TGB.selectedIds = ids;
+        TGB.selectedId = ids.length ? (at >= 0 ? ids[ids.length - 1] : n.id) : "";
+        TGB.selectedEdge = "";
+        tgbPaintNodeSel();
+        tgbDrawWiresOnly();
+        tgbRenderInspector();
+        if (at >= 0) return;
+      } else if (!tgbIsNodeSelected(n.id) || !(TGB.selectedIds || []).length) {
+        // 未选中节点：单选；已有多选中的节点：保持多选一起拖动
+        tgbSetSelection([n.id], n.id);
+      } else {
+        TGB.selectedId = n.id; TGB.selectedEdge = "";
+        tgbPaintNodeSel();
+        tgbDrawWiresOnly();
+        tgbRenderInspector();
+      }
+      const dragIds = tgbSelectedIds();
+      const pos = {};
+      tgbGraph().nodes.forEach(function (x) {
+        if (dragIds.indexOf(x.id) >= 0) pos[x.id] = { x: Number(x.x || 0), y: Number(x.y || 0) };
       });
-      nodeEl.classList.add("sel");
-      TGB.dragNode = { id: n.id, sx: e.clientX, sy: e.clientY, x: Number(n.x || 0), y: Number(n.y || 0), moved: false };
-      nodeEl.classList.add("tgb-drag");
-      tgbRenderInspector();
+      TGB.dragNode = { id: n.id, ids: dragIds, pos: pos,
+        sx: e.clientX, sy: e.clientY, x: Number(n.x || 0), y: Number(n.y || 0), moved: false };
+      dragIds.forEach(function (id) {
+        const el = nbox.querySelector('.tgb-node[data-id="' + id + '"]');
+        if (el) el.classList.add("tgb-drag");
+      });
     });
     // 右键节点：选中并打开可拖动的节点参数悬浮编辑窗口
     nbox.addEventListener("contextmenu", function (e) {
@@ -5266,12 +5744,10 @@ function tgbBindWorkbench() {
       e.stopPropagation();
       const n = tgbGraph().nodes.find(function (x) { return x.id === nodeEl.dataset.id; });
       if (!n) return;
-      TGB.selectedId = n.id; TGB.selectedEdge = "";
+      TGB.selectedId = n.id; TGB.selectedIds = [n.id]; TGB.selectedEdge = "";
       TGB.dragNode = null;
-      Array.prototype.forEach.call(nbox.querySelectorAll(".tgb-node.sel"), function (el) {
-        el.classList.remove("sel", "tgb-drag");
-      });
-      nodeEl.classList.add("sel");
+      tgbDragNodeClean();
+      tgbPaintNodeSel();
       tgbRenderInspector();
       if (!TGB.floatOpen) tgbFloatOpen();
     });
@@ -5285,7 +5761,7 @@ function tgbBindWorkbench() {
       if (del) { e.stopPropagation(); tgbDeleteEdge(del.dataset.delEdge); return; }
       const hit = e.target.closest(".tgb-edge");
       TGB.selectedEdge = hit ? (hit.dataset.edge || "") : "";
-      TGB.selectedId = "";
+      TGB.selectedId = ""; TGB.selectedIds = [];
       tgbRenderCanvas(); tgbRenderInspector();
     });
   }
@@ -5599,6 +6075,8 @@ function tgbDragStateClean() {
   tgbPalDragClean();
   tgbDragNodeClean();
   TGB.dragNode = null; TGB.linkFrom = null; TGB.tmpWire = null; TGB.panStart = null;
+  TGB.marquee = null;
+  tgbMarqueeHide();
   tgbSetLinking(false);
 }
 
@@ -5640,7 +6118,7 @@ if (!window.__tgbGlobalBound) {
   });
   document.addEventListener("mousemove", function (e) {
     // 工作台已切走但拖拽态残留时立即清理，避免影响其它区域鼠标操作
-    if ((TGB.palDrag || TGB.dragNode || TGB.linkFrom || TGB.panStart) && !$("tgbRoot")) {
+    if ((TGB.palDrag || TGB.dragNode || TGB.linkFrom || TGB.panStart || TGB.marquee) && !$("tgbRoot")) {
       tgbDragStateClean();
       return;
     }
@@ -5655,15 +6133,46 @@ if (!window.__tgbGlobalBound) {
     }
     if (TGB.dragNode) {
       const d = TGB.dragNode;
-      const n = tgbGraph().nodes.find(function (x) { return x.id === d.id; });
-      if (n) {
-        const dx = (e.clientX - d.sx) / TGB.scale, dy = (e.clientY - d.sy) / TGB.scale;
-        if (Math.abs(dx) > 2 || Math.abs(dy) > 2) d.moved = true;
-        n.x = Math.round(d.x + dx); n.y = Math.round(d.y + dy);
-        const el = $("tgbNodes").querySelector('.tgb-node[data-id="' + n.id + '"]');
+      const g = tgbGraph();
+      const dx = (e.clientX - d.sx) / TGB.scale, dy = (e.clientY - d.sy) / TGB.scale;
+      if (Math.abs(dx) > 2 || Math.abs(dy) > 2) d.moved = true;
+      const ids = (d.ids && d.ids.length) ? d.ids : [d.id];
+      const nbox = $("tgbNodes");
+      ids.forEach(function (id) {
+        const n = g.nodes.find(function (x) { return x.id === id; });
+        if (!n) return;
+        const p = (d.pos && d.pos[id]) || { x: Number(n.x || 0), y: Number(n.y || 0) };
+        n.x = Math.round(p.x + dx); n.y = Math.round(p.y + dy);
+        const el = nbox ? nbox.querySelector('.tgb-node[data-id="' + n.id + '"]') : null;
         if (el) { el.style.left = n.x + "px"; el.style.top = n.y + "px"; }
-        tgbDrawWiresOnly();
+      });
+      tgbDrawWiresOnly();
+      return;
+    }
+    if (TGB.marquee) {
+      const m = TGB.marquee;
+      if (!m.moved && Math.abs(e.clientX - m.sx) <= 3 && Math.abs(e.clientY - m.sy) <= 3) return;
+      m.moved = true;
+      const box = tgbMarqueeUpdate(m.sx, m.sy, e.clientX, e.clientY);
+      if (!box) return;
+      const nbox = $("tgbNodes");
+      const ids = m.additive ? (m.base || []).slice() : [];
+      if (nbox) {
+        Array.prototype.forEach.call(nbox.querySelectorAll(".tgb-node"), function (el) {
+          const r = el.getBoundingClientRect();
+          if (r.right >= box.left && r.left <= box.right &&
+              r.bottom >= box.top && r.top <= box.bottom) {
+            const id = el.getAttribute("data-id");
+            if (id && ids.indexOf(id) < 0) ids.push(id);
+          }
+        });
+        Array.prototype.forEach.call(nbox.querySelectorAll(".tgb-node"), function (el) {
+          el.classList.toggle("sel", ids.indexOf(el.getAttribute("data-id")) >= 0);
+        });
       }
+      TGB.selectedIds = ids;
+      TGB.selectedId = ids.length ? ids[ids.length - 1] : "";
+      TGB.selectedEdge = "";
       return;
     }
     if (TGB.linkFrom) {
@@ -5717,6 +6226,17 @@ if (!window.__tgbGlobalBound) {
       TGB.dragNode = null;
       tgbDragNodeClean();
     }
+    if (TGB.marquee) {
+      const m = TGB.marquee;
+      TGB.marquee = null;
+      tgbMarqueeHide();
+      if (m.moved) {
+        tgbPaintNodeSel();
+        tgbDrawWiresOnly();
+        tgbRenderInspector();
+      }
+      return;
+    }
     if (TGB.linkFrom) {
       const from = TGB.linkFrom;
       const el = document.elementFromPoint(e.clientX, e.clientY);
@@ -5737,26 +6257,55 @@ if (!window.__tgbGlobalBound) {
       tgbSetLinking(false);
       tgbRenderCanvas(); tgbRenderInspector();
     }
-    if (TGB.panStart) TGB.panStart = null;
+    if (TGB.panStart) {
+      const _p = TGB.panStart;
+      TGB.panStart = null;
+      if (!_p.moved && _p.clearOnClick) {
+        TGB.selectedId = ""; TGB.selectedIds = []; TGB.selectedEdge = "";
+        tgbPaintNodeSel();
+        tgbDrawWiresOnly();
+        tgbRenderInspector();
+      }
+    }
   });
   document.addEventListener("keydown", function (e) {
     if (!findTab(TGB_VIEW_PATH) || !active || active.path !== TGB_VIEW_PATH) return;
     const tag = (e.target && e.target.tagName || "").toLowerCase();
     if (tag === "input" || tag === "textarea" || tag === "select") return;
     const mod = e.ctrlKey || e.metaKey;
-    if (mod && (e.key === "z" || e.key === "Z")) {
+    const key = String(e.key || "").toLowerCase();
+    if (mod && key === "z") {
       e.preventDefault();
       if (e.shiftKey) tgbRedo(); else tgbUndo();
       return;
     }
-    if (mod && (e.key === "y" || e.key === "Y")) {
+    if (mod && key === "y") {
       e.preventDefault(); tgbRedo(); return;
     }
-    if (mod && (e.key === "f" || e.key === "F")) {
+    if (mod && key === "f") {
       e.preventDefault(); tgbCSearchToggle(true); return;
     }
+    if (mod && key === "a") {
+      e.preventDefault(); tgbSelectAllNodes(); return;
+    }
+    if (mod && key === "c") {
+      if (tgbCopySelection()) {
+        e.preventDefault();
+        toast("已复制 " + tgbSelectedIds().length + " 个节点，可在任意画布 Ctrl+V 粘贴", "ok");
+      }
+      return;
+    }
+    if (mod && key === "x") {
+      if (tgbCutSelection()) e.preventDefault();
+      return;
+    }
+    if (mod && key === "v") {
+      if (tgbPasteClipboard()) e.preventDefault();
+      return;
+    }
     if (e.key !== "Delete" && e.key !== "Backspace") return;
-    if (TGB.selectedId) { e.preventDefault(); tgbDeleteNode(TGB.selectedId); }
+    if (tgbSelectedIds().length > 1) { e.preventDefault(); tgbDeleteSelected(); }
+    else if (TGB.selectedId) { e.preventDefault(); tgbDeleteNode(TGB.selectedId); }
     else if (TGB.selectedEdge) {
       e.preventDefault(); tgbDeleteEdge(TGB.selectedEdge);
     }
@@ -5778,7 +6327,10 @@ function tgbDeleteNode(id) {
   const g = tgbGraph();
   g.nodes = g.nodes.filter(function (x) { return x.id !== id; });
   g.edges = g.edges.filter(function (x) { return x.from !== id && x.to !== id; });
-  if (TGB.selectedId === id) TGB.selectedId = "";
+  TGB.selectedIds = (TGB.selectedIds || []).filter(function (x) { return x !== id; });
+  if (TGB.selectedId === id) {
+    TGB.selectedId = TGB.selectedIds.length ? TGB.selectedIds[TGB.selectedIds.length - 1] : "";
+  }
   tgbMarkDirty(); tgbRenderCanvas(); tgbRenderInspector();
 }
 function tgbAutoLayout() {
@@ -5819,8 +6371,11 @@ function tgbSave() {
   if (!d) return Promise.resolve(null);
   const name = (d.name || "").trim();
   if (!name) { toast("请填写 Bot 名称", "err"); return Promise.resolve(null); }
+  TGB.canvasByBot[d.id || ""] = d.canvasId || "";
+  const canvases = tgbCanvasPayload();
   const body = { name: name, bot_type: d.bot_type, token: d.token,
-    api_base: d.api_base, proxy: d.proxy, avatar: d.avatar || "", graph: tgbGraph() };
+    api_base: d.api_base, proxy: d.proxy, avatar: d.avatar || "",
+    graph: tgbGraph(), canvases: canvases };
   const p = d.id ? tgbApi("/api/tgbot/bots/" + encodeURIComponent(d.id), body, "PUT")
                  : tgbApi("/api/tgbot/bots", body, "POST");
   return p.then(function (res) {
@@ -6220,26 +6775,80 @@ function tgbSimAvatarHtml(d) {
   const img = src ? '<img src="' + tgbEsc(src) + '" alt="" onerror="this.style.display=\'none\'">' : "";
   return '<span class="tgb-sim-av-init" style="background:' + bg + '">' + letter + "</span>" + img;
 }
+/* 解析单行菜单命令：/命令,说明,作用范围,是否管理员（兼容旧写法 /命令 说明） */
+function tgbParseMenuLine(line) {
+  line = String(line || "").trim();
+  if (!line || line.charAt(0) === "#" || line.slice(0, 2) === "//") return null;
+  const scopeMap = { "所有聊天": "", "默认": "", "default": "", "仅私聊": "all_private_chats",
+    "all_private_chats": "all_private_chats", "仅群聊": "all_group_chats",
+    "all_group_chats": "all_group_chats", "仅群管理员": "all_chat_administrators",
+    "all_chat_administrators": "all_chat_administrators" };
+  const scopeLabels = { "": "所有聊天", all_private_chats: "仅私聊",
+    all_group_chats: "仅群聊", all_chat_administrators: "仅群管理员" };
+  const adminTrue = { "是": 1, "管理员": 1, "仅管理员": 1, "管理员可用": 1, "仅管理员使用": 1,
+    "管理员专用": 1, "admin": 1, "admin_only": 1, "true": 1, "yes": 1, "1": 1, "y": 1 };
+  const adminFalse = { "否": 1, "普通": 1, "普通用户": 1, "普通人": 1, "所有人": 1,
+    "非管理员": 1, "所有人可用": 1, "no": 1, "false": 1, "0": 1, "n": 1 };
+  const adminFlag = function (v) {
+    const s = String(v || "").trim().toLowerCase();
+    if (adminTrue[s]) return true;
+    if (adminFalse[s]) return false;
+    return null;
+  };
+  let cmd = "", desc = "", scope = "", adminOnly = false;
+  if (line.indexOf(",") >= 0 || line.indexOf("，") >= 0) {
+    const parts = line.split(/[,，]/).map(function (x) { return x.trim(); });
+    const m0 = /^\/?([A-Za-z0-9_\-]+)$/.exec(parts[0] || "");
+    if (!m0) return null;
+    cmd = m0[1];
+    let rest = parts.slice(1);
+    if (rest.length >= 2 && rest[rest.length - 1] && adminFlag(rest[rest.length - 1]) !== null) {
+      adminOnly = !!adminFlag(rest[rest.length - 1]);
+      rest = rest.slice(0, -1);
+    }
+    if (rest.length >= 2 && rest[rest.length - 1] &&
+        Object.prototype.hasOwnProperty.call(scopeMap, rest[rest.length - 1])) {
+      scope = scopeLabels[scopeMap[rest[rest.length - 1]]] || "所有聊天";
+      rest = rest.slice(0, -1);
+    }
+    if (rest.length >= 1) desc = rest.filter(function (x) { return x !== ""; }).join("、");
+  } else {
+    let m = /^\s*\/?([A-Za-z0-9_\-]+)(?:\s*[:：|]\s*|\s+)(.*)$/.exec(line);
+    if (m) { cmd = m[1]; desc = String(m[2] || "").replace(/^[\s:：|]+|[\s:：|]+$/g, ""); }
+    else {
+      m = /^\s*\/?([A-Za-z0-9_\-]+)\s*$/.exec(line);
+      if (!m) return null;
+      cmd = m[1];
+    }
+  }
+  cmd = cmd.toLowerCase().slice(0, 32);
+  if (!cmd) return null;
+  return { command: cmd, description: String(desc || "").slice(0, 256),
+    scope: scope, scope_key: scopeMap[scope] !== undefined ? scopeMap[scope] : "",
+    admin_only: adminOnly };
+}
 /* 从画布「菜单设置」卡片实时解析 Telegram 底部命令菜单 */
 function tgbSimMenuCommands() {
   const cmds = [], seen = Object.create(null);
-  (tgbGraph().nodes || []).forEach(function (n) {
+  const allNodes = [];
+  tgbCanvasEnsure().forEach(function (c) {
+    (c.graph.nodes || []).forEach(function (n) { allNodes.push(n); });
+  });
+  allNodes.forEach(function (n) {
     if (n.type !== "action.setmenu") return;
+    const cardScope = String(((n.params || {}).scope) || "").trim();
     String(((n.params || {}).commands) || "").replace(/\r/g, "").split("\n").forEach(function (line) {
-      line = line.trim();
-      if (!line || line.charAt(0) === "#" || line.slice(0, 2) === "//") return;
-      let m = /^\s*\/?([A-Za-z0-9_\-]+)(?:\s*[:：|]\s*|\s+)(.*)$/.exec(line);
-      let cmd, desc;
-      if (m) { cmd = m[1]; desc = String(m[2] || "").replace(/^[\s:：|]+|[\s:：|]+$/g, ""); }
-      else {
-        m = /^\s*\/?([A-Za-z0-9_\-]+)\s*$/.exec(line);
-        if (!m) return;
-        cmd = m[1]; desc = "";
+      const it = tgbParseMenuLine(line);
+      if (!it || seen[it.command]) return;
+      seen[it.command] = 1;
+      if (!it.scope && cardScope) {
+        const labelMap = { all_private_chats: "仅私聊", all_group_chats: "仅群聊",
+          all_chat_administrators: "仅群管理员" };
+        it.scope = labelMap[cardScope] || cardScope;
+        it.scope_key = ({ "仅私聊": "all_private_chats", "仅群聊": "all_group_chats",
+          "仅群管理员": "all_chat_administrators" })[it.scope] || "";
       }
-      cmd = cmd.toLowerCase().slice(0, 32);
-      if (!cmd || seen[cmd]) return;
-      seen[cmd] = 1;
-      cmds.push({ command: cmd, description: desc.slice(0, 256) });
+      cmds.push(it);
     });
   });
   return cmds;

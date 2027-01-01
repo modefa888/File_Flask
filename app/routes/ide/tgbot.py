@@ -165,7 +165,7 @@ def api_tgbot_menu(bot_id):
     raw = data.get("commands", "")
     cmds = tb._parse_bot_commands(raw)
     if not cmds:
-        return _fail("命令列表为空，请按「/命令 说明」格式填写，每行一条")
+        return _fail("命令列表为空，请按「/命令,说明,作用范围,是否管理员」格式填写，每行一条")
     scope = str(data.get("scope") or "").strip()
     res = tb.register_menu(bot, raw, scope)
     if not res.get("ok"):
@@ -481,6 +481,65 @@ def api_tgbot_admin_module(bot_id, key):
     return jsonify(data)
 
 
+@bp.route("/api/tgbot/admin/<bot_id>/menu/save", methods=["POST"])
+def api_tgbot_admin_menu_save(bot_id):
+    """后台网页修改某张「菜单设置」卡片的命令 / 生效范围（所有聊天 / 仅私聊 / 仅群聊 / 仅群管理员）。"""
+    if not tb.get_bot(bot_id):
+        return _fail("Bot 不存在", 404)
+    d = _body()
+    node_id = str(d.get("node_id") or "")
+    if not node_id:
+        return _fail("缺少菜单卡片 ID")
+    res = tb.update_menu_node(bot_id, node_id, d.get("commands"), d.get("scope"))
+    if res is None:
+        return _fail("未找到对应的菜单设置卡片", 404)
+    if not res.get("ok"):
+        return jsonify(res)
+    sync = None
+    if d.get("sync"):
+        sync = tb.sync_all_menus(bot_id)
+    tb.add_log(bot_id, "log", "后台网页更新命令菜单（范围：%s）：%s" % (
+        res.get("scope") or "所有聊天",
+        "、".join("/" + c["command"] for c in (res.get("commands") or [])[:6])), "", "菜单设置")
+    return jsonify({"ok": True, "node_id": node_id, "scope": res.get("scope"),
+                    "scope_key": res.get("scope_key"),
+                    "commands": res.get("commands") or [],
+                    "cleanup_error": res.get("cleanup_error") or "", "sync": sync})
+
+
+@bp.route("/api/tgbot/admin/<bot_id>/menu/add", methods=["POST"])
+def api_tgbot_admin_menu_add(bot_id):
+    """后台网页新增权限范围菜单卡片（写入主画布，可选择立即同步到 Telegram）。"""
+    if not tb.get_bot(bot_id):
+        return _fail("Bot 不存在", 404)
+    d = _body()
+    res = tb.add_menu_node(bot_id, d.get("commands"), d.get("scope"), d.get("label"))
+    if res is None:
+        return _fail("Bot 不存在", 404)
+    if not res.get("ok"):
+        return jsonify(res)
+    sync = tb.sync_all_menus(bot_id) if d.get("sync") else None
+    tb.add_log(bot_id, "log", "后台网页新增命令菜单（范围：%s）：%s" % (
+        res.get("scope") or "所有聊天",
+        "、".join("/" + c["command"] for c in (res.get("commands") or [])[:6])), "", "菜单设置")
+    return jsonify({"ok": True, "node_id": res.get("node_id"), "label": res.get("label"),
+                    "scope": res.get("scope"), "scope_key": res.get("scope_key"),
+                    "commands": res.get("commands") or [], "sync": sync})
+
+
+@bp.route("/api/tgbot/admin/<bot_id>/menu/sync_all", methods=["POST"])
+def api_tgbot_admin_menu_sync_all(bot_id):
+    """把该 Bot 全部生效范围的命令菜单强制重新同步到 Telegram（setMyCommands）。"""
+    bot = tb.get_bot(bot_id, include_token=True)
+    if not bot:
+        return _fail("Bot 不存在", 404)
+    res = tb.sync_all_menus(bot_id)
+    if res.get("registered"):
+        tb.add_log(bot_id, "log", "后台网页同步全部命令菜单：%d 条命令" % res["registered"],
+                   "", "菜单设置")
+    return jsonify(res)
+
+
 @bp.route("/api/tgbot/admin/<bot_id>/records/delete", methods=["POST"])
 def api_tgbot_admin_records_delete(bot_id):
     if not tb.get_bot(bot_id):
@@ -507,6 +566,13 @@ def api_tgbot_admin_records_csv(bot_id):
                     headers={"Content-Disposition": 'attachment; filename="%s"' % fname})
 
 
+@bp.route("/api/tgbot/admin/<bot_id>/messages/detail", methods=["GET"])
+def api_tgbot_admin_message_detail(bot_id):
+    if not tb.get_bot(bot_id):
+        return _fail("Bot 不存在", 404)
+    return jsonify(tba.message_detail(bot_id, request.args))
+
+
 @bp.route("/api/tgbot/admin/<bot_id>/lotteries/draw", methods=["POST"])
 def api_tgbot_admin_lottery_draw(bot_id):
     if not tb.get_bot(bot_id):
@@ -519,6 +585,27 @@ def api_tgbot_admin_lottery_publish(bot_id):
     if not tb.get_bot(bot_id):
         return _fail("Bot 不存在", 404)
     return jsonify(tba.publish_lottery(bot_id, _body()))
+
+
+@bp.route("/api/tgbot/admin/<bot_id>/lotteries/settings/save", methods=["POST"])
+def api_tgbot_admin_lottery_settings_save(bot_id):
+    if not tb.get_bot(bot_id):
+        return _fail("Bot 不存在", 404)
+    return jsonify(tba.save_lottery_settings(bot_id, _body()))
+
+
+@bp.route("/api/tgbot/admin/<bot_id>/lotteries/update", methods=["POST"])
+def api_tgbot_admin_lottery_update(bot_id):
+    if not tb.get_bot(bot_id):
+        return _fail("Bot 不存在", 404)
+    return jsonify(tba.update_lottery(bot_id, _body()))
+
+
+@bp.route("/api/tgbot/admin/<bot_id>/lotteries/delete", methods=["POST"])
+def api_tgbot_admin_lottery_delete(bot_id):
+    if not tb.get_bot(bot_id):
+        return _fail("Bot 不存在", 404)
+    return jsonify(tba.delete_lottery(bot_id, str(_body().get("k") or "")))
 
 
 @bp.route("/api/tgbot/admin/<bot_id>/groups/chats", methods=["GET"])

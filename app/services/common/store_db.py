@@ -973,6 +973,7 @@ CREATE TABLE IF NOT EXISTS tgbot_bots (
     description   TEXT NOT NULL DEFAULT '',
     enabled       INTEGER NOT NULL DEFAULT 0,
     graph         TEXT NOT NULL DEFAULT '{"nodes":[],"edges":[]}',
+    canvases      TEXT NOT NULL DEFAULT '[]',
     update_offset INTEGER NOT NULL DEFAULT 0,
     status        TEXT NOT NULL DEFAULT '',
     last_error    TEXT NOT NULL DEFAULT '',
@@ -1293,6 +1294,8 @@ def _migrate_ai_columns(conn):
         ("tgbot_bots", "enabled_at", "REAL NOT NULL DEFAULT 0"),
         ("tgbot_bots", "fail_count", "INTEGER NOT NULL DEFAULT 0"),
         ("tgbot_bots", "avatar", "TEXT NOT NULL DEFAULT ''"),
+        # 同一 Bot 的多个画布（JSON 数组 [{id,name,graph}]），graph 列保留为主画布兼容旧逻辑
+        ("tgbot_bots", "canvases", "TEXT NOT NULL DEFAULT '[]'"),
     ):
         try:
             cols = {r["name"] for r in conn.execute("PRAGMA table_info(%s)" % table)}

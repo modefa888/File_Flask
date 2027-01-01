@@ -75,6 +75,94 @@ def test_records_payload_delete_and_csv():
     assert tba.records_payload(bid, {})["total"] == 1
 
 
+def test_message_detail_and_realtime_context():
+    """消息详情：完整字段 + 同会话上下文 + since 实时增量，且排除系统日志。"""
+    bot = tb.create_bot({"name": "消息详情测试", "bot_type": "flow",
+                         "graph": {"nodes": [], "edges": []}})
+    bid = bot["id"]
+    rows = [
+        ("in", "你好", "100", "来自 Telegram getUpdates", 100.0),
+        ("in", "别的群消息", "200", "来自 Telegram getUpdates", 100.5),
+        ("out", "你好，我是机器人", "100", "节点流输出", 102.0),
+        ("out", "/start 帮助", "100", "节点流输出", 103.0),
+    ]
+    for direction, text, chat_id, detail, ts in rows:
+        tb.add_log(bid, direction, text, chat_id, detail)
+    with tb._bot_tx(bid) as conn:
+        for direction, text, chat_id, detail, ts in rows:
+            conn.execute("UPDATE tgbot_logs SET created_at=? WHERE bot_id=? AND text=? AND chat_id=?",
+                         (ts, bid, text, chat_id))
+
+    items = tba.messages_payload(bid, {"limit": 10})["items"]
+    by_text = {x["text"]: x for x in items}
+    mid = by_text["你好，我是机器人"]["id"]
+
+    d = tba.message_detail(bid, {"id": mid})
+    assert d["ok"] is True and d["target_id"] == mid
+    assert d["item"]["text"] == "你好，我是机器人" and d["item"]["chat_id"] == "100"
+    assert "user_name" in d["item"] and "media_type" in d["item"]
+    assert [x["text"] for x in d["items"]] == ["你好", "你好，我是机器人", "/start 帮助"]
+    assert d["chat_id"] == "100" and d["chat_total"] == 3
+    assert d["latest_ts"] == 103.0
+
+    # 只取某时间之后的新消息（实时模拟轮询）
+    live = tba.message_detail(bid, {"id": mid, "since": "102.0"})
+    assert live["ok"] is True and live["live"] is True
+    assert [x["text"] for x in live["items"]] == ["/start 帮助"]
+    assert live["latest_ts"] == 103.0
+    empty = tba.message_detail(bid, {"id": mid, "since": "103.0"})
+    assert empty["ok"] is True and empty["items"] == []
+
+    # 上下文窗口裁剪 + 会话隔离
+    around = tba.message_detail(bid, {"id": mid, "before": 0, "after": 0})
+    assert [x["text"] for x in around["items"]] == ["你好，我是机器人"]
+    assert all(x["chat_id"] == "100" for x in d["items"])
+
+    assert tba.message_detail(bid, {})["ok"] is False
+    assert tba.message_detail(bid, {"id": "nope"})["ok"] is False
+    # 系统日志（非收发消息）不能作为消息详情
+    tb.add_log(bid, "log", "系统日志", "100", "节点流输出")
+    log_id = [x for x in tba.logs_payload(bid, {"limit": 10})["items"] if x["text"] == "系统日志"][0]["id"]
+    assert tba.message_detail(bid, {"id": log_id})["ok"] is False
+
+    # 媒体消息：收到图片 / 视频带受控 media 地址与相册分组，发出多图保留 media_url 多行
+    media_rows = [
+        ("in", "[图片]", "来自 Telegram getUpdates", 104.0,
+         {"media_type": "photo", "file_id": "FILE_PHOTO", "media_group_id": "G1", "message_id": "51"}),
+        ("in", "合影说明", "来自 Telegram getUpdates", 104.1,
+         {"media_type": "video", "file_id": "FILE_VIDEO", "thumb_file_id": "THUMB_VIDEO",
+          "media_group_id": "G1", "message_id": "52"}),
+        ("out", "发给你", "节点流输出", 105.0,
+         {"media_type": "photo", "media_url": "https://example.com/a.jpg\nhttps://example.com/b.jpg"}),
+    ]
+    for direction, text, detail, ts, extra in media_rows:
+        tb.add_log(bid, direction, text, "100", detail, **extra)
+    with tb._bot_tx(bid) as conn:
+        for direction, text, detail, ts, extra in media_rows:
+            conn.execute("UPDATE tgbot_logs SET created_at=? WHERE bot_id=? AND text=? AND chat_id=?",
+                         (ts, bid, text, "100"))
+    items_m = tba.messages_payload(bid, {"limit": 20})["items"]
+    by_m = {x["text"]: x for x in items_m}
+    vid = tba.message_detail(bid, {"id": by_m["合影说明"]["id"]})
+    assert vid["ok"] is True
+    assert vid["item"]["has_media"] is True and vid["item"]["media_type"] == "video"
+    assert vid["item"]["media_group_id"] == "G1"
+    assert vid["item"]["media_src"].startswith("/api/tgbot/messages/media?bot_id=")
+    assert "kind=full" in vid["item"]["media_src"]
+    assert ("log_id=" + vid["item"]["id"]) in vid["item"]["media_src"]
+    assert "kind=thumb" in vid["item"]["media_thumb_src"]
+    img_row = [x for x in vid["items"] if x["text"] == "[图片]"][0]
+    assert img_row["has_media"] is True and "kind=full" in img_row["media_src"]
+    assert img_row["media_group_id"] == "G1"
+    outr = tba.message_detail(bid, {"id": by_m["发给你"]["id"]})
+    assert outr["item"]["has_media"] is True
+    assert outr["item"]["media_src"] == "https://example.com/a.jpg\nhttps://example.com/b.jpg"
+    assert outr["item"]["media_thumb_src"] == outr["item"]["media_src"]
+    # 纯文本消息不返回媒体地址
+    plain = tba.message_detail(bid, {"id": by_m["你好"]["id"]})
+    assert plain["item"]["has_media"] is False and "media_src" not in plain["item"]
+
+
 def test_lottery_payload_and_admin_draw():
     bot = tb.create_bot({"name": "抽奖测试", "bot_type": "flow",
                          "graph": {"nodes": [_node("l1", "action.lottery")], "edges": []}})
@@ -100,6 +188,10 @@ def test_lottery_payload_and_admin_draw():
     # 已开奖活动不能重复开奖
     again = tba.draw_lottery(bid, k)
     assert again["ok"] is False
+    # 侧边导航「抽奖活动」始终显示活动数量（含已开奖）
+    sch = tba.build_schema(tb.get_bot(bid))
+    lot_mod = [m for m in sch["modules"] if m["key"] == "lotteries"][0]
+    assert lot_mod["badge"] == 1
 
 
 def test_lottery_publish_from_admin(monkeypatch):
@@ -199,6 +291,142 @@ def test_lottery_publish_from_admin(monkeypatch):
     assert len(hit["prizes"]) == 2 and hit["prizes"][1]["name"] == "二等奖"
 
 
+def test_lottery_settings_edit_and_delete(monkeypatch):
+    """后台保存抽奖卡片默认、修改进行中活动（保留/重建报名并同步公告）、删除活动。"""
+    bot = tb.create_bot({"name": "抽奖编辑测试", "bot_type": "flow",
+                         "graph": {"nodes": [
+                             _node("l1", "action.lottery", flow="发起抽奖", title="卡片抽奖",
+                                   join_mode="点击按钮参与", draw_trigger="手动开奖",
+                                   admin_only_draw="是", allow_rejoin="否", mode="随机抽取",
+                                   count="1", save_as="lottery"),
+                             _node("s1", "action.lottery_setup", title="设置抽奖"),
+                         ], "edges": []}})
+    bid = bot["id"]
+    tb.update_bot(bid, {"token": "123456:EDITTOKEN"})
+    tb.set_bot_admin(bid, "9001", "管理员")
+
+    # --- 保存为卡片默认设置 ---
+    sv = tba.save_lottery_settings(bid, {
+        "node_id": "l1", "title": "卡片新标题", "desc": "默认说明",
+        "join_mode": "按名单参与", "mode": "权重抽取", "shuffle": "是",
+        "participants": "张三:2\n李四", "count": "3", "draw_trigger": "手动开奖",
+        "draw_time": "", "prizes": [{"name": "一等奖", "value": "200元", "qty": 3}],
+    })
+    assert sv["ok"] is True and sv["node_id"] == "l1"
+    for kk in ("title", "join_mode", "participants", "shuffle", "prizes"):
+        assert kk in sv["saved"], kk
+    node = [n for n in tb.get_bot(bid)["graph"]["nodes"] if n["id"] == "l1"][0]
+    np_ = node["params"]
+    assert np_["title"] == "卡片新标题" and np_["desc"] == "默认说明"
+    assert np_["join_mode"] == "按名单参与" and np_["participants"] == "张三:2\n李四"
+    assert np_["shuffle"] == "是" and np_["prizes"] == "一等奖,200元,3"
+    d = tba.lotteries_payload(bid, {})
+    n1 = [x for x in d["nodes"] if x["node_id"] == "l1"][0]
+    assert n1["params"]["title"] == "卡片新标题"
+    assert n1["params"]["prizes"] == "一等奖,200元,3"
+
+    # 非法 / 缺失节点
+    assert tba.save_lottery_settings(bid, {"node_id": "nope", "title": "x"})["ok"] is False
+    assert tba.save_lottery_settings(bid, {"title": "x"})["ok"] is False
+    assert tba.save_lottery_settings("not-exist", {"node_id": "l1"})["ok"] is False
+    # 空表单没有可保存内容
+    assert tba.save_lottery_settings(bid, {"node_id": "l1"})["ok"] is False
+
+    # --- 发布一场活动用于修改 ---
+    calls = []
+
+    def fake_call_api(token, method, payload=None, api_base="", proxy="", timeout=0):
+        calls.append({"method": method, "payload": payload or {}})
+        return {"ok": True, "result": {"message_id": 8811}}
+
+    monkeypatch.setattr(tb, "call_api", fake_call_api)
+    pub = tba.publish_lottery(bid, {
+        "node_id": "l1", "chat_id": "-1001234567890", "session_tag": "m1",
+        "title": "活动A", "join_mode": "按名单参与", "mode": "权重抽取",
+        "participants": "张三:2\n李四", "draw_trigger": "手动开奖", "draw_time": "",
+        "prizes": [{"name": "一等奖", "value": "100元", "qty": 1}],
+    })
+    assert pub["ok"] is True
+    k = pub["k"]
+    row = tb._lot_session_get(bid, k)
+    st = json.loads(row["state"])
+    assert [p["name"] for p in st["participants"]] == ["张三", "李四"]
+    # 模拟已有 Telegram 用户报名
+    st["participants"].append({"id": "555", "name": "王五", "w": 1, "n": 1})
+    tb._lot_session_save(
+        bid, k, chat_id=row["chat_id"], node_id=row["node_id"], tag=row["tag"],
+        title=row["title"], status="open", draw_at=row["draw_at"],
+        target_count=row["target_count"], params=json.loads(row["params"]),
+        state=st, created_at=row["created_at"], drawn_at=0)
+
+    calls.clear()
+    up = tba.update_lottery(bid, {
+        "k": k, "title": "活动A改名", "desc": "新说明", "count": "3",
+        "prizes": [{"name": "大奖", "value": "888元", "qty": 3}],
+        "join_mode": "按名单参与", "participants": "张三:2\n李四\n赵六",
+        "mode": "权重抽取", "shuffle": "是", "draw_trigger": "手动开奖",
+        "draw_time": "", "session_tag": "should-be-ignored",
+    })
+    assert up["ok"] is True and up["title"] == "活动A改名"
+    assert up["announce_updated"] is True and "已同步更新" in up["message"]
+    row2 = tb._lot_session_get(bid, k)
+    assert row2["title"] == "活动A改名" and row2["status"] == "open"
+    assert row2["tag"] == "m1"  # 活动标识不可通过编辑修改
+    params2 = json.loads(row2["params"])
+    assert params2["title"] == "活动A改名" and params2["desc"] == "新说明"
+    assert params2["count"] == 3 and params2["shuffle"] is True
+    assert params2["tag"] == "m1"
+    assert params2["prizes"] == [{"name": "大奖", "value": "888元", "qty": 3}]
+    st2 = json.loads(row2["state"])
+    assert [p["name"] for p in st2["participants"]] == ["张三", "李四", "赵六"]
+    assert [p["w"] for p in st2["participants"]] == [2.0, 1.0, 1.0]
+    # 同步群公告：editMessageText
+    edits = [c for c in calls if c["method"] == "editMessageText"]
+    assert len(edits) == 1
+    assert edits[0]["payload"]["message_id"] == 8811
+    assert edits[0]["payload"]["chat_id"] == "-1001234567890"
+    assert "活动A改名" in edits[0]["payload"]["text"]
+    assert "大奖 ×3" in edits[0]["payload"]["text"]
+
+    # 公告同步失败不阻断保存
+    monkeypatch.setattr(tb, "call_api", lambda *a, **kw: {"ok": False, "error": "message to edit not found"})
+    up2 = tba.update_lottery(bid, {"k": k, "title": "活动A改名2", "join_mode": "按名单参与",
+                                   "participants": "张三:2\n李四\n赵六", "mode": "权重抽取",
+                                   "draw_trigger": "手动开奖"})
+    assert up2["ok"] is True and up2["announce_updated"] is False
+    assert "同步失败" in up2["message"]
+    assert tb._lot_session_get(bid, k)["title"] == "活动A改名2"
+
+    # 从按名单参与切换为点击按钮参与：无 ID 的预设条目被移除
+    up3 = tba.update_lottery(bid, {"k": k, "title": "按钮活动", "join_mode": "点击按钮参与",
+                                   "draw_trigger": "手动开奖"})
+    assert up3["ok"] is True
+    st3 = json.loads(tb._lot_session_get(bid, k)["state"])
+    assert st3["participants"] == []
+
+    # 已开奖 / 不存在活动不可修改
+    tb._lot_session_save(
+        bid, "lot|drawn|1|0", chat_id="1", node_id="l1", tag="0", title="已开奖活动",
+        status="drawn", draw_at=0, target_count=0, params={"title": "已开奖活动"}, state={},
+        created_at=0, drawn_at=1)
+    bad = tba.update_lottery(bid, {"k": "lot|drawn|1|0", "title": "x"})
+    assert bad["ok"] is False and "已开奖" in bad["error"]
+    assert tba.update_lottery(bid, {"k": "missing"})["ok"] is False
+
+    # --- 删除活动 ---
+    before = tba.lotteries_payload(bid, {})["total"]
+    dl = tba.delete_lottery(bid, k)
+    assert dl["ok"] is True and "按钮活动" in dl["message"]
+    assert tb._lot_session_get(bid, k) is None
+    after = tba.lotteries_payload(bid, {})["total"]
+    assert after == before - 1
+    assert tba.delete_lottery(bid, k)["ok"] is False
+    assert tba.delete_lottery(bid, "")["ok"] is False
+    assert tba.delete_lottery("not-exist", k)["ok"] is False
+    # 已开奖活动同样可删除
+    assert tba.delete_lottery(bid, "lot|drawn|1|0")["ok"] is True
+
+
 def test_admin_page_and_api_routes():
     """页面路由与模块接口可正常渲染（用最小 Flask 应用挂载 tgbot 蓝图，跳过登录中间件）。"""
     from flask import Flask
@@ -249,6 +477,38 @@ def test_admin_page_and_api_routes():
     pub = client.post("/api/tgbot/admin/%s/lotteries/publish" % bot["id"],
                       json={"node_id": "x", "chat_id": "1"}).get_json()
     assert pub["ok"] is False and "卡片" in pub["error"]
+    # 抽奖设置保存 / 修改 / 删除接口
+    svr = client.post("/api/tgbot/admin/%s/lotteries/settings/save" % bot["id"],
+                      json={}).get_json()
+    assert svr["ok"] is False and "卡片" in svr["error"]
+    upr = client.post("/api/tgbot/admin/%s/lotteries/update" % bot["id"],
+                      json={"k": "missing"}).get_json()
+    assert upr["ok"] is False and "不存在" in upr["error"]
+    dlr = client.post("/api/tgbot/admin/%s/lotteries/delete" % bot["id"],
+                      json={"k": "missing"}).get_json()
+    assert dlr["ok"] is False and "不存在" in dlr["error"]
+    assert client.post("/api/tgbot/admin/%s/lotteries/delete" % bot["id"],
+                       json={}).get_json()["ok"] is False
+    for path in ("lotteries/settings/save", "lotteries/update", "lotteries/delete"):
+        assert client.post("/api/tgbot/admin/not-exist/" + path, json={}).status_code == 404
+    # 后台抽奖模块新增操作入口与字段
+    for marker in ('data-act="lot-edit"', 'data-act="lot-del"', 'data-act="lot-save-node"',
+                   'data-act="lot-update"', 'id="lotParticipants"', 'id="lotShuffle"',
+                   'id="lotUpdateBtn"', 'id="lotPublishBtn"', 'lot-pub-btns'):
+        assert marker in html_src, marker
+    for path in ("/lotteries/settings/save", "/lotteries/update", "/lotteries/delete"):
+        assert path in html_src, path
+    # 消息详情 + 实时模拟悬浮框接口与页面入口
+    md_miss = client.get("/api/tgbot/admin/%s/messages/detail" % bot["id"]).get_json()
+    assert md_miss["ok"] is False and "标识" in md_miss["error"]
+    md_bad = client.get("/api/tgbot/admin/%s/messages/detail?id=nope" % bot["id"]).get_json()
+    assert md_bad["ok"] is False and "不存在" in md_bad["error"]
+    assert client.get("/api/tgbot/admin/not-exist/messages/detail?id=x").status_code == 404
+    for marker in ("function openMsgDetail", 'data-act="msg-open"', "消息详情",
+                   "实时模拟消息显示", "/messages/detail", "function msgSimReplay",
+                   "tr.msg-row", "function msgMediaItems", "function msgGroupVisual",
+                   "msg-sim-media-grid", "has-media", "msg-det-media", "data-md-ids"):
+        assert marker in html_src, marker
     # 群组 / 频道列表与群管理操作接口
     grp = client.get("/api/tgbot/admin/%s/groups/chats" % bot["id"]).get_json()
     assert grp["ok"] is True and grp["has_token"] is False
@@ -3043,3 +3303,368 @@ def test_handle_update_logs_in_out_media(monkeypatch):
     assert outs[0]["media_url"] == "https://x/a.jpg"
     assert outs[0]["media_src"] == "https://x/a.jpg"
     assert outs[0]["chat_type"] == "supergroup" and outs[0]["chat_title"] == "测试群"
+
+
+def test_multi_canvas_crud_and_run():
+    """同一 Bot 多画布：保存 / 读取 / 按画布顺序匹配执行 / 旧 graph 更新兼容。"""
+    c1 = {"id": "cv1", "name": "命令画布", "graph": {"nodes": [
+        _node("a1", "trigger.command", command="/a"),
+        _node("a2", "action.reply", text="来自画布A"),
+        _node("m1", "action.setmenu", commands="/a 画布A命令"),
+    ], "edges": [{"id": "e1", "from": "a1", "to": "a2", "branch": ""}]}}
+    c2 = {"id": "cv2", "name": "第二画布", "graph": {"nodes": [
+        _node("b1", "trigger.command", command="/b"),
+        _node("b2", "action.reply", text="来自画布B"),
+        _node("s1", "action.save_custom", tag="画布B记录"),
+        _node("m2", "action.setmenu", commands="/b 画布B命令"),
+    ], "edges": [{"id": "e2", "from": "b1", "to": "b2", "branch": ""}]}}
+    bot = tb.create_bot({"name": "多画布测试", "bot_type": "flow", "canvases": [c1, c2],
+                         "graph": {"nodes": [], "edges": []}})
+    bid = bot["id"]
+    full = tb.get_bot(bid)
+    assert [c["id"] for c in full["canvases"]] == ["cv1", "cv2"]
+    assert [c["name"] for c in full["canvases"]] == ["命令画布", "第二画布"]
+    assert full["graph"] == full["canvases"][0]["graph"]
+
+    # 菜单跨画布合并
+    cmds = [c["command"] for m in full["menus"] for c in m["commands"]]
+    assert "a" in cmds and "b" in cmds
+    # 后台管理网页模块扫描全部画布节点
+    schema = tba.build_schema(full)
+    keys = [m["key"] for m in schema["modules"]]
+    assert "records" in keys and "menu" in keys
+
+    r_a = tb.run_graph(full, {"type": "command", "command": "/a", "text": "/a"}, dry_run=True)
+    assert r_a["matched"] and r_a["replies"] == ["来自画布A"]
+    assert r_a.get("canvas_id") == "cv1"
+    r_b = tb.run_graph(full, {"type": "command", "command": "/b", "text": "/b"}, dry_run=True)
+    assert r_b["matched"] and r_b["replies"] == ["来自画布B"]
+    assert r_b.get("canvas_id") == "cv2"
+    r_none = tb.run_graph(full, {"type": "command", "command": "/zzz", "text": "/zzz"}, dry_run=True)
+    assert r_none["matched"] is False
+
+    # 只传 graph 的旧客户端：更新主画布并保留其余画布
+    new_primary = {"nodes": [_node("a1", "trigger.command", command="/a"),
+                             _node("a2", "action.reply", text="主画布已更新")],
+                   "edges": [{"id": "e1", "from": "a1", "to": "a2", "branch": ""}]}
+    upd = tb.update_bot(bid, {"graph": new_primary})
+    assert len(upd["canvases"]) == 2
+    assert upd["canvases"][1]["id"] == "cv2"
+    assert upd["graph"]["nodes"][1]["params"]["text"] == "主画布已更新"
+    assert upd["canvases"][0]["graph"]["nodes"][1]["params"]["text"] == "主画布已更新"
+
+    # 前端传 canvases：整体替换（含新增 / 删除 / 改名）
+    c3 = {"id": "cv3", "name": "消息画布", "graph": {"nodes": [
+        _node("n1", "trigger.message", mode="all"),
+        _node("n2", "action.reply", text="来自画布C"),
+    ], "edges": [{"id": "e3", "from": "n1", "to": "n2", "branch": ""}]}}
+    upd2 = tb.update_bot(bid, {"canvases": [c2, c3]})
+    assert [c["id"] for c in upd2["canvases"]] == ["cv2", "cv3"]
+    assert upd2["graph"] == upd2["canvases"][0]["graph"]
+    r_c = tb.run_graph(upd2, {"type": "message", "text": "你好"}, dry_run=True)
+    assert r_c["matched"] and r_c["replies"] == ["来自画布C"] and r_c.get("canvas_id") == "cv3"
+
+    # 首个命中的画布执行：两个画布都命中 /cmd 时只执行第一个
+    d1 = {"id": "d1", "name": "第一", "graph": {"nodes": [
+        _node("x1", "trigger.command", command="/cmd"),
+        _node("x2", "action.reply", text="第一命中")],
+        "edges": [{"id": "ex1", "from": "x1", "to": "x2", "branch": ""}]}}
+    d2 = {"id": "d2", "name": "第二", "graph": {"nodes": [
+        _node("y1", "trigger.command", command="/cmd"),
+        _node("y2", "action.reply", text="第二命中")],
+        "edges": [{"id": "ey1", "from": "y1", "to": "y2", "branch": ""}]}}
+    dbot = tb.update_bot(bid, {"canvases": [d1, d2]})
+    r_hit = tb.run_graph(dbot, {"type": "command", "command": "/cmd", "text": "/cmd"}, dry_run=True)
+    assert r_hit["replies"] == ["第一命中"] and r_hit.get("canvas_id") == "d1"
+
+    # 旧数据（只有 graph，无 canvases）自动生成默认主画布
+    legacy = tb.create_bot({"name": "旧格式", "bot_type": "flow",
+                            "graph": {"nodes": [_node("z1", "trigger.command", command="/z"),
+                                                _node("z2", "action.reply", text="旧数据")],
+                                      "edges": [{"id": "ez", "from": "z1", "to": "z2", "branch": ""}]}})
+    assert len(legacy["canvases"]) == 1 and legacy["canvases"][0]["id"] == "main"
+    r_legacy = tb.run_graph(legacy, {"type": "command", "command": "/z", "text": "/z"}, dry_run=True)
+    assert r_legacy["matched"] and r_legacy["replies"] == ["旧数据"]
+
+
+def test_multi_canvas_export_and_frontend_hooks():
+    """多画布导出（JSON / 独立运行包）与前端「新建画布」入口。"""
+    import io
+    import os
+    import zipfile
+    from app.services.ide import tgbot_export as tge
+    c1 = {"id": "c1", "name": "画布一", "graph": {
+        "nodes": [_node("t1", "trigger.command", command="/one")], "edges": []}}
+    c2 = {"id": "c2", "name": "画布二", "graph": {
+        "nodes": [_node("t2", "trigger.command", command="/two")], "edges": []}}
+    bot = tb.create_bot({"name": "导出多画布", "bot_type": "flow", "canvases": [c1, c2]})
+
+    payload = tge.build_export_payload(bot["id"], ["base", "graph"])
+    assert [c["id"] for c in payload["canvases"]] == ["c1", "c2"]
+    assert payload["graph"] == payload["canvases"][0]["graph"]
+
+    _fname, blob = tge.build_python_package(bot["id"], include_token=False)
+    with zipfile.ZipFile(io.BytesIO(blob)) as z:
+        cfg = json.loads(z.read("bot_config.json").decode("utf-8"))
+        assert [c["id"] for c in cfg["canvases"]] == ["c1", "c2"]
+        src = z.read("bot.py").decode("utf-8")
+    assert "def _standalone_canvases" in src
+    compile(src, "bot.py", "exec")
+
+    base = os.path.join(os.path.dirname(__file__), "..", "app", "templates", "ide")
+    js = open(os.path.join(base, "js", "69_TG_Bot_可视化拖动编排.js"), encoding="utf-8").read()
+    assert 'id="tgbCanvasNew"' in js and 'id="tgbCanvasSelect"' in js
+    assert 'id="tgbCanvasRename"' in js and "function tgbCanvasRename" in js
+    assert "function tgbCanvasNewDialog" in js and "function tgbCanvasPayload" in js
+    assert "function tgbCanvasRekey" in js and "function tgbCanvasSwitch" in js
+    assert "const wantMarquee" in js and "clearOnClick" in js
+    assert 'id="tgbSelectMode"' in js and "selectMode" in js
+    assert 'id="tgbType"' not in js
+    assert "canvases: tgbCanvasPayload()" in js
+    css = open(os.path.join(base, "css", "65_TG_Bot_可视化编排.css"), encoding="utf-8").read()
+    assert "#tgbSelectMode.on" in css and ".tgb-stage.select-mode" in css
+    assert ".tgb-cv-dialog .tgb-cv-tip" in css
+
+
+def test_menu_scope_permissions_and_admin_api(monkeypatch):
+    """命令菜单按私聊 / 群聊 / 群管理员等权限范围设置、同步与后台编辑接口。"""
+    import os
+    import app.config as config
+    from flask import Flask
+    from app.routes.ide.tgbot import bp as tgbot_bp
+
+    calls = []
+
+    def fake_api(token, method, payload=None, api_base="", proxy="", timeout=None, **kw):
+        calls.append((method, dict(payload or {})))
+        return {"ok": True, "result": True}
+
+    monkeypatch.setattr(tb, "call_api", fake_api)
+    monkeypatch.setattr(tb, "schedule_auto_register_menus", lambda bid: None)
+
+    assert tb.menu_scope_key("仅私聊") == "all_private_chats"
+    assert tb.menu_scope_key("all_group_chats") == "all_group_chats"
+    assert tb.menu_scope_label("all_chat_administrators") == "仅群管理员"
+    assert [o["label"] for o in tb.menu_scope_options()] == ["所有聊天", "仅私聊", "仅群聊", "仅群管理员"]
+
+    graph = {"nodes": [
+        _node("m1", "action.setmenu", commands="/start 开始\n/help 帮助", scope="所有聊天"),
+        _node("m2", "action.setmenu", commands="/start 私聊开始\n/me 我的信息", scope="仅私聊"),
+        _node("m3", "action.setmenu", commands="/rank 排行", scope="all_group_chats"),
+        _node("m4", "action.setmenu", commands="/ban 踢人", scope="仅群管理员"),
+    ], "edges": []}
+    bot = tb.create_bot({"name": "权限菜单测试", "bot_type": "flow",
+                         "token": "123456:MENU", "graph": graph})
+    bid = bot["id"]
+    menus = {m["scope"]: m for m in bot["menus"]}
+    assert menus["所有聊天"]["scope_key"] == ""
+    assert menus["仅私聊"]["scope_key"] == "all_private_chats"
+    assert menus["仅群聊"]["scope_key"] == "all_group_chats"
+    assert [c["command"] for c in menus["仅群管理员"]["commands"]] == ["ban"]
+
+    payload = tba.menu_payload(tb.get_bot(bid), {})
+    assert [o["label"] for o in payload["scope_options"]] == ["所有聊天", "仅私聊", "仅群聊", "仅群管理员"]
+    by_id = {m["node_id"]: m for m in payload["menus"]}
+    assert by_id["m2"]["scope"] == "仅私聊" and by_id["m2"]["scope_key"] == "all_private_chats"
+    assert sum(x["cards"] for x in payload["scope_summary"]) == 4
+
+    # 同步全部范围：按 scope 分别调用 setMyCommands（默认范围不带 scope）
+    calls.clear()
+    res = tb.sync_all_menus(bid)
+    assert res["ok"] and res["registered"] == sum(len(m["commands"]) for m in res["menus"])
+    set_calls = [p for m, p in calls if m == "setMyCommands"]
+    scope_types = sorted((p.get("scope") or {}).get("type", "") for p in set_calls)
+    assert scope_types == ["", "all_chat_administrators", "all_group_chats", "all_private_chats"]
+
+    # 后台修改卡片范围：所有聊天 → 仅私聊；旧范围无卡片后清理 deleteMyCommands
+    calls.clear()
+    upd = tb.update_menu_node(bid, "m1", commands="/start 新版\n/new 新命令", scope="仅私聊")
+    assert upd["ok"] and upd["scope"] == "仅私聊" and upd["scope_key"] == "all_private_chats"
+    fresh = tb.get_bot(bid)
+    n1 = [n for n in fresh["graph"]["nodes"] if n["id"] == "m1"][0]
+    assert n1["params"]["scope"] == "仅私聊" and "/new 新命令" in n1["params"]["commands"]
+    assert [p for m, p in calls if m == "deleteMyCommands"] == [{}]
+    bad = tb.update_menu_node(bid, "m1", commands="   ", scope="所有聊天")
+    assert bad and bad["ok"] is False and "为空" in bad["error"]
+
+    # 后台新增权限菜单卡片
+    add = tb.add_menu_node(bid, "/vip 会员命令", scope="all_private_chats", label="私聊VIP菜单")
+    assert add["ok"] and add["scope_key"] == "all_private_chats"
+    fresh2 = tb.get_bot(bid)
+    assert any(n["id"] == add["node_id"] and n["label"] == "私聊VIP菜单" and
+               n["params"]["scope"] == "仅私聊" for n in fresh2["graph"]["nodes"])
+
+    app = Flask(__name__, template_folder=config.TEMPLATE_FOLDER,
+                static_folder=config.STATIC_FOLDER)
+    app.config["TESTING"] = True
+    app.register_blueprint(tgbot_bp)
+    client = app.test_client()
+    r = client.post("/api/tgbot/admin/%s/menu/save" % bid, json={
+        "node_id": "m3", "commands": "/rank 排行\n/top 榜单", "scope": "仅群聊", "sync": False})
+    d = r.get_json()
+    assert d["ok"] and d["scope"] == "仅群聊" and len(d["commands"]) == 2
+    r_add = client.post("/api/tgbot/admin/%s/menu/add" % bid, json={
+        "commands": "/x 测试", "scope": "仅群管理员", "sync": False})
+    da = r_add.get_json()
+    assert da["ok"] and da["scope_key"] == "all_chat_administrators"
+    r_sync = client.post("/api/tgbot/admin/%s/menu/sync_all" % bid, json={})
+    ds = r_sync.get_json()
+    assert ds["ok"] and ds["registered"] > 0 and len(ds["scopes"]) >= 3
+
+    admin_html = open(os.path.join(os.path.dirname(__file__), "..", "app", "templates", "tgbot", "admin.html"),
+                      encoding="utf-8").read()
+    assert 'data-act="menu-save"' in admin_html and 'data-act="menu-add"' in admin_html
+    assert 'data-act="menu-sync-all"' in admin_html and "/menu/sync_all" in admin_html
+
+
+def test_menu_command_line_format_and_enforcement(monkeypatch):
+    """菜单命令一行一个：/命令,说明,作用范围,是否管理员；权限字段实际生效，不包含关键字。"""
+    from app.services.ide import tgbot_export as tge
+
+    monkeypatch.setattr(tb, "schedule_auto_register_menus", lambda bid: None)
+
+    cmds = tb._parse_bot_commands(
+        "/ban,封禁用户,仅群聊,是\n"
+        "/start 开始使用\n"
+        "/me，我的信息，仅私聊，否\n"
+        "/help,查看帮助\n"
+        "/kick,踢出成员,all_group_chats,admin")
+    by = {c["command"]: c for c in cmds}
+    assert by["ban"]["description"] == "封禁用户"
+    assert "keywords" not in by["ban"]
+    assert by["ban"]["scope"] == "仅群聊" and by["ban"]["scope_key"] == "all_group_chats"
+    assert by["ban"]["admin_only"] is True
+    # 旧写法兼容
+    assert by["start"]["description"] == "开始使用"
+    assert by["start"]["scope"] == "" and by["start"]["admin_only"] is False
+    # 中文逗号 + 部分字段
+    assert by["me"]["description"] == "我的信息"
+    assert by["me"]["scope"] == "仅私聊" and by["me"]["admin_only"] is False
+    assert by["help"]["description"] == "查看帮助"
+    assert by["kick"]["scope_key"] == "all_group_chats" and by["kick"]["admin_only"] is True
+    # 表格序列化产生的空说明位置字段不能错位
+    pos = tb._parse_bot_commands("/ban,,仅群聊,是\n/start,开始使用,,")
+    assert pos[0]["description"] == "" and pos[0]["scope_key"] == "all_group_chats"
+    assert pos[0]["admin_only"] is True
+    assert pos[1]["description"] == "开始使用" and pos[1]["scope"] == "" and pos[1]["admin_only"] is False
+
+    # 传给 Telegram setMyCommands 的载荷只保留 command / description
+    stripped = tb._tg_bot_commands(cmds)
+    assert all(set(x.keys()) == {"command", "description"} for x in stripped)
+    assert stripped[0] == {"command": "ban", "description": "封禁用户"}
+
+    # 命令行作用范围优先于卡片范围
+    gen = {"nodes": [
+        _node("m1", "action.setmenu", scope="所有聊天", commands=(
+            "/start,开始,所有聊天,否\n/ban,封禁用户,仅群聊,是\n/me,我的信息,仅私聊,否"))],
+        "edges": []}
+    gbot = tb.create_bot({"name": "菜单解析测试", "bot_type": "flow", "graph": gen})
+    gmenus = {m["scope"]: m for m in gbot["menus"]}
+    assert sorted(c["command"] for c in gmenus["所有聊天"]["commands"]) == ["start"]
+    assert [c["command"] for c in gmenus["仅私聊"]["commands"]] == ["me"]
+    assert [c["command"] for c in gmenus["仅群聊"]["commands"]] == ["ban"]
+    # 侧边导航「命令菜单」显示命令总数
+    sch = tba.build_schema(tb.get_bot(gbot["id"]))
+    menu_mod = [m for m in sch["modules"] if m["key"] == "menu"][0]
+    assert menu_mod["badge"] == 3 and sch["stats"]["menu_commands"] == 3
+
+    # 真实消息运行：作用范围 / 管理员 / 仅群管理员校验
+    graph = {"nodes": [
+        _node("t1", "trigger.command", command="/ban"),
+        _node("r1", "action.reply", text="已封禁 {{args}}"),
+        _node("t2", "trigger.command", command="/start"),
+        _node("r2", "action.reply", text="欢迎"),
+        _node("t3", "trigger.command", command="/vip"),
+        _node("r3", "action.reply", text="VIP"),
+        _node("t4", "trigger.command", command="/kick"),
+        _node("r4", "action.reply", text="已踢出"),
+        _node("m1", "action.setmenu", scope="所有聊天", commands=(
+            "/ban,封禁用户,仅群聊,是\n"
+            "/start,开始使用,所有聊天,否\n"
+            "/vip,会员,仅私聊,否\n"
+            "/kick,踢出成员,仅群管理员,否")),
+    ], "edges": [
+        {"id": "e1", "from": "t1", "to": "r1", "branch": ""},
+        {"id": "e2", "from": "t2", "to": "r2", "branch": ""},
+        {"id": "e3", "from": "t3", "to": "r3", "branch": ""},
+        {"id": "e4", "from": "t4", "to": "r4", "branch": ""},
+    ]}
+    bot = tb.create_bot({"name": "菜单权限执行测试", "bot_type": "flow", "graph": graph})
+    bid = bot["id"]
+    tb.set_bot_admin(bid, "200", "管理员")
+    bot = tb.get_bot(bid)
+
+    def ev(**kw):
+        base = {"type": "message", "source": "telegram", "chat_id": "-1001",
+                "chat_type": "supergroup", "user_id": "100", "text": ""}
+        base.update(kw)
+        return base
+
+    # /ban 管理员使用标记：非管理员被拦截
+    r = tb.run_graph(bot, ev(text="/ban 123456", command="/ban", args="123456"), dry_run=True)
+    assert r["matched"] is False
+    assert any(s.get("status") == "blocked" and "仅管理员" in (s.get("detail") or "")
+               for s in r.get("steps") or [])
+    # 管理员在群聊使用 /ban → 放行并注入 args
+    r = tb.run_graph(bot, ev(text="/ban 123456", command="/ban", args="123456", user_id="200"), dry_run=True)
+    assert r["matched"] is True and r["replies"] == ["已封禁 123456"]
+    # 管理员但私聊：作用范围「仅群聊」拦截
+    r = tb.run_graph(bot, ev(text="/ban 1", command="/ban", args="1", chat_type="private", user_id="200"), dry_run=True)
+    assert r["matched"] is False
+    assert any("群聊" in (s.get("detail") or "") for s in r.get("steps") or [])
+    # /vip 仅私聊：群聊拦截，私聊普通用户放行
+    r = tb.run_graph(bot, ev(text="/vip", command="/vip"), dry_run=True)
+    assert r["matched"] is False and any("私聊" in (s.get("detail") or "") for s in r.get("steps") or [])
+    r = tb.run_graph(bot, ev(text="/vip", command="/vip", chat_type="private"), dry_run=True)
+    assert r["matched"] is True and r["replies"] == ["VIP"]
+    # 仅群管理员：普通群成员拦截，管理员放行
+    r = tb.run_graph(bot, ev(text="/kick", command="/kick"), dry_run=True)
+    assert r["matched"] is False and any("群管理员" in (s.get("detail") or "") for s in r.get("steps") or [])
+    r = tb.run_graph(bot, ev(text="/kick", command="/kick", user_id="200"), dry_run=True)
+    assert r["matched"] is True and r["replies"] == ["已踢出"]
+    # 普通命令 /start 不限制
+    r = tb.run_graph(bot, ev(text="/start", command="/start", chat_type="private"), dry_run=True)
+    assert r["matched"] is True and r["replies"] == ["欢迎"]
+    # 普通消息文本不再按关键字别名触发命令
+    r = tb.run_graph(bot, ev(text="封人 123456", user_id="200"), dry_run=True)
+    assert r["matched"] is False
+    # 模拟区 source=sim 按设计者身份放行（与触发器使用权限一致）
+    r = tb.run_graph(bot, ev(text="/ban 1", command="/ban", args="1", source="sim"), dry_run=True)
+    assert r["matched"] is True and r["replies"] == ["已封禁 1"]
+
+    # 独立运行包：同一套解析 / 权限逻辑（无关键字）
+    src = tge._STANDALONE_BOT_PY
+    compile(src, "bot.py", "exec")
+    ns = {"__name__": "standalone_menu_test", "__file__": "/tmp/bot.py"}
+    exec(compile(src, "bot.py", "exec"), ns)
+    sc = ns["parse_bot_commands"]("/ban,封禁用户,仅群聊,是\n/start 开始")
+    assert sc[0]["description"] == "封禁用户" and "keywords" not in sc[0]
+    assert sc[0]["scope_key"] == "all_group_chats" and sc[0]["admin_only"] is True
+    assert sc[1]["description"] == "开始"
+    assert ns["tg_bot_commands"](sc)[0] == {"command": "ban", "description": "封禁用户"}
+    assert "resolve_menu_keyword" not in ns
+    rules = ns["menu_command_rules"]([{"graph": graph}])
+    ns["list_admins"] = lambda: [{"user_id": "200"}]
+    assert ns["menu_rule_denied"](rules, ev(text="/ban", command="/ban", user_id="200"), {}, "/ban") == ""
+    assert "群聊" in ns["menu_rule_denied"](rules, ev(text="/ban", command="/ban", chat_type="private",
+                                                      user_id="200"), {}, "/ban")
+    assert "管理员" in ns["menu_rule_denied"](rules, ev(text="/kick", command="/kick"), {}, "/kick")
+
+    # 前端脚本使用新格式（不含关键字）并渲染表格
+    import os
+    js = open(os.path.join(os.path.dirname(__file__), "..", "app", "templates", "ide", "js",
+                           "69_TG_Bot_可视化拖动编排.js"), encoding="utf-8").read()
+    assert "function tgbParseMenuLine" in js
+    assert "是否管理员" in js and "admin_only" in js
+    assert "/ban,封禁用户,仅群聊,是" in js
+    assert "/命令,说明,作用范围,是否管理员" in js
+    admin_html = open(os.path.join(os.path.dirname(__file__), "..", "app", "templates", "tgbot",
+                                   "admin.html"), encoding="utf-8").read()
+    assert "menuTableHtml" in admin_html and "menuRowsCollect" in admin_html
+    assert 'data-menu-row' in admin_html and 'data-act="menu-row-add"' in admin_html
+    assert 'data-act="menu-row-del"' in admin_html and 'data-mf="command"' in admin_html
+    assert 'data-mf="desc"' in admin_html and 'data-mf="scope"' in admin_html and 'data-mf="admin"' in admin_html
+    assert 'data-mf="keywords"' not in admin_html and "关键字（别名）" not in admin_html
+    # 发布抽奖弹窗固定高度，切换标签页不跳动，内容区独立滚动
+    assert "height: min(620px, calc(100vh - 44px))" in admin_html
+    assert ".lot-pub-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }" in admin_html

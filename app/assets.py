@@ -80,17 +80,49 @@ def _relative_bundle_name(template_name, kind, index):
     return f"{slug}_{kind}_{index}"
 
 
+# 源文件读缓存：path -> ((mtime_ns, size), bytes)。
+# 慢挂载盘（FUSE / NTFS）上读文件很贵，模板重新编译时只重读真正改动过的文件。
+_FILE_CACHE = {}
+
+
+def _read_file_bytes(path):
+    st = os.stat(path)
+    key = (st.st_mtime_ns, st.st_size)
+    hit = _FILE_CACHE.get(path)
+    if hit and hit[0] == key:
+        return hit[1]
+    with open(path, "rb") as f:
+        data = f.read()
+    _FILE_CACHE[path] = (key, data)
+    return data
+
+
+def _deps_signature(paths):
+    """依赖文件的 (path, mtime_ns, size) 签名；文件不存在抛 FileNotFoundError。"""
+    sig = []
+    for p in paths:
+        try:
+            st = os.stat(p)
+        except OSError:
+            raise FileNotFoundError(p)
+        sig.append((p, st.st_mtime_ns, st.st_size))
+    return tuple(sig)
+
+
 def _write_raw_bundle(name, ext, paths):
     """拼接指定磁盘文件写出 bundle + 预压缩文件，返回带内容 hash 的 URL。"""
-    for p in paths:
-        if not os.path.isfile(p):
-            raise FileNotFoundError(p)
-    joined = b"\n".join(open(p, "rb").read() for p in paths)
-    digest = hashlib.sha1(joined).hexdigest()[:10]
     filename = f"{name}.{ext}"
     disk_path = os.path.join(DIST_DIR, filename)
+    dep_sig = _deps_signature(paths)
+    built = _BUILT.get(disk_path)
+    if built and built[0] == dep_sig and os.path.isfile(disk_path):
+        # 依赖文件都没变：直接复用上次结果，不再重读源文件 / 重算 hash / 重压缩
+        return built[1]
+
+    joined = b"\n".join(_read_file_bytes(p) for p in paths)
+    digest = hashlib.sha1(joined).hexdigest()[:10]
     url = f"{URL_PREFIX}{filename}?v={digest}"
-    signature = (digest, tuple(paths))
+    signature = (dep_sig, url)
     if _BUILT.get(disk_path) == signature:
         return url
 
@@ -240,21 +272,29 @@ def transform_template(source, template_name):
 
 
 _SIG_CACHE = {}
-_SIG_TTL = 0.25   # 秒；热更新最多延迟 0.25s，避免每次请求 stat 上百个源文件
+_SIG_TTL = 1.0    # 秒；热更新最多延迟 1s，避免短时间重复 stat 上百个依赖文件
 
 
 def _source_signature(paths):
-    """依赖文件的 (mtime_ns, size) 签名，用于让 Jinja 在源码变化时重新编译。"""
+    """依赖文件的 (path, mtime_ns, size) 签名，用于让 Jinja 在源码变化时重新编译。
+
+    每个文件只 stat 一次（原来 mtime / size 各 stat 一次，在 FUSE 慢盘上翻倍开销），
+    结果按 _SIG_TTL 缓存，避免页面刷新/并发请求反复 stat 上百个文件。
+    """
     import time
     key = tuple(paths)
     now = time.monotonic()
     cached = _SIG_CACHE.get(key)
     if cached and now - cached[0] < _SIG_TTL:
         return cached[1]
-    try:
-        sig = tuple((p, os.stat(p).st_mtime_ns, os.stat(p).st_size) for p in paths)
-    except OSError:
-        return None
+    sig = []
+    for p in paths:
+        try:
+            st = os.stat(p)
+        except OSError:
+            return None
+        sig.append((p, st.st_mtime_ns, st.st_size))
+    sig = tuple(sig)
     _SIG_CACHE[key] = (now, sig)
     return sig
 

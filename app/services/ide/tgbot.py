@@ -58,6 +58,7 @@ _log = get_logger()
 
 MAX_NODES = 200
 MAX_EDGES = 400
+MAX_CANVASES = 20
 MAX_STEPS = 60
 MAX_TEXT = 3900
 LOG_KEEP = 300
@@ -465,10 +466,12 @@ NODE_CATALOG = [
     {"type": "action.setmenu", "name": "菜单设置", "group": "action", "icon": "bi-list-task", "color": "#3390ec",
      "desc": "设置 Telegram 底部蓝色「菜单」按钮与命令列表（setMyCommands）",
      "fields": [
-         {"key": "commands", "label": "命令列表（每行：/命令 说明）", "type": "textarea", "rows": 5,
-          "value": "/start 😀欢迎命令\n/mediagroups 查看多媒体消息列表（管理员）\n"
-                   "/single-videos 查看单视频消息列表（管理员）\n/addchannel 将频道添加到管理（频道内使用）",
-          "placeholder": "/start 😀欢迎命令\n/help 查看帮助（管理员）\n每行一条，可用空格或冒号分隔命令与说明"},
+         {"key": "commands", "label": "命令列表（每行：/命令,说明,作用范围,是否管理员）", "type": "textarea", "rows": 5,
+          "value": "/start,开始使用,所有聊天,否\n/help,查看帮助,所有聊天,否\n"
+                   "/ban,封禁用户,仅群聊,是",
+          "placeholder": "/命令,说明,作用范围,是否管理员\n例：/ban,封禁用户,仅群聊,是\n"
+                         "作用范围：所有聊天/仅私聊/仅群聊/仅群管理员；是否管理员：是/否\n"
+                         "兼容旧写法：/start 开始使用（每行一条）"},
          {"key": "scope", "label": "生效范围", "type": "select",
           "options": ["所有聊天", "仅私聊", "仅群聊", "仅群管理员"], "value": "所有聊天"},
      ]},
@@ -1837,6 +1840,48 @@ def _clean_graph(raw: Any) -> Dict[str, Any]:
     return {"nodes": out_nodes, "edges": out_edges}
 
 
+def _clean_canvases(raw: Any, fallback_graph: Any = None) -> List[Dict[str, Any]]:
+    """规范化同一 Bot 的多个画布 [{id, name, graph}]；为空时由 graph 生成默认主画布。"""
+    items = _json_loads(raw, [])
+    out: List[Dict[str, Any]] = []
+    seen = set()
+    if isinstance(items, list):
+        for c in items[:MAX_CANVASES]:
+            if not isinstance(c, dict):
+                continue
+            cid = str(c.get("id") or "").strip()[:40]
+            if not cid or cid in seen:
+                cid = uuid.uuid4().hex[:10]
+            seen.add(cid)
+            name = str(c.get("name") or "").strip()[:60] or ("画布 %d" % (len(out) + 1))
+            out.append({"id": cid, "name": name, "graph": _clean_graph(c.get("graph"))})
+    if not out:
+        out.append({"id": "main", "name": "主画布", "graph": _clean_graph(fallback_graph)})
+    return out
+
+
+def _bot_canvases(bot: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """取 Bot 的全部画布；兼容只有 graph 的旧数据 / 直接构造的 bot 字典。"""
+    raw = bot.get("canvases") if isinstance(bot, dict) else None
+    if isinstance(raw, list) and raw:
+        out: List[Dict[str, Any]] = []
+        seen = set()
+        for i, c in enumerate(raw[:MAX_CANVASES]):
+            if not isinstance(c, dict):
+                continue
+            cid = str(c.get("id") or "").strip()[:40] or ("canvas%d" % (i + 1))
+            if cid in seen:
+                cid = uuid.uuid4().hex[:10]
+            seen.add(cid)
+            g = c.get("graph") if isinstance(c.get("graph"), dict) else {}
+            out.append({"id": cid, "name": str(c.get("name") or "").strip()[:60] or ("画布 %d" % (i + 1)),
+                        "graph": _clean_graph(g)})
+        if out:
+            return out
+    fallback = bot.get("graph") if isinstance(bot, dict) else None
+    return [{"id": "main", "name": "主画布", "graph": _clean_graph(fallback)}]
+
+
 _VAR_RE = re.compile(r"\{\{\s*([a-zA-Z0-9_.]+)\s*\}\}")
 
 
@@ -3001,9 +3046,12 @@ def _lottery_setup_handle_event(bot: Dict[str, Any], event: Dict[str, Any],
             # 草稿不存在时从节点参数取权限配置，避免非管理员绕过限制
             pnode_cfg = {}
             try:
-                for _n in _clean_graph(bot.get("graph")).get("nodes", []):
-                    if _n["id"] == nid:
-                        pnode_cfg = _n.get("params") or {}
+                for _cv in _bot_canvases(bot):
+                    for _n in (_cv.get("graph") or {}).get("nodes", []):
+                        if _n["id"] == nid:
+                            pnode_cfg = _n.get("params") or {}
+                            break
+                    if pnode_cfg:
                         break
             except Exception:
                 pass
@@ -3313,41 +3361,116 @@ def call_api(token: str, method: str, payload: Optional[Dict[str, Any]] = None,
     return {"ok": False, "error": _proxy_hint(proxy, _zh_err(last_exc or Exception("连接失败"), "连接 Telegram 接口失败，请稍后重试", proxy))}
 
 
+_MENU_SCOPE_OPTIONS = [
+    {"label": "所有聊天", "key": "", "desc": "所有私聊、群聊与频道的默认菜单"},
+    {"label": "仅私聊", "key": "all_private_chats", "desc": "仅在私聊窗口显示（Telegram scope：all_private_chats）"},
+    {"label": "仅群聊", "key": "all_group_chats", "desc": "仅在群组 / 超级群显示（Telegram scope：all_group_chats）"},
+    {"label": "仅群管理员", "key": "all_chat_administrators", "desc": "仅在群组 / 频道的管理员身份下显示（Telegram scope：all_chat_administrators）"},
+]
 _MENU_SCOPES = {
-    "": "", "所有聊天": "", "默认": "",
+    "": "", "所有聊天": "", "默认": "", "default": "",
     "仅私聊": "all_private_chats", "all_private_chats": "all_private_chats",
     "仅群聊": "all_group_chats", "all_group_chats": "all_group_chats",
     "仅群管理员": "all_chat_administrators", "all_chat_administrators": "all_chat_administrators",
 }
+_MENU_SCOPE_LABELS = {o["key"]: o["label"] for o in _MENU_SCOPE_OPTIONS}
 
 
-def _parse_bot_commands(raw: Any) -> List[Dict[str, str]]:
-    """解析「菜单设置」卡片的命令列表：每行「/命令 说明」，也支持 : / | / - 分隔。
+def menu_scope_key(scope: Any) -> str:
+    """把中文范围 / scope 类型规范成 Telegram scope type（"" = 默认所有聊天）。"""
+    return _MENU_SCOPES.get(str(scope or "").strip(), "")
 
+
+def menu_scope_label(scope: Any) -> str:
+    """把中文范围 / scope 类型规范成中文展示名。"""
+    return _MENU_SCOPE_LABELS.get(menu_scope_key(scope), "所有聊天")
+
+
+def menu_scope_options() -> List[Dict[str, str]]:
+    return [dict(o) for o in _MENU_SCOPE_OPTIONS]
+
+
+_MENU_ADMIN_TRUE = {"是", "管理员", "仅管理员", "管理员可用", "仅管理员使用", "管理员专用",
+                    "admin", "admin_only", "true", "yes", "1", "y"}
+_MENU_ADMIN_FALSE = {"否", "普通", "普通用户", "普通人", "所有人", "非管理员", "所有人可用",
+                     "no", "false", "0", "n"}
+
+
+def _menu_admin_flag(v: Any) -> Optional[bool]:
+    s = str(v or "").strip().lower()
+    if s in _MENU_ADMIN_TRUE:
+        return True
+    if s in _MENU_ADMIN_FALSE:
+        return False
+    return None
+
+
+def _parse_bot_commands(raw: Any) -> List[Dict[str, Any]]:
+    """解析「菜单设置」卡片的命令列表。
+
+    推荐一行一个命令（逗号分隔，支持中英文逗号）：
+        /命令,说明,作用范围,是否管理员
+    例：/ban,封禁用户,仅群聊,是
+    · 作用范围：所有聊天 / 仅私聊 / 仅群聊 / 仅群管理员（留空跟随卡片「生效范围」）
+    · 是否管理员：是 / 否（管理员使用标记）；从右向左识别，可只写其中部分字段
+    同时兼容旧写法「/命令 说明」「/命令:说明」「/命令|说明」。
     自动去掉前导 /、统一小写、过滤非法字符，并遵循 Telegram 限制
     （命令 1-32 位 [a-z0-9_]、说明 ≤256 字符、最多 100 条）。
     """
-    out: List[Dict[str, str]] = []
+    out: List[Dict[str, Any]] = []
     seen = set()
-    for line in str(raw or "").replace("\r", "").split("\n"):
-        line = line.strip()
+    for raw_line in str(raw or "").replace("\r", "").split("\n"):
+        line = raw_line.strip()
         if not line or line.startswith("#") or line.startswith("//"):
             continue
-        m = re.match(r"^\s*/?([A-Za-z0-9_\-]+)(?:\s*[:：|]\s*|\s+)(.*)$", line)
-        if m:
-            cmd, desc = m.group(1), (m.group(2) or "").strip().strip(":：| ").strip()
-        else:
-            m2 = re.fullmatch(r"\s*/?([A-Za-z0-9_\-]+)\s*", line)
-            if not m2:
+        cmd, desc, scope, admin_only = "", "", "", False
+        if "," in line or "，" in line:
+            parts = [x.strip() for x in re.split(r"[,，]", line)]
+            m0 = re.fullmatch(r"/?([A-Za-z0-9_\-]+)", parts[0] or "")
+            if not m0:
                 continue
-            cmd, desc = m2.group(1), ""
+            cmd = m0.group(1)
+            rest = parts[1:]
+            if len(rest) >= 2 and rest[-1] and _menu_admin_flag(rest[-1]) is not None:
+                admin_only = bool(_menu_admin_flag(rest[-1]))
+                rest = rest[:-1]
+            if len(rest) >= 2 and rest[-1] and rest[-1] in _MENU_SCOPES:
+                scope = menu_scope_label(rest[-1])
+                rest = rest[:-1]
+            if len(rest) >= 1:
+                desc = "、".join([x for x in rest if x != ""])
+        else:
+            m = re.match(r"^\s*/?([A-Za-z0-9_\-]+)(?:\s*[:：|]\s*|\s+)(.*)$", line)
+            if m:
+                cmd, desc = m.group(1), (m.group(2) or "").strip().strip(":：| ").strip()
+            else:
+                m2 = re.fullmatch(r"\s*/?([A-Za-z0-9_\-]+)\s*", line)
+                if not m2:
+                    continue
+                cmd, desc = m2.group(1), ""
         cmd = cmd.lower()[:32]
         if not cmd or cmd in seen:
             continue
         seen.add(cmd)
-        out.append({"command": cmd, "description": desc[:256]})
+        out.append({"command": cmd, "description": desc[:256],
+                    "scope": scope,
+                    "scope_key": menu_scope_key(scope) if scope else "",
+                    "admin_only": bool(admin_only)})
         if len(out) >= 100:
             break
+    return out
+
+
+def _tg_bot_commands(cmds: Any) -> List[Dict[str, str]]:
+    """剥离作用范围 / 管理员等扩展字段，只保留 Telegram setMyCommands 接受的 command / description。"""
+    out: List[Dict[str, str]] = []
+    for c in (cmds or []):
+        if not isinstance(c, dict):
+            continue
+        name = str(c.get("command") or "").strip().lower()[:32]
+        if not name:
+            continue
+        out.append({"command": name, "description": str(c.get("description") or "")[:256]})
     return out
 
 
@@ -3363,35 +3486,144 @@ def collect_bot_menus(graph: Any) -> List[Dict[str, Any]]:
         cmds = _parse_bot_commands(p.get("commands"))
         if not cmds:
             continue
-        scope = str(p.get("scope") or "").strip()
-        key = _MENU_SCOPES.get(scope, "")
-        if key not in by_scope:
-            by_scope[key] = {"scope": scope, "commands": [], "seen": set()}
-            order.append(key)
-        bucket = by_scope[key]
+        card_scope_raw = str(p.get("scope") or "").strip()
         for c in cmds:
+            # 命令行自带作用范围时优先于卡片「生效范围」
+            eff_raw = str(c.get("scope") or "").strip() or card_scope_raw
+            key = menu_scope_key(eff_raw)
+            if key not in by_scope:
+                by_scope[key] = {"scope": menu_scope_label(eff_raw), "scope_key": key,
+                                 "commands": [], "seen": set()}
+                order.append(key)
+            bucket = by_scope[key]
             if c["command"] in bucket["seen"]:
                 continue
             bucket["seen"].add(c["command"])
-            bucket["commands"].append(c)
-    return [{"scope": by_scope[k]["scope"], "commands": by_scope[k]["commands"],
+            cc = dict(c)
+            cc["scope_key"] = key
+            bucket["commands"].append(cc)
+    return [{"scope": by_scope[k]["scope"], "scope_key": by_scope[k]["scope_key"],
+             "commands": by_scope[k]["commands"],
              "count": len(by_scope[k]["commands"])} for k in order]
+
+
+def collect_canvas_menus(canvases: Any) -> List[Dict[str, Any]]:
+    """合并同一 Bot 全部画布里的「菜单设置」卡片（按范围合并去重）。"""
+    nodes: List[Dict[str, Any]] = []
+    if isinstance(canvases, dict):
+        canvases = [{"graph": canvases}]
+    if isinstance(canvases, list):
+        for c in canvases:
+            g = c.get("graph") if isinstance(c, dict) else None
+            if isinstance(g, dict) and isinstance(g.get("nodes"), list):
+                nodes.extend(g["nodes"])
+    return collect_bot_menus({"nodes": nodes})
+
+
+def _menu_command_rules(canvases: Any) -> Dict[str, List[Dict[str, Any]]]:
+    """汇总菜单设置卡片中每个命令的权限规则：作用范围 / 是否管理员。"""
+    rules: Dict[str, List[Dict[str, Any]]] = {}
+    if isinstance(canvases, dict):
+        canvases = [{"graph": canvases}]
+    if not isinstance(canvases, list):
+        return rules
+    for c in canvases:
+        g = c.get("graph") if isinstance(c, dict) else None
+        nodes = g.get("nodes") if isinstance(g, dict) else None
+        for n in (nodes or []):
+            if not isinstance(n, dict) or n.get("type") != "action.setmenu":
+                continue
+            p = n.get("params") or {}
+            card_scope = str(p.get("scope") or "").strip()
+            for cmd in _parse_bot_commands(p.get("commands")):
+                eff_scope = str(cmd.get("scope") or "").strip() or card_scope
+                rules.setdefault("/" + cmd["command"], []).append({
+                    "scope": menu_scope_label(eff_scope),
+                    "scope_key": menu_scope_key(eff_scope),
+                    "admin_only": bool(cmd.get("admin_only")),
+                })
+    return rules
+
+
+def _menu_event_admin(event: Dict[str, Any], ctx: Dict[str, Any]) -> bool:
+    """判断事件发送者是否为本 Bot 管理员（全局管理员 / 用户管理卡片登记的管理员）。"""
+    admins = _effective_admins({}, ctx)
+    _bid = str(ctx.get("bot_id") or "")
+    if _bid:
+        try:
+            admins |= set(str(x["user_id"]) for x in list_bot_admins(_bid))
+        except Exception:
+            pass
+    uid = str(event.get("user_id") or "")
+    return bool(admins) and uid in admins
+
+
+def _menu_rule_denied(rules: Dict[str, List[Dict[str, Any]]], event: Dict[str, Any],
+                      ctx: Dict[str, Any], command: Any) -> str:
+    """按「菜单设置」命令行里的作用范围 / 是否管理员校验事件权限。
+    返回拒绝原因；空字符串表示放行。同命令多条规则时任一规则放行即可。"""
+    cmd = str(command or "").strip().lower()
+    if cmd and not cmd.startswith("/"):
+        cmd = "/" + cmd
+    entries = rules.get(cmd) or []
+    if not entries:
+        return ""
+    if str(event.get("source") or "") in ("test", "sim"):
+        return ""  # 模拟区 / 测试入口按设计者身份放行（与触发器使用权限一致）
+    ct = str(event.get("chat_type") or "").strip().lower()
+    reasons: List[str] = []
+    for r in entries:
+        why = ""
+        sc = str(r.get("scope_key") or "")
+        if sc == "all_private_chats" and ct != "private":
+            why = "该命令仅限私聊使用（当前为群聊）"
+        elif sc == "all_group_chats" and ct in ("", "private"):
+            why = "该命令仅在群聊 / 频道中可用（当前为私聊）"
+        elif sc == "all_chat_administrators":
+            if ct in ("", "private"):
+                why = "该命令仅在群聊管理员中可用（当前为私聊）"
+            elif not _menu_event_admin(event, ctx):
+                why = "该命令仅群管理员可用"
+        if not why and r.get("admin_only") and not _menu_event_admin(event, ctx):
+            why = "该命令仅管理员可用"
+        if not why:
+            return ""
+        reasons.append(why)
+    return reasons[0] if reasons else ""
 
 
 def register_menu(bot: Dict[str, Any], commands_raw: Any, scope: str = "") -> Dict[str, Any]:
     """把「菜单设置」卡片的命令列表注册为 Telegram 底部菜单（setMyCommands）。"""
     cmds = _parse_bot_commands(commands_raw) if not isinstance(commands_raw, list) else commands_raw
     if not cmds:
-        return {"ok": False, "error": "命令列表为空，请按「/命令 说明」格式填写，每行一条"}
-    payload: Dict[str, Any] = {"commands": cmds}
-    sc = _MENU_SCOPES.get(str(scope or "").strip(), "")
+        return {"ok": False, "error": "命令列表为空，请按「/命令,说明,作用范围,是否管理员」格式填写，每行一条"}
+    payload: Dict[str, Any] = {"commands": _tg_bot_commands(cmds)}
+    scope_raw = str(scope or "").strip()
+    sc = menu_scope_key(scope_raw)
     if sc:
         payload["scope"] = {"type": sc}
     res = call_api(bot.get("token", ""), "setMyCommands", payload,
                    bot.get("api_base") or "https://api.telegram.org", bot.get("proxy") or "")
     if not res.get("ok"):
-        return {"ok": False, "commands": cmds, "error": res.get("error") or "设置命令菜单失败"}
-    return {"ok": True, "commands": cmds, "count": len(cmds)}
+        return {"ok": False, "commands": cmds, "scope": menu_scope_label(scope_raw),
+                "scope_key": sc, "error": res.get("error") or "设置命令菜单失败"}
+    return {"ok": True, "commands": cmds, "count": len(cmds),
+            "scope": menu_scope_label(scope_raw), "scope_key": sc}
+
+
+def delete_menu(bot: Dict[str, Any], scope: Any = "") -> Dict[str, Any]:
+    """清除指定生效范围的底部命令菜单（deleteMyCommands；scope 为空 = 默认所有聊天）。"""
+    scope_raw = str(scope or "").strip()
+    sc = menu_scope_key(scope_raw)
+    payload: Dict[str, Any] = {}
+    if sc:
+        payload["scope"] = {"type": sc}
+    res = call_api(bot.get("token", ""), "deleteMyCommands", payload,
+                   bot.get("api_base") or "https://api.telegram.org", bot.get("proxy") or "")
+    if not res.get("ok"):
+        return {"ok": False, "scope": menu_scope_label(scope_raw), "scope_key": sc,
+                "error": res.get("error") or "清除命令菜单失败"}
+    return {"ok": True, "scope": menu_scope_label(scope_raw), "scope_key": sc}
 
 
 _MENU_SIG: Dict[str, str] = {}   # bot_id -> 已成功注册的菜单签名，避免重复请求 Telegram
@@ -3407,11 +3639,11 @@ def auto_register_menus(bot_id: str) -> Dict[str, Any]:
     bot = get_bot(bot_id, include_token=True)
     if not bot:
         return {"ok": False, "reason": "Bot 不存在", "registered": 0}
-    menus = collect_bot_menus(bot.get("graph"))
+    menus = collect_canvas_menus(bot.get("canvases") or bot.get("graph"))
     if not menus:
-        return {"ok": True, "registered": 0, "menus": []}
+        return {"ok": True, "registered": 0, "menus": [], "scopes": []}
     raw = "|".join([bot.get("token", ""), bot.get("api_base", ""), bot.get("proxy", "")] + [
-        m["scope"] + ":" + ",".join(c["command"] + "=" + c["description"] for c in m["commands"])
+        m.get("scope_key", "") + ":" + ",".join(c["command"] + "=" + c["description"] for c in m["commands"])
         for m in menus])
     sig = hashlib.sha1(raw.encode("utf-8", "replace")).hexdigest()
     with _MENU_LOCK:
@@ -3419,19 +3651,35 @@ def auto_register_menus(bot_id: str) -> Dict[str, Any]:
             return {"ok": True, "registered": 0, "cached": True, "menus": menus}
     if not secret.decrypt(bot.get("token", "")):
         return {"ok": False, "reason": "未配置 Bot Token，已生成模拟窗口菜单，连接后自动注册",
-                "registered": 0, "menus": menus}
-    ok_cnt, errors = 0, []
+                "registered": 0, "menus": menus,
+                "scopes": [{"scope": m.get("scope", ""), "scope_key": m.get("scope_key", ""),
+                            "count": len(m["commands"]), "ok": False, "error": "未配置 Bot Token"}
+                           for m in menus]}
+    ok_cnt, errors, scopes = 0, [], []
     for m in menus:
-        res = register_menu(bot, m["commands"], m["scope"])
+        res = register_menu(bot, m["commands"], m.get("scope") or "")
+        item: Dict[str, Any] = {"scope": m.get("scope", ""), "scope_key": m.get("scope_key", ""),
+                                "count": len(m["commands"]), "ok": bool(res.get("ok"))}
         if res.get("ok"):
             ok_cnt += res.get("count") or len(m["commands"])
         else:
-            errors.append(res.get("error") or "setMyCommands 失败")
+            err = res.get("error") or "setMyCommands 失败"
+            errors.append(err)
+            item["error"] = err
+        scopes.append(item)
     if errors:
-        return {"ok": False, "reason": "；".join(errors), "registered": ok_cnt, "menus": menus}
+        return {"ok": False, "reason": "；".join(errors), "registered": ok_cnt,
+                "menus": menus, "scopes": scopes}
     with _MENU_LOCK:
         _MENU_SIG[bot_id] = sig
-    return {"ok": True, "registered": ok_cnt, "menus": menus}
+    return {"ok": True, "registered": ok_cnt, "menus": menus, "scopes": scopes}
+
+
+def sync_all_menus(bot_id: str) -> Dict[str, Any]:
+    """强制把全部范围的菜单重新注册到 Telegram（忽略签名缓存）。"""
+    with _MENU_LOCK:
+        _MENU_SIG.pop(bot_id, None)
+    return auto_register_menus(bot_id)
 
 
 def schedule_auto_register_menus(bot_id: str) -> None:
@@ -3512,6 +3760,10 @@ def fetch_bot_avatar(bot: Dict[str, Any]) -> Optional[tuple]:
 def _row_to_dict(row, include_token: bool = False) -> Dict[str, Any]:
     d = dict(row)
     graph = _clean_graph(d.get("graph"))
+    canvases = _clean_canvases(d.get("canvases"), graph)
+    d["canvases"] = canvases
+    # graph 列始终保留主画布，兼容旧逻辑 / 导出 / 独立运行包
+    graph = canvases[0]["graph"]
     d["graph"] = graph
     raw_token = d.get("token") or ""
     d["token"] = raw_token if include_token else secret.mask(secret.decrypt(raw_token))
@@ -3525,7 +3777,7 @@ def _row_to_dict(row, include_token: bool = False) -> Dict[str, Any]:
     d["bot_type_name"] = next((t["name"] for t in BOT_TYPES if t["id"] == d.get("bot_type")), "自定义流程")
     d["avatar"] = str(d.get("avatar") or "").strip()
     # 自动菜单：无需连线，前端/接口可直接读取节点图中已配置的底部菜单
-    d["menus"] = collect_bot_menus(graph)
+    d["menus"] = collect_canvas_menus(canvases)
     return d
 
 
@@ -3555,19 +3807,28 @@ def create_bot(data: Dict[str, Any]) -> Dict[str, Any]:
     if not any(t["id"] == btype for t in BOT_TYPES):
         btype = "flow"
     token = secret.encrypt(str(data.get("token") or "").strip())
-    graph = _clean_graph(data.get("graph") if data.get("graph") is not None else template_graph(btype))
+    if data.get("canvases") is not None:
+        canvases = _clean_canvases(
+            data.get("canvases"),
+            data.get("graph") if data.get("graph") is not None else template_graph(btype))
+    elif data.get("graph") is not None:
+        canvases = _clean_canvases(None, data.get("graph"))
+    else:
+        canvases = _clean_canvases(None, template_graph(btype))
+    graph = canvases[0]["graph"]
     with store_db.store_tx() as conn:
         conn.execute(
             """INSERT INTO tgbot_bots
-               (id, name, bot_type, token, api_base, proxy, description, enabled, graph,
+               (id, name, bot_type, token, api_base, proxy, description, enabled, graph, canvases,
                 update_offset, status, last_error, msg_count, avatar, created_at, updated_at, last_run_at)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (bid, name, btype, token,
              str(data.get("api_base") or "https://api.telegram.org").strip()[:300],
              str(data.get("proxy") or "").strip()[:300],
              str(data.get("description") or "").strip()[:500],
              1 if data.get("enabled") else 0,
-             json.dumps(graph, ensure_ascii=False), 0, "", "", 0,
+             json.dumps(graph, ensure_ascii=False),
+             json.dumps(canvases, ensure_ascii=False), 0, "", "", 0,
              str(data.get("avatar") or "").strip()[:600], now, now, 0))
     # 每 Bot 独立数据文件：创建 Bot 即生成对应的 sqlite 文件
     _ensure_bot_data(bid)
@@ -3590,21 +3851,114 @@ def update_bot(bot_id: str, data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         token = old["token"]
     else:
         token = secret.encrypt(raw_tok)
-    graph = _clean_graph(data["graph"]) if "graph" in data else old["graph"]
+    old_canvases = _bot_canvases(old)
+    if "canvases" in data and data.get("canvases") is not None:
+        canvases = _clean_canvases(
+            data.get("canvases"),
+            data.get("graph") if data.get("graph") is not None else old.get("graph"))
+    elif "graph" in data:
+        # 旧客户端只传 graph：更新主画布，其余画布保持不变
+        canvases = [dict(c) for c in old_canvases]
+        canvases[0] = dict(canvases[0], graph=_clean_graph(data["graph"]))
+    else:
+        canvases = old_canvases
+    graph = canvases[0]["graph"]
     with store_db.store_tx() as conn:
         conn.execute(
             """UPDATE tgbot_bots SET name=?, bot_type=?, token=?, api_base=?, proxy=?,
-               description=?, graph=?, avatar=?, updated_at=? WHERE id=?""",
+               description=?, graph=?, canvases=?, avatar=?, updated_at=? WHERE id=?""",
             (name, btype, token,
              str(data.get("api_base", old["api_base"]) or "").strip()[:300],
              str(data.get("proxy", old["proxy"]) or "").strip()[:300],
              str(data.get("description", old["description"]) or "").strip()[:500],
              json.dumps(graph, ensure_ascii=False),
+             json.dumps(canvases, ensure_ascii=False),
              str(data.get("avatar", old.get("avatar", "")) or "").strip()[:600],
              time.time(), bot_id))
     sync_workers()
     schedule_auto_register_menus(bot_id)
     return get_bot(bot_id)
+
+
+def update_menu_node(bot_id: str, node_id: str, commands: Any = None,
+                     scope: Any = None) -> Optional[Dict[str, Any]]:
+    """后台网页修改「菜单设置」卡片的命令与生效范围（写回画布并触发菜单同步）。"""
+    bot = get_bot(bot_id, include_token=True)
+    if not bot:
+        return None
+    canvases = _bot_canvases(bot)
+    node = None
+    for c in canvases:
+        for n in c["graph"].get("nodes") or []:
+            if str(n.get("id") or "") == str(node_id or "") and n.get("type") == "action.setmenu":
+                node = n
+                break
+        if node is not None:
+            break
+    if node is None:
+        return None
+    p = node.setdefault("params", {})
+    old_scope = str(p.get("scope") or "")
+    if commands is not None:
+        raw = str(commands)
+        if not _parse_bot_commands(raw):
+            return {"ok": False, "error": "命令列表为空，请按「/命令,说明,作用范围,是否管理员」格式填写，每行一条"}
+        p["commands"] = raw[:4000]
+    if scope is not None:
+        p["scope"] = menu_scope_label(scope)
+    new_scope = str(p.get("scope") or "")
+    updated = update_bot(bot_id, {"canvases": canvases})
+    if not updated:
+        return {"ok": False, "error": "保存菜单设置失败"}
+    # 范围变化后，旧范围若已没有任何卡片使用，清掉 Telegram 上旧范围的菜单
+    cleanup_error = ""
+    old_key, new_key = menu_scope_key(old_scope), menu_scope_key(new_scope)
+    if old_key != new_key:
+        try:
+            remain = collect_canvas_menus(updated.get("canvases") or [])
+            if not any(menu_scope_key(m.get("scope")) == old_key for m in remain) and \
+                    secret.decrypt(bot.get("token", "")):
+                dl = delete_menu(bot, old_scope)
+                if not dl.get("ok"):
+                    cleanup_error = dl.get("error") or ""
+        except Exception as e:
+            _log.warning("清理旧范围命令菜单失败（bot=%s）：%s", bot_id, e)
+    return {"ok": True, "node_id": str(node_id),
+            "scope": menu_scope_label(new_scope), "scope_key": new_key,
+            "commands": _parse_bot_commands(p.get("commands")),
+            "cleanup_error": cleanup_error}
+
+
+def add_menu_node(bot_id: str, commands: Any, scope: Any = "",
+                  label: Any = "") -> Optional[Dict[str, Any]]:
+    """在 Bot 主画布新增一张「菜单设置」卡片（后台网页配置私聊 / 群聊 / 管理员菜单）。"""
+    bot = get_bot(bot_id, include_token=True)
+    if not bot:
+        return None
+    raw = str(commands or "")
+    cmds = _parse_bot_commands(raw)
+    if not cmds:
+        return {"ok": False, "error": "命令列表为空，请按「/命令,说明,作用范围,是否管理员」格式填写，每行一条"}
+    canvases = _bot_canvases(bot)
+    graph = canvases[0]["graph"]
+    nodes = graph.setdefault("nodes", [])
+    if len(nodes) >= MAX_NODES:
+        return {"ok": False, "error": "主画布节点已达上限（%d 个）" % MAX_NODES}
+    scope_label = menu_scope_label(scope)
+    label_s = str(label or "").strip()[:60] or ("菜单设置 · " + scope_label)
+    try:
+        y = max([float(x.get("y") or 0) for x in nodes if isinstance(x, dict)] or [40.0]) + 180.0
+    except (ValueError, TypeError):
+        y = 220.0
+    nid = "menu_" + uuid.uuid4().hex[:8]
+    nodes.append({"id": nid, "type": "action.setmenu", "x": 60.0, "y": round(y, 1),
+                  "label": label_s,
+                  "params": {"commands": raw[:4000], "scope": scope_label}})
+    updated = update_bot(bot_id, {"canvases": canvases})
+    if not updated:
+        return {"ok": False, "error": "新增菜单卡片失败"}
+    return {"ok": True, "node_id": nid, "label": label_s,
+            "scope": scope_label, "scope_key": menu_scope_key(scope), "commands": cmds}
 
 
 def delete_bot(bot_id: str) -> bool:
@@ -3630,7 +3984,7 @@ def duplicate_bot(bot_id: str) -> Optional[Dict[str, Any]]:
     return create_bot({"name": src["name"] + "（副本）", "bot_type": src["bot_type"],
                        "token": secret.decrypt(src["token"]), "api_base": src["api_base"],
                        "proxy": src["proxy"], "description": src["description"],
-                       "graph": src["graph"]})
+                       "graph": src["graph"], "canvases": src.get("canvases") or []})
 
 
 def set_enabled(bot_id: str, enabled: bool) -> Optional[Dict[str, Any]]:
@@ -6117,8 +6471,10 @@ def _media_card_items(bot_id: str, kind: str, media: Any) -> List[Dict[str, Any]
 def bot_media_roots(bot: Dict[str, Any]) -> List[str]:
     """该 Bot 允许被模拟窗口预览的媒体目录：节点里配置的媒体目录与单文件所在目录。"""
     roots: List[str] = []
-    graph = _clean_graph(bot.get("graph"))
-    for n in graph.get("nodes") or []:
+    nodes: List[Dict[str, Any]] = []
+    for _cv in _bot_canvases(bot):
+        nodes.extend((_cv.get("graph") or {}).get("nodes") or [])
+    for n in nodes:
         p = n.get("params") or {}
         dp = str(p.get("dir_path") or "").strip()
         if dp and os.path.isabs(dp) and os.path.isdir(dp):
@@ -6881,8 +7237,8 @@ def _user_manage_run(node: Dict[str, Any], bot: Dict[str, Any], event: Dict[str,
         _home()
 
 
-def run_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool = False) -> Dict[str, Any]:
-    """执行 bot 的可视化节点图；dry_run=True 时只推演流程，不实际调用 Telegram 发送接口。"""
+def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool = False) -> Dict[str, Any]:
+    """执行单个节点图；dry_run=True 时只推演流程，不实际调用 Telegram 发送接口。"""
     graph = _clean_graph(bot.get("graph"))
     nodes = {n["id"]: n for n in graph["nodes"]}
     outgoing: Dict[str, List[Dict[str, Any]]] = {}
@@ -6916,6 +7272,9 @@ def run_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool = False)
         ctx["_global_admins"] = [str(x["user_id"]) for x in list_bot_admins(_bid)] if _bid else []
     except Exception:
         ctx["_global_admins"] = []
+    # 菜单设置卡片的命令权限规则（作用范围 / 是否管理员）；多画布时汇总整份 Bot
+    _menu_cv = bot.get("_canvases") or bot.get("canvases") or [{"graph": graph}]
+    _menu_rules = _menu_command_rules(_menu_cv)
 
     # bot 来自 get_bot(include_token=True) 时 token 为密文；decrypt 对明文原样返回
     token = secret.decrypt(bot.get("token", ""))
@@ -7053,6 +7412,9 @@ def run_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool = False)
         _kept = []
         for _n in matched:
             _why = _trigger_denied(_n, event, ctx)
+            if not _why and _n["type"] == "trigger.command":
+                # 菜单命令行的「作用范围 / 是否管理员」同样实际生效（真实 Telegram 消息）
+                _why = _menu_rule_denied(_menu_rules, event, ctx, event.get("command"))
             if _why:
                 denied_steps.append({"node": _n.get("label") or _n["type"], "type": _n["type"],
                                      "id": _n["id"], "status": "blocked", "detail": "权限拦截：" + _why})
@@ -7476,7 +7838,7 @@ def run_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool = False)
                 scope = str(p.get("scope") or "").strip()
                 if not cmds:
                     step["status"] = "err"
-                    step["detail"] = "菜单命令列表为空，请按「/命令 说明」格式填写，每行一条"
+                    step["detail"] = "菜单命令列表为空，请按「/命令,说明,作用范围,是否管理员」格式填写，每行一条"
                     error = step["detail"]
                 else:
                     menus.append({"commands": cmds, "scope": scope})
@@ -9332,6 +9694,60 @@ def run_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool = False)
         add_reply("❌ 操作失败：" + str(error), send=True)
     return {"ok": not error, "matched": True, "steps": steps, "replies": replies,
             "cards": cards, "menus": menus, "error": error, "truncated": len(steps) >= MAX_STEPS}
+
+
+def run_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool = False) -> Dict[str, Any]:
+    """执行 Bot 的可视化节点图。多画布时按画布顺序依次匹配，首个命中的画布执行。"""
+    canvases = _bot_canvases(bot)
+    if len(canvases) <= 1:
+        sub = dict(bot) if isinstance(bot, dict) else {}
+        sub.pop("canvases", None)
+        sub["graph"] = canvases[0]["graph"]
+        sub["_canvases"] = canvases
+        return _run_single_graph(sub, event, dry_run=dry_run)
+    order = list(canvases)
+    # 显式起点（等待输入续接 / 测试入口）与挂起输入的节点所在画布优先执行，避免其它画布误抢匹配
+    probe: List[str] = []
+    ev = event if isinstance(event, dict) else {}
+    _start = str(ev.get("_start") or "").strip()
+    if _start:
+        probe.append(_start)
+    _bid = str(bot.get("id") or "")
+    if _bid:
+        try:
+            _pend = _input_get(_bid, str(ev.get("chat_id") or ""), str(ev.get("user_id") or ""), dry_run)
+        except Exception:
+            _pend = None
+        if _pend:
+            probe.append(str(_pend.get("next_node") or ""))
+            probe.append(str(_pend.get("node_id") or ""))
+    probe = [x for x in probe if x]
+    if probe:
+        hit = None
+        for c in canvases:
+            nids = {str(n.get("id") or "") for n in (c["graph"].get("nodes") or []) if isinstance(n, dict)}
+            if any(x in nids for x in probe):
+                hit = c
+                break
+        if hit is not None:
+            order = [hit] + [c for c in canvases if c is not hit]
+    first_unmatched = None
+    for c in order:
+        sub = dict(bot)
+        sub.pop("canvases", None)
+        sub["graph"] = c["graph"]
+        sub["_canvases"] = canvases
+        res = _run_single_graph(sub, event, dry_run=dry_run)
+        if res.get("matched"):
+            res["canvas_id"] = c["id"]
+            res["canvas_name"] = c["name"]
+            return res
+        if first_unmatched is None:
+            first_unmatched = res
+    if first_unmatched is None:
+        return {"ok": True, "matched": False, "steps": [], "replies": [], "cards": [],
+                "menus": [], "message": "没有匹配的触发节点"}
+    return first_unmatched
 
 
 # ---------------------------------------------------------------------------

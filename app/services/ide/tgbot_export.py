@@ -56,6 +56,8 @@ def build_export_payload(bot_id: str, parts=None) -> dict:
         out["token"] = secret.decrypt(bot.get("token", ""))
     if "graph" in parts:
         out["graph"] = bot.get("graph") or {"nodes": [], "edges": []}
+        out["canvases"] = bot.get("canvases") or [
+            {"id": "main", "name": "主画布", "graph": out["graph"]}]
     if "data" in parts:
         out["data"] = _export_bot_data(bot_id)
     return out
@@ -1618,28 +1620,143 @@ def parse_keyboard(raw, inline=True, layout="auto"):
     return {"inline_keyboard": rows} if inline else {"keyboard": rows, "resize_keyboard": True}
 
 
+MENU_SCOPE_MAP = {"": "", "所有聊天": "", "默认": "", "default": "",
+                  "仅私聊": "all_private_chats", "all_private_chats": "all_private_chats",
+                  "仅群聊": "all_group_chats", "all_group_chats": "all_group_chats",
+                  "仅群管理员": "all_chat_administrators",
+                  "all_chat_administrators": "all_chat_administrators"}
+_MENU_ADMIN_TRUE = {"是", "管理员", "仅管理员", "管理员可用", "仅管理员使用", "管理员专用",
+                    "admin", "admin_only", "true", "yes", "1", "y"}
+_MENU_ADMIN_FALSE = {"否", "普通", "普通用户", "普通人", "所有人", "非管理员", "所有人可用",
+                     "no", "false", "0", "n"}
+
+
+def menu_admin_flag(v):
+    s = str(v or "").strip().lower()
+    if s in _MENU_ADMIN_TRUE:
+        return True
+    if s in _MENU_ADMIN_FALSE:
+        return False
+    return None
+
+
 def parse_bot_commands(raw):
+    """解析命令列表：推荐一行一条 /命令,说明,作用范围,是否管理员（兼容旧写法 /命令 说明）。"""
     out, seen = [], set()
     for line in str(raw or "").replace("\r", "").split("\n"):
         line = line.strip()
         if not line or line.startswith("#") or line.startswith("//"):
             continue
-        m = re.match(r"^\s*/?([A-Za-z0-9_\-]+)(?:\s*[:：|]\s*|\s+)(.*)$", line)
-        if m:
-            cmd, desc = m.group(1), (m.group(2) or "").strip().strip(":：| ")
-        else:
-            m2 = re.fullmatch(r"\s*/?([A-Za-z0-9_\-]+)\s*", line)
-            if not m2:
+        cmd, desc, scope, admin_only = "", "", "", False
+        if "," in line or "，" in line:
+            parts = [x.strip() for x in re.split(r"[,，]", line)]
+            m0 = re.fullmatch(r"/?([A-Za-z0-9_\-]+)", parts[0] or "")
+            if not m0:
                 continue
-            cmd, desc = m2.group(1), ""
+            cmd = m0.group(1)
+            rest = parts[1:]
+            if len(rest) >= 2 and rest[-1] and menu_admin_flag(rest[-1]) is not None:
+                admin_only = bool(menu_admin_flag(rest[-1]))
+                rest = rest[:-1]
+            if len(rest) >= 2 and rest[-1] and rest[-1] in MENU_SCOPE_MAP:
+                scope = rest[-1]
+                rest = rest[:-1]
+            if len(rest) >= 1:
+                desc = "、".join([x for x in rest if x != ""])
+        else:
+            m = re.match(r"^\s*/?([A-Za-z0-9_\-]+)(?:\s*[:：|]\s*|\s+)(.*)$", line)
+            if m:
+                cmd, desc = m.group(1), (m.group(2) or "").strip().strip(":：| ")
+            else:
+                m2 = re.fullmatch(r"\s*/?([A-Za-z0-9_\-]+)\s*", line)
+                if not m2:
+                    continue
+                cmd, desc = m2.group(1), ""
         cmd = cmd.lower()[:32]
         if not cmd or cmd in seen:
             continue
         seen.add(cmd)
-        out.append({"command": cmd, "description": desc[:256]})
+        out.append({"command": cmd, "description": desc[:256],
+                    "scope": scope, "scope_key": MENU_SCOPE_MAP.get(scope, "") if scope else "",
+                    "admin_only": bool(admin_only)})
         if len(out) >= 100:
             break
     return out
+
+
+def tg_bot_commands(cmds):
+    """只保留 Telegram setMyCommands 接受的 command / description 字段。"""
+    out = []
+    for c in (cmds or []):
+        if not isinstance(c, dict):
+            continue
+        name = str(c.get("command") or "").strip().lower()[:32]
+        if not name:
+            continue
+        out.append({"command": name, "description": str(c.get("description") or "")[:256]})
+    return out
+
+
+def menu_command_rules(canvases):
+    """汇总全部画布「菜单设置」卡片的命令权限规则与作用范围 / 是否管理员。"""
+    rules = {}
+    if isinstance(canvases, dict):
+        canvases = [{"graph": canvases}]
+    if not isinstance(canvases, list):
+        return rules
+    scope_labels = {"": "所有聊天", "all_private_chats": "仅私聊",
+                    "all_group_chats": "仅群聊", "all_chat_administrators": "仅群管理员"}
+    for c in canvases:
+        g = c.get("graph") if isinstance(c, dict) else None
+        nodes = g.get("nodes") if isinstance(g, dict) else None
+        for n in (nodes or []):
+            if not isinstance(n, dict) or n.get("type") != "action.setmenu":
+                continue
+            p = n.get("params") or {}
+            card_scope = str(p.get("scope") or "").strip()
+            for cmd in parse_bot_commands(p.get("commands")):
+                eff = str(cmd.get("scope") or "").strip() or card_scope
+                sk = MENU_SCOPE_MAP.get(eff, "") if eff else ""
+                rules.setdefault("/" + cmd["command"], []).append({
+                    "scope": scope_labels.get(sk, "所有聊天"), "scope_key": sk,
+                    "admin_only": bool(cmd.get("admin_only"))})
+    return rules
+
+
+def menu_event_admin(event, ctx):
+    admins = effective_admins({}, ctx)
+    admins |= set(str(a.get("user_id")) for a in list_admins())
+    uid = str(event.get("user_id") or "")
+    return bool(admins) and uid in admins
+
+
+def menu_rule_denied(rules, event, ctx, command):
+    cmd = str(command or "").strip().lower()
+    if cmd and not cmd.startswith("/"):
+        cmd = "/" + cmd
+    entries = rules.get(cmd) or []
+    if not entries:
+        return ""
+    ct = str(event.get("chat_type") or "").strip().lower()
+    reasons = []
+    for r in entries:
+        why = ""
+        sc = str(r.get("scope_key") or "")
+        if sc == "all_private_chats" and ct != "private":
+            why = "该命令仅限私聊使用（当前为群聊）"
+        elif sc == "all_group_chats" and ct in ("", "private"):
+            why = "该命令仅在群聊 / 频道中可用（当前为私聊）"
+        elif sc == "all_chat_administrators":
+            if ct in ("", "private"):
+                why = "该命令仅在群聊管理员中可用（当前为私聊）"
+            elif not menu_event_admin(event, ctx):
+                why = "该命令仅群管理员可用"
+        if not why and r.get("admin_only") and not menu_event_admin(event, ctx):
+            why = "该命令仅管理员可用"
+        if not why:
+            return ""
+        reasons.append(why)
+    return reasons[0] if reasons else ""
 
 
 def parse_kv(raw):
@@ -3065,8 +3182,12 @@ def save_record(kind, tag, content, ctx, extra=None, target=""):
 # 节点流执行引擎
 # ---------------------------------------------------------------------------
 
-def run_graph(event):
-    graph = CONFIG.get("graph") or {"nodes": [], "edges": []}
+def _run_single_graph(event, graph=None, canvases=None):
+    if graph is None:
+        graph = CONFIG.get("graph") or {"nodes": [], "edges": []}
+    if canvases is None:
+        canvases = _standalone_canvases()
+    menu_rules = menu_command_rules(canvases)
     nodes = {n["id"]: n for n in graph["nodes"] if isinstance(n, dict) and n.get("id")}
     outgoing = {}
     for e in graph["edges"]:
@@ -3180,6 +3301,8 @@ def run_graph(event):
         kept = []
         for n in matched:
             why = trigger_denied(n, event, ctx)
+            if not why and str(n.get("type") or "") == "trigger.command":
+                why = menu_rule_denied(menu_rules, event, ctx, event.get("command"))
             if why:
                 denied_steps.append({"node": n.get("label") or n["type"], "type": n["type"],
                                      "id": n["id"], "status": "blocked", "detail": "权限拦截：" + why})
@@ -3583,7 +3706,7 @@ def run_graph(event):
                     step["detail"] = "菜单命令列表为空，请按「/命令 说明」格式填写"
                     error = step["detail"]
                 else:
-                    payload = {"commands": cmds}
+                    payload = {"commands": tg_bot_commands(cmds)}
                     scope_map = {"仅私聊": "all_private_chats", "仅群聊": "all_group_chats",
                                  "仅群管理员": "all_chat_administrators"}
                     if scope_map.get(scope):
@@ -5206,6 +5329,64 @@ def run_graph(event):
     return {"ok": not error, "matched": True, "steps": steps, "replies": [], "error": error}
 
 
+def _standalone_canvases():
+    raw = CONFIG.get("canvases") if isinstance(CONFIG, dict) else None
+    out = []
+    if isinstance(raw, list):
+        for i, c in enumerate(raw):
+            if not isinstance(c, dict):
+                continue
+            g = c.get("graph")
+            if isinstance(g, dict) and isinstance(g.get("nodes"), list) \
+                    and isinstance(g.get("edges"), list):
+                out.append({"id": str(c.get("id") or ("canvas%d" % (i + 1))),
+                            "name": str(c.get("name") or ("画布 %d" % (i + 1))),
+                            "graph": g})
+    if not out:
+        g = CONFIG.get("graph") or {"nodes": [], "edges": []}
+        out.append({"id": "main", "name": "主画布", "graph": g})
+    return out
+
+
+def run_graph(event):
+    canvases = _standalone_canvases()
+    if len(canvases) <= 1:
+        return _run_single_graph(event, canvases[0]["graph"], canvases)
+    order = list(canvases)
+    probe = []
+    ev = event or {}
+    _start = str(ev.get("_start") or "").strip()
+    if _start:
+        probe.append(_start)
+    else:
+        try:
+            _p = input_get(str(ev.get("chat_id") or ""), str(ev.get("user_id") or ""))
+        except Exception:
+            _p = None
+        if _p:
+            probe.append(str(_p.get("next_node") or ""))
+            probe.append(str(_p.get("node_id") or ""))
+    probe = [x for x in probe if x]
+    if probe:
+        hit = None
+        for c in canvases:
+            nids = {str(n.get("id") or "") for n in (c["graph"].get("nodes") or [])
+                    if isinstance(n, dict)}
+            if any(x in nids for x in probe):
+                hit = c
+                break
+        if hit is not None:
+            order = [hit] + [c for c in canvases if c is not hit]
+    first = None
+    for c in order:
+        res = _run_single_graph(event, c["graph"], canvases)
+        if res.get("matched"):
+            return res
+        if first is None:
+            first = res
+    return first or {"ok": True, "matched": False, "steps": [], "replies": [], "error": ""}
+
+
 # ---------------------------------------------------------------------------
 # 入站解析
 # ---------------------------------------------------------------------------
@@ -5758,14 +5939,22 @@ def poll_loop():
     try:
         _sm = {"仅私聊": "all_private_chats", "仅群聊": "all_group_chats",
                "仅群管理员": "all_chat_administrators"}
-        for _n in (CONFIG.get("graph") or {}).get("nodes") or []:
+        _menu_nodes = []
+        _cans = CONFIG.get("canvases")
+        if isinstance(_cans, list) and _cans:
+            for _c in _cans:
+                if isinstance(_c, dict) and isinstance(_c.get("graph"), dict):
+                    _menu_nodes.extend(_c["graph"].get("nodes") or [])
+        else:
+            _menu_nodes = (CONFIG.get("graph") or {}).get("nodes") or []
+        for _n in _menu_nodes:
             if not isinstance(_n, dict) or _n.get("type") != "action.setmenu":
                 continue
             _p = _n.get("params") or {}
             _cmds = parse_bot_commands(_p.get("commands"))
             if not _cmds:
                 continue
-            _pl = {"commands": _cmds}
+            _pl = {"commands": tg_bot_commands(_cmds)}
             _sc = _sm.get(str(_p.get("scope") or "").strip())
             if _sc:
                 _pl["scope"] = {"type": _sc}
@@ -5887,6 +6076,7 @@ def build_python_package(bot_id: str, include_token: bool = True) -> tuple:
         "token": token,
         "exported_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "graph": bot.get("graph") or {"nodes": [], "edges": []},
+        "canvases": bot.get("canvases") or [],
     }
     token_note = "（已内置，直接运行即可）" if include_token else "（未内置，首次运行会提示输入）"
     readme = _README_TPL.format(name=bot.get("name", "TG Bot"),

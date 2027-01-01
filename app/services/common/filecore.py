@@ -416,12 +416,19 @@ def _get_index_conn_cached():
     return conn
 
 
-def _get_dir_size_from_index(dir_path, budget_ms=0, force=False):
-    """从索引中递归计算目录大小。返回 None 表示目录不在索引中 / 超出时间预算（需后台再算）。
+# 预算用尽被中断的特殊返回值：区分「目录不在索引里」与「子树太大 / 索引太慢」，
+# 后者绝不能再退回 du（du 只会更慢更堵），直接放弃本次计算。
+_INDEX_SIZE_ABORTED = object()
 
-    budget_ms > 0 时给 SQLite 注册 progress handler：查询超过预算就主动中断并返回 None。
-    这一步很关键 —— 大目录（如 /media 下的分区根，子树几百万行）子树求和要 3~10 秒，
-    目录列表请求里绝不能等它，否则一次刷新要卡十几秒（8 个子目录 × 数秒）。
+
+def _get_dir_size_from_index(dir_path, budget_ms=0, force=False):
+    """从索引中递归计算目录大小。返回 None 表示目录不在索引中；
+    返回 _INDEX_SIZE_ABORTED 表示超出时间预算被主动中断。
+
+    budget_ms > 0 时给 SQLite 注册 progress handler：查询超过预算就主动中断并返回
+    _INDEX_SIZE_ABORTED（被中断的异常在下面单独识别，不当作「不在索引」处理）。
+    这一步很关键 —— 大目录（如 /media 下的分区根，子树几百万行）子树求和要数十秒，
+    目录列表请求里绝不能等它，否则一次刷新要卡十几秒。
     """
     path_norm = os.path.normpath(dir_path).replace("\\", "/")
     # 短 TTL 缓存：子树求和即使走索引也要聚合大量行（大目录可达数百毫秒），
@@ -431,6 +438,7 @@ def _get_dir_size_from_index(dir_path, budget_ms=0, force=False):
         hit = _INDEX_SIZE_CACHE.get(path_norm)
         if hit and (now - hit[1]) < _INDEX_SIZE_TTL:
             return hit[0]
+    aborted = False
     try:
         conn = _get_index_conn_cached()
         # 先检查目录是否存在于索引
@@ -445,7 +453,15 @@ def _get_dir_size_from_index(dir_path, budget_ms=0, force=False):
             if budget_ms:
                 t0 = time.monotonic()
                 limit = budget_ms / 1000.0
-                conn.set_progress_handler(lambda: 1 if (time.monotonic() - t0) > limit else 0, 2000)
+
+                def _over_budget():
+                    nonlocal aborted
+                    if (time.monotonic() - t0) > limit:
+                        aborted = True
+                        return 1
+                    return 0
+
+                conn.set_progress_handler(_over_budget, 2000)
             row = conn.execute(
                 "SELECT COALESCE(SUM(size), 0) FROM index_files WHERE is_dir = 0 AND (abs_path = ? OR abs_path LIKE ?)",
                 (path_norm, path_norm.rstrip("/") + "/%")
@@ -463,7 +479,7 @@ def _get_dir_size_from_index(dir_path, budget_ms=0, force=False):
         return size
     except Exception:
         pass          # 含被 progress handler 中断（sqlite3.OperationalError: interrupted）
-    return None
+    return _INDEX_SIZE_ABORTED if aborted else None
 
 
 # 索引子树大小查询的进程内缓存：path -> (size, monotonic_ts)
@@ -476,20 +492,27 @@ _SIZE_PENDING_LOCK = threading.Lock()
 _SIZE_PENDING = set()   # 正在后台计算的目录绝对路径
 _SIZE_COOLDOWN = {}     # path -> 最早可再次计算的时间戳（monotonic），防止失败任务被轮询反复重启
 _SIZE_SEM = threading.Semaphore(4)   # 限制并发 du 数量，避免多目录同时 du 打爆磁盘 IO
-_INDEX_SEM = threading.Semaphore(2)  # 限制并发「索引子树求和」数量（百万行级别的聚合，别同时开太多）
+_INDEX_SEM = threading.Semaphore(1)  # 后台「索引子树求和」一次只跑一个（大目录聚合很吃磁盘 I/O）
 _SIZE_COOLDOWN_SEC = 120.0           # 同一目录计算失败/超时后的静默期，期间不再后台重试
+_BG_INDEX_BUDGET_MS = 6000           # 后台索引求和单次时间上限；超时就放弃并全局退避
+_BG_PAUSE_SEC = 120.0                # 求和超时后暂停后台求和，避免排队目录轮流把慢盘打满
+_BG_TIMEOUT_COOLDOWN_SEC = 600.0     # 超时目录的静默期（更长，避免反复重扫大树）
+_BG_LOCK = threading.Lock()
+_bg_pause_until = 0.0                # monotonic 时间戳：此前不再启动新的后台索引求和
 
 
 def get_dir_size_cached(dir_path, budget_ms=0):
     """只查缓存与索引，绝不触发 du。返回 None 表示暂时未知。
 
-    budget_ms：索引求和的时间预算（0 = 不限）。列表请求必须传，避免大目录把整个
-    目录加载拖死；超预算返回 None，由 _ensure_dir_size_async 在后台算完再补。
-    索引算出的结果会写进持久化的大小缓存（store.db），所以同一目录几秒后 / 服务重启后
-    再打开都是秒回，不用再算一遍。
+    budget_ms：索引求和的时间预算（0 = 不限；<0 表示列表预算已用尽，跳过索引）。
+    列表请求必须传，避免大目录把整个目录加载拖死；超预算返回 None，由
+    _ensure_dir_size_async 在后台算完再补。索引算出的结果会写进持久化的大小缓存
+    （store.db），所以同一目录几秒后 / 服务重启后再打开都是秒回，不用再算一遍。
     """
     if _in_pseudo_fs(dir_path):
         return 0
+    if budget_ms < 0:
+        return None
     try:
         current_mtime = os.stat(dir_path).st_mtime
     except OSError:
@@ -498,6 +521,8 @@ def get_dir_size_cached(dir_path, budget_ms=0):
     if _dir_size_cache_hit(cached, current_mtime):
         return cached.get("size", 0)
     size = _get_dir_size_from_index(dir_path, budget_ms=budget_ms)
+    if size is _INDEX_SIZE_ABORTED:
+        return None
     if size is not None:
         _set_dir_size(dir_path, {"size": size, "dir_mtime": current_mtime, "ts": time.time()})
         _save_cache()          # 行级 upsert 写 store.db，后续请求（含重启后）直接命中
@@ -508,13 +533,30 @@ def _bg_compute_dir_size(dir_path):
     """后台线程：算目录大小并写入缓存，不阻塞任何请求。
 
     先走索引（SQLite 子树求和，不用遍历磁盘），索引里没有这个目录才退回 du。
-    对分区根这类超大目录，索引求和虽然要几秒，但仍远快于 du（几万~几百万个文件）。
+    大树（几百万行）在慢盘上求和可能跑几分钟并把挂载盘 I/O 打满，进而拖慢所有
+    请求；所以这里限时 + 单并发 + 超时后全局退避，超时不退回 du，宁可先显示未知。
     """
+    global _bg_pause_until
     ok = False
+    aborted = False
     try:
+        with _BG_LOCK:
+            if time.monotonic() < _bg_pause_until:
+                return
         with _INDEX_SEM:      # 限制并发索引求和，避免多个大目录同时扫同一张表
-            size = _get_dir_size_from_index(dir_path, force=True)
-        if size is None and _is_slow_mount_root(dir_path):
+            with _BG_LOCK:
+                if time.monotonic() < _bg_pause_until:
+                    return
+            size = _get_dir_size_from_index(dir_path, force=True,
+                                            budget_ms=_BG_INDEX_BUDGET_MS)
+            if size is _INDEX_SIZE_ABORTED:
+                aborted = True
+                with _BG_LOCK:
+                    _bg_pause_until = time.monotonic() + _BG_PAUSE_SEC
+                size = None
+        if aborted:
+            pass                 # 子树太大 / 索引太慢：不退回 du（du 只会更慢更堵）
+        elif size is None and _is_slow_mount_root(dir_path):
             # 整棵 FUSE / NTFS 挂载分区做 du 会走用户态逐文件转换，几十 GB 的盘
             # 能扫几分钟并占满 IO；这类挂载点跳过 du，宁可显示未知也不拖垮全局。
             size = None
@@ -534,7 +576,8 @@ def _bg_compute_dir_size(dir_path):
             _SIZE_PENDING.discard(dir_path)
             # 失败 / 超时 / 慢盘跳过：静默一段时间，避免前端轮询每 2 秒又重新起一个线程
             if not ok:
-                _SIZE_COOLDOWN[dir_path] = time.monotonic() + _SIZE_COOLDOWN_SEC
+                cooldown = _BG_TIMEOUT_COOLDOWN_SEC if aborted else _SIZE_COOLDOWN_SEC
+                _SIZE_COOLDOWN[dir_path] = time.monotonic() + cooldown
                 if len(_SIZE_COOLDOWN) > 256:      # 防止长期运行后无限增长
                     now = time.monotonic()
                     for k in [k for k, v in _SIZE_COOLDOWN.items() if v <= now][:128]:
@@ -705,7 +748,12 @@ def list_directory(path, get_sizes=False, show_hidden=False, counts=False, size_
         budget = 0
         if deadline:
             left_ms = (deadline - time.monotonic()) * 1000.0
-            budget = int(max(1, min(_INDEX_SIZE_BUDGET_MS, left_ms)))
+            if left_ms <= 0:
+                # 整次列表的索引查询预算已用尽：剩下的目录直接标待计算，
+                # 不再逐个发起查询（哪怕 1ms 预算也可能卡在慢盘的索引页读取上）
+                budget = -1
+            else:
+                budget = int(min(_INDEX_SIZE_BUDGET_MS, left_ms))
         info = get_file_info(full_path, path, compute_size=get_sizes,
                              compute_counts=counts, size_budget_ms=budget)
         if info:

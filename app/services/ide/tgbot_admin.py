@@ -18,6 +18,7 @@ import json
 import os
 import re
 import time
+import urllib.parse
 from typing import Any, Dict, List, Optional
 
 from ...log import get_logger
@@ -39,6 +40,7 @@ _LOTTERY_PUBLISH_KEYS = (
     "message_scope", "join_btn", "draw_trigger", "target_count", "draw_time",
     "draw_btn", "admin_only_draw", "allow_rejoin", "session_tag", "mode",
     "count", "range", "shuffle", "save_as", "participants", "prizes",
+    "admin_only_setup",
 )
 _MEDIA_TYPES = ("action.media_nav", "action.video_manage")
 _DB_TYPES = ("action.db_query", "action.save_db")
@@ -60,7 +62,18 @@ _MENU_KEYS = ("chat_id", "chat_ids", "chat_filter", "allowed_chats", "allowed_ro
 
 
 def _nodes(bot: Dict[str, Any]) -> List[Dict[str, Any]]:
-    graph = bot.get("graph") if isinstance(bot, dict) else None
+    if not isinstance(bot, dict):
+        return []
+    out: List[Dict[str, Any]] = []
+    canvases = bot.get("canvases")
+    if isinstance(canvases, list) and canvases:
+        for c in canvases:
+            g = c.get("graph") if isinstance(c, dict) else None
+            for n in ((g or {}).get("nodes") or []):
+                if isinstance(n, dict):
+                    out.append(n)
+        return out
+    graph = bot.get("graph")
     raw = graph.get("nodes") if isinstance(graph, dict) else []
     return [n for n in (raw or []) if isinstance(n, dict)]
 
@@ -187,6 +200,11 @@ def build_schema(bot: Dict[str, Any]) -> Dict[str, Any]:
     lot_all = _lottery_sessions(bid, open_only=False)
     lot_open = len([r for r in lot_all if str(r.get("status") or "") == "open"])
     grp_counts = {"groups": 0, "channels": 0}
+    try:
+        menu_cmds = sum(len(m.get("commands") or [])
+                        for m in tb.collect_canvas_menus(bot.get("canvases") or bot.get("graph")))
+    except Exception:
+        menu_cmds = 0
 
     modules: List[Dict[str, Any]] = []
 
@@ -211,11 +229,11 @@ def build_schema(bot: Dict[str, Any]) -> Dict[str, Any]:
     if (types & set(_LOTTERY_TYPES)) or lot_all:
         add_mod("lotteries", "抽奖活动", "bi-gift",
                 "后台发布抽奖、活动进度、报名名单与手动开奖",
-                _card_names(nodes, _LOTTERY_TYPES), lot_open)
+                _card_names(nodes, _LOTTERY_TYPES), len(lot_all))
     if "action.setmenu" in types:
         add_mod("menu", "命令菜单", "bi-list-task",
-                "读取「菜单设置」卡片的命令列表并一键同步到 Telegram 底部菜单",
-                _card_names(nodes, ("action.setmenu",)))
+                "按私聊 / 群聊 / 群管理员等权限范围设置命令菜单并一键同步到 Telegram 底部菜单",
+                _card_names(nodes, ("action.setmenu",)), menu_cmds)
     if types & set(_MEDIA_TYPES):
         add_mod("media", "媒体库", "bi-collection-play",
                 "媒体导航 / 视频管理卡片配置的目录扫描与文件概览",
@@ -264,6 +282,7 @@ def build_schema(bot: Dict[str, Any]) -> Dict[str, Any]:
         "blocks": len(blocks),
         "lotteries": len(lot_all),
         "lotteries_open": lot_open,
+        "menu_commands": menu_cmds,
         "groups": grp_counts.get("groups", 0),
         "channels": grp_counts.get("channels", 0),
         "cards": len(cards),
@@ -418,6 +437,95 @@ def messages_payload(bot_id: str, args: Any) -> Dict[str, Any]:
             "limit": limit, "offset": offset}
 
 
+def _message_media_view(row: Dict[str, Any], bot_id: str) -> Dict[str, Any]:
+    """给消息记录补充可预览的媒体地址（发出消息取 media_url，收到消息走受控 media 接口）。"""
+    mt = str(row.get("media_type") or "").strip()
+    raw = str(row.get("media_url") or "").strip()
+    if raw:
+        row["media_src"] = raw
+        row["media_thumb_src"] = raw
+        row["has_media"] = True
+    elif mt:
+        base = "/api/tgbot/messages/media?bot_id=%s&log_id=%s" % (
+            urllib.parse.quote(str(bot_id or ""), safe=""),
+            urllib.parse.quote(str(row.get("id") or ""), safe=""))
+        fid = str(row.get("file_id") or "")
+        tfid = str(row.get("thumb_file_id") or "")
+        if fid:
+            row["media_src"] = base + "&kind=full"
+        if tfid or (mt in ("photo", "sticker") and fid):
+            row["media_thumb_src"] = base + "&kind=thumb"
+        row["has_media"] = bool(row.get("media_src") or row.get("media_thumb_src"))
+    else:
+        row["has_media"] = False
+    return row
+
+
+def message_detail(bot_id: str, args: Any) -> Dict[str, Any]:
+    """单条收发消息的完整详情与同会话上下文；传 since 时只返回该时间之后的新消息（供实时模拟刷新）。"""
+    mid = str(args.get("id") or "").strip()
+    if not mid:
+        return {"ok": False, "error": "缺少消息记录标识"}
+    cols = ("id, direction, chat_id, text, detail, created_at, media_type, file_id, "
+            "thumb_file_id, file_name, media_group_id, media_url, message_id, chat_type, "
+            "chat_title, user_id, user_name, username, forward_from")
+    tb._ensure_bot_data(bot_id)
+    conn = tb._bot_conn(bot_id)
+    try:
+        row = conn.execute(
+            "SELECT " + cols + " FROM tgbot_logs WHERE bot_id=? AND id=? "
+            "AND direction IN ('in','out')", (bot_id, mid)).fetchone()
+        if not row:
+            return {"ok": False, "error": "消息记录不存在或已被清空"}
+        target = _message_media_view(dict(row), bot_id)
+        chat_id = str(target.get("chat_id") or "")
+        since_raw = args.get("since")
+        if since_raw is not None and str(since_raw).strip() != "":
+            try:
+                since_ts = float(since_raw)
+            except (TypeError, ValueError):
+                since_ts = 0.0
+            rows = conn.execute(
+                "SELECT " + cols + " FROM tgbot_logs WHERE bot_id=? AND chat_id=? "
+                "AND direction IN ('in','out') AND created_at > ? "
+                "ORDER BY created_at ASC, id ASC LIMIT 80",
+                (bot_id, chat_id, since_ts)).fetchall()
+            items = [_message_media_view(dict(r), bot_id) for r in rows]
+            last = max([since_ts] + [float(x.get("created_at") or 0) for x in items])
+            return {"ok": True, "live": True, "item": target, "items": items,
+                    "target_id": mid, "chat_id": chat_id, "latest_ts": last}
+        before_n = max(0, min(_int(args.get("before"), 15), 40))
+        after_n = max(0, min(_int(args.get("after"), 15), 40))
+        t_ts = float(target.get("created_at") or 0)
+        prev_rows = conn.execute(
+            "SELECT " + cols + " FROM tgbot_logs WHERE bot_id=? AND chat_id=? "
+            "AND direction IN ('in','out') "
+            "AND (created_at < ? OR (created_at = ? AND id < ?)) "
+            "ORDER BY created_at DESC, id DESC LIMIT ?",
+            (bot_id, chat_id, t_ts, t_ts, mid, before_n)).fetchall()
+        next_rows = conn.execute(
+            "SELECT " + cols + " FROM tgbot_logs WHERE bot_id=? AND chat_id=? "
+            "AND direction IN ('in','out') "
+            "AND (created_at > ? OR (created_at = ? AND id > ?)) "
+            "ORDER BY created_at ASC, id ASC LIMIT ?",
+            (bot_id, chat_id, t_ts, t_ts, mid, after_n)).fetchall()
+        items = ([_message_media_view(dict(r), bot_id) for r in reversed(prev_rows)] +
+                 [target] +
+                 [_message_media_view(dict(r), bot_id) for r in next_rows])
+        total = int(conn.execute(
+            "SELECT COUNT(*) FROM tgbot_logs WHERE bot_id=? AND chat_id=? "
+            "AND direction IN ('in','out')", (bot_id, chat_id)).fetchone()[0])
+        latest = conn.execute(
+            "SELECT MAX(created_at) FROM tgbot_logs WHERE bot_id=? AND chat_id=? "
+            "AND direction IN ('in','out')", (bot_id, chat_id)).fetchone()[0]
+        latest_ts = float(latest or t_ts)
+        return {"ok": True, "item": target, "items": items, "target_id": mid,
+                "chat_id": chat_id, "chat_total": total, "latest_ts": latest_ts,
+                "before": before_n, "after": after_n}
+    finally:
+        conn.close()
+
+
 def logs_payload(bot_id: str, args: Any) -> Dict[str, Any]:
     limit, offset = _paging(args, 80)
     kind = str(args.get("kind") or "").strip().lower()
@@ -485,11 +593,9 @@ def _lottery_node_params(node: Dict[str, Any]) -> Dict[str, str]:
             out[key] = str(f.get("value"))
     p = node.get("params") or {}
     for key in _LOTTERY_PUBLISH_KEYS:
-        if key == "participants":
-            continue
         if key in p and p.get(key) is not None:
             v = p.get(key)
-            if key == "prizes" and not isinstance(v, str):
+            if key in ("prizes", "participants") and not isinstance(v, str):
                 out[key] = json.dumps(v, ensure_ascii=False)
             else:
                 out[key] = str(v)
@@ -542,11 +648,16 @@ def lotteries_payload(bot_id: str, args: Any) -> Dict[str, Any]:
                 "times": _int(x.get("n"), 1),
                 "weight": weight,
             })
+        p_view = dict(params)
+        p_view["session_tag"] = str(r.get("tag") or params.get("tag") or "")
+        p_view["draw_at"] = float(r.get("draw_at") or 0)
+        p_view["participants_text"] = str(params.get("participants") or "")
         items.append({
             "k": str(r.get("k") or ""),
             "title": str(r.get("title") or params.get("title") or "抽奖活动"),
             "chat_id": str(r.get("chat_id") or ""),
             "node_id": str(r.get("node_id") or ""),
+            "tag": str(r.get("tag") or ""),
             "status": str(r.get("status") or "open"),
             "draw_at": float(r.get("draw_at") or 0),
             "target_count": _int(r.get("target_count"), 0),
@@ -560,6 +671,7 @@ def lotteries_payload(bot_id: str, args: Any) -> Dict[str, Any]:
             "participants": participants,
             "participant_count": len(participants),
             "winners": [str(w) for w in (state.get("winners") or [])],
+            "params": p_view,
         })
     return {"ok": True, "items": items,
             "open_count": sum(1 for x in items if x["status"] == "open"),
@@ -724,6 +836,189 @@ def publish_lottery(bot_id: str, data: Any) -> Dict[str, Any]:
             "draw_at": cfg["draw_at"], "message": msg}
 
 
+def _lottery_form_payload(data: Dict[str, Any], base: Dict[str, Any]) -> Dict[str, Any]:
+    """把后台表单提交的抽奖字段合并进已有参数（仅限抽奖相关字段）。"""
+    raw = dict(base or {})
+    for key in _LOTTERY_PUBLISH_KEYS:
+        if key in data and data.get(key) is not None:
+            v = data.get(key)
+            if key == "prizes" and isinstance(v, list):
+                lines = []
+                for it in v:
+                    if not isinstance(it, dict):
+                        continue
+                    nm = str(it.get("name") or it.get("title") or "").strip()[:60]
+                    val = str(it.get("value") or "").strip()[:60]
+                    try:
+                        qty = max(1, min(int(float(it.get("qty") or it.get("count") or 1)), 100000))
+                    except (TypeError, ValueError):
+                        qty = 1
+                    if nm:
+                        lines.append("%s,%s,%d" % (nm, val, qty))
+                raw["prizes"] = "\n".join(lines[:20])
+            else:
+                raw[key] = v if isinstance(v, str) else str(v)
+    return raw
+
+
+def save_lottery_settings(bot_id: str, data: Any) -> Dict[str, Any]:
+    """把后台抽奖表单保存为所选「抽奖 / 抽奖设置」卡片的默认参数（写回 Bot 画布）。"""
+    data = data if isinstance(data, dict) else {}
+    bot = tb.get_bot(bot_id, include_token=True)
+    if not bot:
+        return {"ok": False, "error": "Bot 不存在"}
+    nid = str(data.get("node_id") or "").strip()
+    canvases = tb._bot_canvases(bot)
+    node = None
+    for c in canvases:
+        for n in (c.get("graph") or {}).get("nodes") or []:
+            if isinstance(n, dict) and str(n.get("id") or "") == nid and \
+                    str(n.get("type") or "") in _LOTTERY_TYPES:
+                node = n
+                break
+        if node is not None:
+            break
+    if node is None:
+        return {"ok": False, "error": "请选择当前 Bot 画布中的「抽奖」或「抽奖设置」卡片"}
+    raw = _lottery_form_payload(data, {})
+    saved: List[str] = []
+    p = node.setdefault("params", {})
+    for key in _LOTTERY_PUBLISH_KEYS:
+        if key in raw:
+            p[key] = raw[key][:4000] if key == "prizes" else str(raw[key])[:2000]
+            saved.append(key)
+    if not saved:
+        return {"ok": False, "error": "没有可保存的抽奖设置"}
+    updated = tb.update_bot(bot_id, {"canvases": canvases})
+    if not updated:
+        return {"ok": False, "error": "保存卡片设置失败"}
+    try:
+        tb.add_log(bot_id, "log", "后台保存抽奖卡片设置：%s（%s）" % (
+            node.get("label") or nid, "、".join(saved[:8])), "", "抽奖")
+    except Exception:
+        pass
+    return {"ok": True, "node_id": nid, "saved": saved,
+            "message": "已保存为卡片默认设置（%d 项）" % len(saved)}
+
+
+def update_lottery(bot_id: str, data: Any) -> Dict[str, Any]:
+    """后台修改进行中抽奖活动的设置；已发送公告时尝试同步更新群内公告文本与按钮。"""
+    data = data if isinstance(data, dict) else {}
+    bot = tb.get_bot(bot_id, include_token=True)
+    if not bot:
+        return {"ok": False, "error": "Bot 不存在"}
+    k = str(data.get("k") or "").strip()
+    row = tb._lot_session_get(bot_id, k)
+    if not row:
+        return {"ok": False, "error": "抽奖活动不存在或已过期"}
+    if str(row.get("status") or "") != "open":
+        return {"ok": False, "error": "该活动已开奖或已结束，不能修改设置"}
+    old_params = tb._json_loads(row.get("params"), {}) or {}
+    old_state = tb._json_loads(row.get("state"), {}) or {}
+    tag_key = str(row.get("tag") or old_params.get("tag") or "0")
+    raw = _lottery_form_payload(data, old_params)
+    raw["session_tag"] = tag_key
+    raw["flow"] = "发起抽奖"
+    chat_id = str(row.get("chat_id") or "")
+    nid = str(row.get("node_id") or "")
+    try:
+        cfg = tb._lot_campaign_params(raw, {"chat_id": chat_id, "user_id": "", "vars": {}})
+    except Exception as e:
+        _log.warning("后台修改抽奖参数解析失败（bot=%s）：%s", bot_id, e)
+        return {"ok": False, "error": "抽奖参数解析失败，请检查填写内容"}
+    cfg["tag"] = tag_key
+    state = dict(old_state)
+    try:
+        state["participants"] = list(old_state.get("participants") or [])
+        state["msg_counts"] = dict(old_state.get("msg_counts") or {})
+    except Exception:
+        pass
+    old_join = str(old_params.get("join_mode") or "")
+    if cfg["join_mode"] == "按名单参与":
+        list_changed = (
+            old_join != "按名单参与"
+            or str(old_params.get("participants") or "") != str(cfg.get("participants") or "")
+            or str(old_params.get("mode") or "") != str(cfg.get("mode") or "")
+        )
+        if list_changed:
+            old_by_name: Dict[str, Dict[str, Any]] = {}
+            for x in (old_state.get("participants") or []):
+                if isinstance(x, dict) and x.get("name"):
+                    old_by_name.setdefault(str(x.get("name")), x)
+            rebuilt = []
+            for nm, wt in tb._lottery_entries(cfg["participants"], cfg["mode"] == "权重抽取"):
+                prev = old_by_name.get(nm) or {}
+                rebuilt.append({
+                    "id": str(prev.get("id") or ""),
+                    "name": nm,
+                    "w": wt,
+                    "n": max(1, _int(prev.get("n"), 1)),
+                })
+            state["participants"] = rebuilt
+    elif old_join == "按名单参与":
+        # 从按名单参与切换为其他报名方式时，移除名单里没有用户 ID 的预设条目
+        state["participants"] = [
+            x for x in (old_state.get("participants") or [])
+            if isinstance(x, dict) and str(x.get("id") or "")
+        ]
+    tb._lot_session_save(
+        bot_id, k, chat_id=chat_id, node_id=nid, tag=tag_key, title=cfg["title"],
+        status="open", draw_at=cfg["draw_at"], target_count=cfg["target_count"],
+        params=cfg, state=state, created_at=float(row.get("created_at") or time.time()),
+        drawn_at=0)
+    announce_updated = False
+    token = str(bot.get("token") or "")
+    if token and state.get("announce_msg_id"):
+        try:
+            r = tb.call_api(
+                token, "editMessageText",
+                {"chat_id": state.get("announce_chat_id") or chat_id,
+                 "message_id": _int(state.get("announce_msg_id"), 0),
+                 "text": tb._lottery_desc_text(cfg, state, "open"),
+                 "reply_markup": tb._lottery_markup(cfg, nid)},
+                str(bot.get("api_base") or "https://api.telegram.org"),
+                str(bot.get("proxy") or ""))
+            announce_updated = bool(r.get("ok"))
+        except Exception as e:
+            _log.warning("后台同步抽奖公告失败（bot=%s）：%s", bot_id, e)
+    try:
+        tb.add_log(bot_id, "log", "后台修改抽奖设置：%s（群 %s）" % (cfg["title"], chat_id),
+                   chat_id, "抽奖")
+    except Exception:
+        pass
+    msg = "抽奖设置已保存"
+    if state.get("announce_msg_id"):
+        msg += "，群公告已同步更新" if announce_updated else "（群公告同步失败，可在群内手动查看）"
+    return {"ok": True, "k": k, "title": cfg["title"], "chat_id": chat_id,
+            "announce_updated": announce_updated, "message": msg}
+
+
+def delete_lottery(bot_id: str, k: str) -> Dict[str, Any]:
+    """删除一条抽奖活动记录（含已开奖 / 已结束活动）。"""
+    bot = tb.get_bot(bot_id)
+    if not bot:
+        return {"ok": False, "error": "Bot 不存在"}
+    k = str(k or "").strip()
+    if not k:
+        return {"ok": False, "error": "缺少抽奖活动标识"}
+    row = tb._lot_session_get(bot_id, k)
+    if not row:
+        return {"ok": False, "error": "抽奖活动不存在或已删除"}
+    try:
+        with tb._bot_tx(bot_id) as c:
+            tb._lottery_ensure_table(c)
+            c.execute("DELETE FROM tgbot_lottery_sessions WHERE k=?", (k,))
+    except Exception as e:
+        _log.warning("后台删除抽奖活动失败（bot=%s）：%s", bot_id, e)
+        return {"ok": False, "error": "删除抽奖活动失败，请稍后重试"}
+    try:
+        tb.add_log(bot_id, "log", "后台删除抽奖活动：%s" % (row.get("title") or k),
+                   str(row.get("chat_id") or ""), "抽奖")
+    except Exception:
+        pass
+    return {"ok": True, "k": k, "message": "已删除抽奖活动「%s」" % (row.get("title") or "未命名")}
+
+
 # ---------------------------------------------------------------------------
 # 命令菜单 / 媒体库 / 群组与权限 / 数据库
 # ---------------------------------------------------------------------------
@@ -734,14 +1029,26 @@ def menu_payload(bot: Dict[str, Any], args: Any) -> Dict[str, Any]:
             continue
         p = n.get("params") or {}
         raw = str(p.get("commands") or "")
+        scope_raw = str(p.get("scope") or "").strip()
         menus.append({
             "node_id": str(n.get("id") or ""),
             "label": str(n.get("label") or "菜单设置"),
-            "scope": str(p.get("scope") or ""),
+            "scope": tb.menu_scope_label(scope_raw),
+            "scope_key": tb.menu_scope_key(scope_raw),
+            "scope_raw": scope_raw,
             "raw": raw,
             "commands": tb._parse_bot_commands(raw),
         })
+    summary: Dict[str, Dict[str, Any]] = {}
+    for m in menus:
+        k = m["scope_key"]
+        item = summary.setdefault(k, {"scope": m["scope"], "scope_key": k,
+                                      "cards": 0, "commands": 0})
+        item["cards"] += 1
+        item["commands"] += len(m["commands"])
     return {"ok": True, "menus": menus,
+            "scope_options": tb.menu_scope_options(),
+            "scope_summary": list(summary.values()),
             "total": sum(len(m["commands"]) for m in menus)}
 
 

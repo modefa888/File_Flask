@@ -638,10 +638,11 @@
   .name-chips { display: flex; flex-wrap: wrap; gap: 5px; max-height: 150px; overflow: auto; }
   .name-chip { padding: 2px 8px; border-radius: 99px; background: var(--card); border: 1px solid var(--brd); font-size: 11px; }
   .name-chip.win { color: var(--warn); border-color: rgba(251, 191, 36, .45); background: rgba(251, 191, 36, .1); font-weight: 600; }
-  .lot-foot { display: flex; justify-content: flex-end; margin-top: 10px; }
+  .lot-foot { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
   .lot-pub-ov { z-index: 1050; padding: 22px; }
   .modal.lot-pub-modal {
-    width: min(1000px, 100%); max-width: 100%; max-height: calc(100vh - 44px);
+    width: min(1000px, 100%); max-width: 100%;
+    height: min(620px, calc(100vh - 44px)); max-height: calc(100vh - 44px);
     display: flex; flex-direction: column; padding: 0; overflow: hidden; border-radius: 14px;
   }
   .lot-pub-hd {
@@ -649,7 +650,7 @@
     padding: 14px 18px; border-bottom: 1px solid var(--brd);
   }
   .lot-pub-hd h3 { margin: 0; font-size: 14px; font-weight: 700; display: flex; align-items: center; gap: 7px; }
-  .lot-pub-body { overflow-y: auto; }
+  .lot-pub-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
   .lot-tabs {
     position: sticky; top: 0; z-index: 2; display: flex; gap: 2px; flex-wrap: wrap;
     padding: 6px 14px 0; border-bottom: 1px solid var(--brd); background: var(--card);
@@ -668,7 +669,14 @@
     display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
     padding: 12px 18px; border-top: 1px solid var(--brd); background: var(--card-2);
   }
-  .lot-pub-btns { display: flex; gap: 8px; margin-left: auto; }
+  .lot-pub-btns { display: flex; gap: 8px; margin-left: auto; flex-wrap: wrap; }
+  .lot-pub-btns .is-hidden { display: none !important; }
+  .lot-edit-tip {
+    display: flex; align-items: center; gap: 7px; margin: 0 0 10px; padding: 8px 11px;
+    border-radius: 9px; font-size: 12px; line-height: 1.5;
+    color: var(--accent); background: rgba(99, 102, 241, .1); border: 1px solid rgba(99, 102, 241, .3);
+  }
+  .lot-edit-tip.is-hidden { display: none; }
   .lot-form-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 12px; }
   @media (max-width: 980px) {
     .lot-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -696,8 +704,31 @@
   .lot-time-quick { display: flex; flex-wrap: wrap; gap: 5px; }
   .lot-time-quick .chip { padding: 2px 9px; font-size: 11px; }
 
-  /* 菜单设置 */
+  /* 菜单设置（按私聊 / 群聊 / 群管理员权限范围配置） */
   .cmd-tbl td:first-child { font-family: var(--mono); color: var(--accent); white-space: nowrap; }
+  .menu-ed-panel .panel-hd { align-items: center; }
+  .menu-ed-acts { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-left: auto; }
+  .menu-ed-grid { display: grid; grid-template-columns: minmax(160px, 240px) minmax(0, 1fr); gap: 10px;
+    margin-bottom: 8px; align-items: start; }
+  .menu-ed-grid .fld { margin: 0; }
+  .menu-ed-tip { line-height: 1.55; padding-top: 6px; }
+  .menu-ed-panel .fld { margin-bottom: 6px; }
+  .menu-ed-panel textarea, .menu-add-panel textarea { width: 100%; box-sizing: border-box; min-height: 86px;
+    resize: vertical; line-height: 1.55; font-family: var(--mono); font-size: 12px; }
+  .menu-tbl-wrap { overflow-x: auto; border: 1px solid var(--brd); border-radius: 10px; background: var(--card-2); }
+  .menu-tbl { width: 100%; border-collapse: collapse; font-size: 12px; min-width: 640px; }
+  .menu-tbl th { padding: 7px 6px; text-align: left; font-size: 11px; color: var(--dim);
+    background: var(--card); border-bottom: 1px solid var(--brd); white-space: nowrap; }
+  .menu-tbl td { padding: 5px 4px; vertical-align: middle; }
+  .menu-tbl td:first-child { padding-left: 8px; }
+  .menu-tbl td:last-child { padding-right: 8px; text-align: center; }
+  .menu-tbl .inp { width: 100%; box-sizing: border-box; height: 30px; font-size: 12px; padding: 0 7px; }
+  .menu-tbl .inp.mono { font-family: var(--mono); }
+  .menu-tbl td.menu-tbl-empty { color: var(--mute); font-size: 11.5px; padding: 12px 8px; text-align: center; }
+  .menu-ed-panel .menu-ed-foot, .menu-add-panel .menu-ed-foot { margin-top: 6px; }
+  .menu-ed-foot { display: flex; gap: 7px; flex-wrap: wrap; margin-top: 8px; }
+  .menu-add-panel { border-style: dashed; }
+  @media (max-width: 720px) { .menu-ed-grid { grid-template-columns: 1fr; } }
 
   /* 媒体库 */
   .media-card { border: 1px solid var(--brd); border-radius: 12px; background: var(--card); margin-bottom: 12px; overflow: hidden; }
@@ -737,6 +768,140 @@
   .modal { width: 350px; max-width: 100%; border: 1px solid var(--brd-2); border-radius: 13px; background: var(--card); box-shadow: var(--shadow); padding: 16px; }
   .modal-txt { font-size: 13px; line-height: 1.7; color: var(--text); margin-bottom: 14px; white-space: pre-wrap; }
   .modal-ft { display: flex; justify-content: flex-end; gap: 8px; }
+
+  /* 消息记录：点击行弹出详情 + 实时模拟消息悬浮框 */
+  tr.msg-row { cursor: pointer; }
+  tr.msg-row:hover { background: rgba(82, 182, 255, .07); }
+  .msg-det-ov { z-index: 1040; padding: 20px; }
+  .modal.msg-det-modal {
+    width: min(1020px, 100%); max-width: 100%;
+    height: min(660px, calc(100vh - 40px)); max-height: calc(100vh - 40px);
+    display: flex; flex-direction: column; padding: 0; overflow: hidden; border-radius: 14px;
+  }
+  .msg-det-hd {
+    flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 13px 16px; border-bottom: 1px solid var(--brd); min-height: 52px; box-sizing: border-box;
+  }
+  .msg-det-hd h3 { margin: 0; font-size: 14px; font-weight: 700; display: flex; align-items: center; gap: 7px; min-width: 0; flex: 1 1 auto; }
+  .msg-det-hd h3 > i { color: var(--accent); flex: none; }
+  .msg-det-hd h3 small { font-weight: 400; font-size: 11px; color: var(--mute); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 360px; }
+  .msg-det-body {
+    flex: 1 1 auto; min-height: 0; overflow: hidden; padding: 14px 16px;
+    display: grid; grid-template-columns: minmax(280px, 370px) minmax(0, 1fr); gap: 14px; align-items: stretch;
+  }
+  @media (max-width: 860px) {
+    .msg-det-body { grid-template-columns: minmax(0, 1fr); overflow-y: auto; }
+    .msg-det-col { min-height: 280px; }
+  }
+  .msg-det-col { display: flex; flex-direction: column; min-height: 0; height: 100%; border: 1px solid var(--brd); border-radius: 11px; background: var(--card-2); overflow: hidden; }
+  .msg-det-col-hd {
+    flex: none; display: flex; align-items: center; gap: 6px; padding: 9px 11px; min-height: 38px; box-sizing: border-box;
+    border-bottom: 1px solid var(--brd); font-size: 12px; font-weight: 600; color: var(--dim);
+    white-space: nowrap; overflow: hidden;
+  }
+  .msg-det-col-hd > i { color: var(--accent); flex: none; }
+  .msg-det-col-hd .sp {
+    margin-left: auto; display: inline-flex; align-items: center; gap: 5px;
+    min-width: 0; max-width: 62%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .msg-det-info { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 10px 11px; scrollbar-gutter: stable; }
+  .msg-det-row { display: flex; gap: 8px; padding: 6px 0; font-size: 12px; line-height: 1.55; border-bottom: 1px dashed rgba(127, 127, 127, .15); }
+  .msg-det-row:last-child { border-bottom: 0; }
+  .msg-det-row.col { flex-direction: column; gap: 6px; }
+  .msg-det-row.col > div { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .msg-det-k { flex: 0 0 66px; color: var(--mute); font-size: 11.5px; }
+  .msg-det-v { flex: 1 1 auto; min-width: 0; word-break: break-word; overflow-wrap: anywhere; }
+  .msg-det-pre {
+    margin: 0; width: 100%; box-sizing: border-box; padding: 9px 10px; border: 1px solid var(--brd); border-radius: 8px;
+    background: rgba(0, 0, 0, .22); font-family: inherit; font-size: 12.5px; line-height: 1.6;
+    white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; max-height: 190px; overflow-y: auto;
+  }
+  .msg-sim-chat {
+    flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; background:
+      radial-gradient(circle at 18% 18%, rgba(42, 171, 238, .12), transparent 55%),
+      radial-gradient(circle at 84% 72%, rgba(52, 211, 153, .09), transparent 50%),
+      var(--card);
+  }
+  .msg-sim-hd { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 11px; border-bottom: 1px solid var(--brd); background: rgba(0, 0, 0, .12); }
+  .msg-sim-ava {
+    width: 28px; height: 28px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+    background: linear-gradient(135deg, #2aabee, #229ed9); color: #fff; flex: none; font-size: 14px;
+  }
+  .msg-sim-ttl { flex: 1 1 auto; min-width: 0; }
+  .msg-sim-ttl b { display: block; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .msg-sim-ttl small { display: block; font-size: 10.5px; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .msg-sim-live { margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 5px; font-size: 10.5px; color: var(--ok); white-space: nowrap; }
+  .msg-sim-live em { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); animation: msgLive 1.6s infinite; }
+  @keyframes msgLive {
+    0% { box-shadow: 0 0 0 0 rgba(52, 211, 153, .5); }
+    70% { box-shadow: 0 0 0 7px rgba(52, 211, 153, 0); }
+    100% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0); }
+  }
+  .msg-sim-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 11px; display: flex; flex-direction: column; gap: 8px; scrollbar-gutter: stable; }
+  .msg-sim-empty { margin: auto; color: var(--mute); font-size: 12px; text-align: center; }
+  .msg-sim-row { display: flex; flex-direction: column; max-width: 84%; }
+  .msg-sim-row.in { align-self: flex-start; align-items: flex-start; }
+  .msg-sim-row.out { align-self: flex-end; align-items: flex-end; }
+  .msg-sim-meta { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; margin-bottom: 2px; font-size: 10px; color: var(--mute); }
+  .msg-sim-b {
+    padding: 7px 10px; border-radius: 12px; font-size: 12.5px; line-height: 1.55;
+    white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; cursor: pointer;
+    border: 1px solid var(--brd); background: var(--card); color: var(--text);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, .18);
+  }
+  .msg-sim-row.in .msg-sim-b { border-top-left-radius: 4px; }
+  .msg-sim-row.out .msg-sim-b {
+    border-top-right-radius: 4px; border-color: rgba(82, 182, 255, .35);
+    background: linear-gradient(135deg, rgba(42, 171, 238, .26), rgba(82, 182, 255, .16));
+  }
+  .msg-sim-row.cur .msg-sim-b { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(82, 182, 255, .28); }
+  .msg-sim-b.pop { animation: msgPop .26s ease-out; }
+  @keyframes msgPop { from { opacity: 0; transform: translateY(6px) scale(.98); } to { opacity: 1; transform: none; } }
+  .msg-sim-typ { display: inline-flex; align-items: center; gap: 4px; padding: 8px 10px; border-radius: 12px; background: var(--card); border: 1px solid var(--brd); }
+  .msg-sim-typ i { width: 5px; height: 5px; border-radius: 50%; background: var(--dim); animation: msgTyp 1.1s infinite; }
+  .msg-sim-typ i:nth-child(2) { animation-delay: .16s; }
+  .msg-sim-typ i:nth-child(3) { animation-delay: .32s; }
+  @keyframes msgTyp {
+    0%, 60%, 100% { opacity: .25; transform: translateY(0); }
+    30% { opacity: 1; transform: translateY(-2px); }
+  }
+  .msg-sim-ctl { flex: none; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 8px 11px; border-top: 1px solid var(--brd); background: rgba(0, 0, 0, .12); }
+  .msg-sim-ctl .sp { margin-left: auto; font-size: 10.5px; color: var(--mute); }
+  /* 消息媒体：图片 / 视频 / 相册组合 + 文字说明在同一气泡 */
+  .msg-sim-b.has-media { padding: 5px; }
+  .msg-sim-b.has-media .msg-sim-caption { padding: 5px 4px 2px; }
+  .msg-sim-caption { white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; }
+  .msg-sim-media { position: relative; display: inline-block; max-width: 100%; margin-top: 0; vertical-align: top; }
+  .msg-sim-media .grp-msg-img { max-width: 230px; max-height: 180px; }
+  .msg-sim-media .grp-msg-img.sticker { max-width: 110px; max-height: 110px; object-fit: contain; background: transparent; }
+  .msg-sim-media .grp-msg-vid { max-width: 250px; max-height: 190px; width: auto; margin-top: 0; }
+  .msg-sim-vwrap { display: block; line-height: 0; }
+  .msg-media-badge {
+    position: absolute; right: 5px; top: 5px; z-index: 1; padding: 1px 6px; border-radius: 99px;
+    background: rgba(4, 8, 16, .7); color: #fff; font-size: 9.5px; line-height: 1.55; pointer-events: none;
+  }
+  .msg-sim-media-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+  .msg-sim-media-grid.many { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .msg-sim-media-cell { min-width: 0; }
+  .msg-sim-media-cell > * { display: block; width: 100%; margin-top: 0; }
+  .msg-sim-media-cell .msg-sim-media { display: block; width: 100%; }
+  .msg-sim-media-cell .grp-msg-img { width: 100%; max-width: none; height: 106px; object-fit: cover; }
+  .msg-sim-media-cell .grp-msg-img.sticker { object-fit: contain; background: transparent; }
+  .msg-sim-media-cell .grp-msg-vid { width: 100%; max-width: none; height: 112px; margin-top: 0; }
+  .msg-sim-audio { display: flex; align-items: center; gap: 6px; }
+  .msg-sim-audio audio { max-width: 210px; height: 30px; }
+  .msg-sim-file {
+    display: inline-flex; align-items: center; gap: 6px; padding: 7px 9px; border-radius: 8px;
+    border: 1px solid var(--brd); background: var(--card); color: var(--accent);
+    font-size: 11.5px; text-decoration: none; word-break: break-all;
+  }
+  .msg-det-media { width: 100%; }
+  .msg-det-media .msg-sim-media .grp-msg-img { max-width: 100%; max-height: 150px; }
+  .msg-det-media .msg-sim-media .grp-msg-vid { max-width: 100%; max-height: 170px; width: 100%; }
+  .msg-det-media .msg-sim-media-grid { max-width: 100%; }
+  .msg-det-media .msg-sim-media-cell .grp-msg-img { height: 84px; }
+  .msg-det-media .msg-sim-media-cell .grp-msg-vid { height: 90px; }
+  .msg-det-nav { display: inline-flex; align-items: center; gap: 4px; }
   .toast {
     position: fixed; left: 50%; bottom: 26px; z-index: 1100; transform: translate(-50%, 16px);
     padding: 9px 15px; border-radius: 10px; border: 1px solid var(--brd-2); background: var(--card);
@@ -1210,12 +1375,16 @@ window.__TGB_ADMIN__ = {
   function messagesRowsHtml(d) {
     var items = d.items || [];
     return items.length ? items.map(function (r) {
-      return '<tr><td class="nowrap">' + fmtTime(r.created_at) + '</td>' +
+      var rid = String(r.id || "");
+      return '<tr class="msg-row" data-act="msg-open" data-id="' + esc(rid) + '" title="点击查看详情与实时模拟消息">' +
+        '<td class="nowrap">' + fmtTime(r.created_at) + '</td>' +
         '<td><span class="pill ' + dirClass(r.direction) + '">' + esc(dirLabel(r.direction)) + '</span></td>' +
         '<td class="mono">' + esc(r.chat_id || "—") + '</td>' +
         '<td><div class="cell-clip" title="' + esc(r.text || "") + '">' + esc(r.text || "—") + '</div></td>' +
-        '<td><div class="cell-clip" title="' + esc(r.detail || "") + '">' + esc(r.detail || "—") + '</div></td></tr>';
-    }).join("") : '<tr><td colspan="5" class="empty-cell">暂无收发消息</td></tr>';
+        '<td><div class="cell-clip" title="' + esc(r.detail || "") + '">' + esc(r.detail || "—") + '</div></td>' +
+        '<td><button class="btn xs" type="button" data-act="msg-open" data-id="' + esc(rid) + '">' +
+        '<i class="bi bi-chat-square-text"></i> 详情</button></td></tr>';
+    }).join("") : '<tr><td colspan="6" class="empty-cell">暂无收发消息</td></tr>';
   }
   function applyMessagesData(d) {
     var ui = state.ui.messages;
@@ -1245,10 +1414,510 @@ window.__TGB_ADMIN__ = {
       '<div class="chips-row" id="messagesChips">' + chips + '</div>' +
       '<div class="search-row"><input id="msgQ" class="inp" placeholder="搜索消息内容 / Chat ID / 详情…" value="' + esc(ui.q) + '">' +
       '<button class="btn primary" type="button" data-act="msg-search"><i class="bi bi-search"></i> 搜索</button></div>' +
+      '<div class="note"><i class="bi bi-info-circle"></i> 点击任意消息行或右侧「详情」会弹出悬浮框：查看完整时间 / Chat ID / 完整内容，并在实时模拟聊天窗中按顺序播放该会话消息（支持图片 / 视频预览，图文与相册组合会合并为一条显示）；悬浮框打开期间会自动监听并显示该会话的新消息。</div>' +
       '<div class="table-card" id="messagesData"><div class="table-wrap"><table class="tbl"><thead><tr>' +
-      '<th>时间</th><th>方向</th><th>Chat ID</th><th>内容</th><th>详情</th></tr></thead>' +
+      '<th>时间</th><th>方向</th><th>Chat ID</th><th>内容</th><th>详情</th><th style="width:84px">操作</th></tr></thead>' +
       '<tbody id="messagesBody">' + messagesRowsHtml(d) + '</tbody></table></div>' +
       '<div id="messagesPager">' + pagerHtml(d.total, ui.offset, ui.limit, "msg-page") + '</div></div>';
+  }
+
+  /* 消息记录：点击行弹出详情 + 实时模拟消息悬浮框 */
+  var msgDetState = null;
+  function msgAgo(ts) {
+    var diff = Date.now() - Number(ts || 0) * 1000;
+    if (!isFinite(diff)) return "";
+    if (diff < 5000) return "刚刚";
+    var s = Math.floor(diff / 1000);
+    if (s < 60) return s + " 秒前";
+    if (s < 3600) return Math.floor(s / 60) + " 分钟前";
+    if (s < 86400) return Math.floor(s / 3600) + " 小时前";
+    return Math.floor(s / 86400) + " 天前";
+  }
+  function msgSimTime(ts) {
+    var t = fmtTime(ts);
+    return t.length >= 16 ? t.slice(5, 16) : t;
+  }
+  function msgMediaKindLabel(kind) {
+    return { photo: "图片", sticker: "表情", video: "视频", document: "文件", audio: "音频", voice: "语音" }[kind] || "媒体";
+  }
+  function msgMediaItems(row) {
+    var mt = String(row.media_type || "").trim();
+    if (!mt) return [];
+    var out = [];
+    var raw = String(row.media_url || "").trim();
+    if (raw) {
+      raw.split(/\r?\n+/).forEach(function (u) {
+        u = u.trim();
+        if (u) out.push({ kind: mt, src: u, thumb: "", hasThumb: false, name: String(row.file_name || "") });
+      });
+      return out;
+    }
+    var base = "/api/tgbot/messages/media?bot_id=" + encodeURIComponent(BOT_ID) +
+      "&log_id=" + encodeURIComponent(String(row.id || ""));
+    var hasFull = !!(row.media_src || row.file_id);
+    var hasThumb = !!(row.media_thumb_src || row.thumb_file_id ||
+      ((mt === "photo" || mt === "sticker") && hasFull));
+    var src = String(row.media_src || (hasFull ? base + "&kind=full" : ""));
+    var thumb = String(row.media_thumb_src || (hasThumb ? base + "&kind=thumb" : ""));
+    if (!src && !thumb) return [];
+    out.push({ kind: mt, src: src || thumb, thumb: thumb, hasThumb: hasThumb, name: String(row.file_name || "") });
+    return out;
+  }
+  function msgMediaOneHtml(it, sender) {
+    var kind = String(it.kind || "");
+    var src = String(it.src || it.thumb || "");
+    if (!src) return "";
+    var title = (sender || "消息") + (it.name ? " · " + it.name : "");
+    var badge = '<span class="msg-media-badge">' + (kind === "video" ? "▶ " : "") +
+      esc(msgMediaKindLabel(kind)) + '</span>';
+    if (kind === "photo" || kind === "sticker") {
+      return '<a class="grp-msg-media msg-sim-media" href="' + esc(src) + '" target="_blank" rel="noopener"' +
+        ' data-act="grp-img-view" data-src="' + esc(src) + '" data-title="' + esc(title) + '">' +
+        '<img class="grp-msg-img' + (kind === "sticker" ? " sticker" : "") + '" src="' + esc(src) +
+        '" loading="lazy" alt="' + esc(msgMediaKindLabel(kind)) + '">' + badge + '</a>';
+    }
+    if (kind === "video") {
+      return '<div class="msg-sim-media msg-sim-vwrap">' +
+        '<video class="grp-msg-vid" controls preload="metadata"' +
+        (it.thumb ? ' poster="' + esc(it.thumb) + '"' : "") +
+        ' src="' + esc(src) + '"></video>' + badge + '</div>';
+    }
+    if (kind === "document" && it.hasThumb && it.thumb) {
+      return '<a class="grp-msg-media msg-sim-media" href="' + esc(it.thumb) + '" target="_blank" rel="noopener"' +
+        ' data-act="grp-img-view" data-src="' + esc(it.thumb) + '" data-title="' + esc(title + " · 文件缩略图") + '">' +
+        '<img class="grp-msg-img" src="' + esc(it.thumb) + '" loading="lazy" alt="文件">' + badge + '</a>';
+    }
+    if (kind === "audio" || kind === "voice") {
+      return '<div class="msg-sim-media msg-sim-audio"><audio controls preload="none" src="' +
+        esc(src) + '"></audio>' + badge + '</div>';
+    }
+    return '<a class="msg-sim-media msg-sim-file" href="' + esc(src) + '" target="_blank" rel="noopener">' +
+      '<i class="bi bi-file-earmark"></i><span>' + esc(it.name || msgMediaKindLabel(kind)) + '</span></a>';
+  }
+  function msgMediaBlockHtml(items, sender) {
+    if (!items || !items.length) return "";
+    if (items.length === 1) {
+      var single = msgMediaOneHtml(items[0], sender);
+      return single ? '<div class="msg-sim-media-single">' + single + '</div>' : "";
+    }
+    var cells = items.slice(0, 10).map(function (it) {
+      var h = msgMediaOneHtml(it, sender);
+      return h ? '<div class="msg-sim-media-cell">' + h + '</div>' : "";
+    }).join("");
+    if (!cells) return "";
+    return '<div class="msg-sim-media-grid' + (items.length > 4 ? " many" : "") + '">' + cells + '</div>';
+  }
+  function msgGroupVisual(items) {
+    var out = [], i = 0;
+    while (i < items.length) {
+      var r = items[i];
+      var gid = String(r.media_group_id || "");
+      if (gid && String(r.media_type || "")) {
+        var members = [r], j = i + 1;
+        while (j < items.length) {
+          var n = items[j];
+          if (String(n.media_group_id || "") !== gid) break;
+          if (String(n.direction || "") !== String(r.direction || "")) break;
+          members.push(n); j++;
+        }
+        if (members.length > 1) {
+          out.push({ album: true, head: members[0], members: members });
+          i = j; continue;
+        }
+      }
+      out.push({ album: false, head: r, members: [r] });
+      i++;
+    }
+    return out;
+  }
+  function msgVisualHtml(v, pop) {
+    var st = msgDetState || {};
+    var head = v.head, members = v.members && v.members.length ? v.members : [head];
+    var isOut = String(head.direction || "") === "out";
+    var isCur = members.some(function (x) { return String(x.id) === String(st.targetId); });
+    var mediaItems = [];
+    members.forEach(function (x) { mediaItems = mediaItems.concat(msgMediaItems(x)); });
+    var sender = isOut ? "Bot" : (head.user_name || "用户");
+    var mediaHtml = msgMediaBlockHtml(mediaItems, sender);
+    var cap = "";
+    members.forEach(function (x) {
+      var tx = String(x.text == null ? "" : x.text);
+      if (tx.trim() && !/^\[(图片|视频|文件|音频|语音|表情)\]$/.test(tx.trim())) cap = tx;
+    });
+    if (!mediaHtml) cap = String(head.text == null ? "" : head.text);
+    if (!cap && !mediaHtml) cap = "（空消息）";
+    var ids = members.map(function (x) { return String(x.id || ""); }).join(",");
+    var meta = '<span>' + (isOut ? "Bot 发出" : "用户发送") + '</span>' +
+      '<span>' + esc(msgSimTime(head.created_at)) + '</span>' +
+      (head.detail ? '<span>· ' + esc(head.detail) + '</span>' : "") +
+      (v.album ? '<span>· 组合消息 ×' + members.length + '</span>' :
+        (mediaItems.length > 1 ? '<span>· 组合媒体 ×' + mediaItems.length + '</span>' : ""));
+    return '<div class="msg-sim-row ' + (isOut ? "out" : "in") + (isCur ? " cur" : "") +
+      '" data-md-id="' + esc(head.id) + '" data-md-ids="' + esc(ids) + '">' +
+      '<div class="msg-sim-meta">' + meta + '</div>' +
+      '<div class="msg-sim-b' + (pop ? " pop" : "") + (mediaHtml ? " has-media" : "") + '">' +
+      mediaHtml + (cap ? '<div class="msg-sim-caption">' + esc(cap) + '</div>' : "") + '</div></div>';
+  }
+  function msgSimSetState(txt) {
+    var el = $("msgSimState");
+    if (el) el.textContent = txt || "";
+  }
+  function msgSimScrollTo(row, smooth) {
+    var list = $("msgSimList");
+    if (!list || !row) return;
+    try {
+      var lr = list.getBoundingClientRect(), rr = row.getBoundingClientRect();
+      var target = list.scrollTop + (rr.top - lr.top) - Math.max(0, (list.clientHeight - rr.height) / 2);
+      target = Math.max(0, Math.min(target, list.scrollHeight - list.clientHeight));
+      if (list.scrollTo) list.scrollTo({ top: target, behavior: smooth ? "smooth" : "auto" });
+      else list.scrollTop = target;
+    } catch (e) { list.scrollTop = list.scrollHeight; }
+  }
+  function msgSimRenderAll() {
+    var st = msgDetState, list = $("msgSimList");
+    if (!st || !list) return;
+    if (!st.items.length) {
+      list.innerHTML = '<div class="msg-sim-empty">该会话暂无收发消息</div>';
+      msgSimSetState("实时监听中");
+      return;
+    }
+    list.innerHTML = msgGroupVisual(st.items).map(function (v) { return msgVisualHtml(v, true); }).join("");
+    var cur = list.querySelector(".msg-sim-row.cur");
+    if (cur) msgSimScrollTo(cur, false);
+    else list.scrollTop = list.scrollHeight;
+    msgSimSetState("实时监听中 · 共 " + st.items.length + " 条");
+  }
+  function msgSimSetPauseBtn() {
+    var st = msgDetState;
+    if (!st) return;
+    var btn = st.ov.querySelector('[data-md="pause"]');
+    if (btn) btn.innerHTML = st.paused ? '<i class="bi bi-play-fill"></i> 继续' : '<i class="bi bi-pause-fill"></i> 暂停';
+  }
+  function msgDetCancelTimers() {
+    var st = msgDetState;
+    if (!st) return;
+    st.gen++;
+    (st.timers || []).forEach(function (t) { clearTimeout(t); });
+    st.timers = [];
+  }
+  function msgSimReplay() {
+    var st = msgDetState, list = $("msgSimList");
+    if (!st || !list) return;
+    var pauseBtn = st.ov.querySelector('[data-md="pause"]');
+    if (pauseBtn) pauseBtn.innerHTML = '<i class="bi bi-pause-fill"></i> 暂停';
+    msgDetCancelTimers();
+    st.playing = true;
+    st.paused = false;
+    var gen = st.gen;
+    var seq = msgGroupVisual(st.items);
+    if (!seq.length) {
+      list.innerHTML = '<div class="msg-sim-empty">该会话暂无收发消息</div>';
+      st.playing = false;
+      msgSimSetState("实时监听中");
+      return;
+    }
+    list.innerHTML = "";
+    msgSimSetState("模拟播放中…");
+    var idx = 0;
+    function guard(fn, delay) {
+      var t = setTimeout(function () {
+        var s2 = msgDetState;
+        if (!s2 || s2 !== st || s2.gen !== gen || !s2.playing) return;
+        if (s2.paused) { guard(fn, 120); return; }
+        fn();
+      }, delay);
+      st.timers.push(t);
+    }
+    function step() {
+      if (idx >= seq.length) {
+        st.playing = false;
+        msgSimSetState("模拟完成 · 实时监听中");
+        return;
+      }
+      var v = seq[idx++];
+      var it = v.head || v;
+      var typ = document.createElement("div");
+      typ.className = "msg-sim-row " + (String(it.direction || "") === "out" ? "out" : "in");
+      typ.innerHTML = '<div class="msg-sim-typ"><i></i><i></i><i></i></div>';
+      list.appendChild(typ);
+      list.scrollTop = list.scrollHeight;
+      guard(function () {
+        if (typ.parentNode) typ.parentNode.removeChild(typ);
+        var wrap = document.createElement("div");
+        wrap.innerHTML = msgVisualHtml(v, true);
+        var row = wrap.firstChild;
+        if (row) { list.appendChild(row); msgSimScrollTo(row, true); }
+        step();
+      }, (String(it.direction || "") === "out" ? 420 : 640) / (st.speed || 1));
+    }
+    step();
+  }
+  function msgRenderInfo(item) {
+    var box = $("msgDetInfo");
+    if (!box || !item) return;
+    var st = msgDetState;
+    var text = String(item.text == null ? "" : item.text);
+    var lines = text ? text.split(/\r?\n/).length : 0;
+    var rows = [];
+    rows.push(["记录 ID", '<span class="mono">' + esc(item.id || "—") + '</span>']);
+    rows.push(["方向", '<span class="pill ' + dirClass(item.direction) + '">' + esc(dirLabel(item.direction)) + '</span>' +
+      (String(item.direction) === "out" ? ' <span class="muted small">Bot 发出的消息</span>' : ' <span class="muted small">收到的用户消息</span>')]);
+    rows.push(["时间", esc(fmtTime(item.created_at)) + ' <span class="muted">（' + esc(msgAgo(item.created_at)) + '）</span>']);
+    rows.push(["Chat ID", '<span class="mono">' + esc(item.chat_id || "—") + '</span>']);
+    rows.push(["详情", esc(item.detail || "—")]);
+    if (item.chat_title) rows.push(["群 / 频道", esc(item.chat_title)]);
+    if (item.user_name || item.username || item.user_id) {
+      var u = [];
+      if (item.user_name) u.push(esc(item.user_name));
+      if (item.username) u.push("@" + esc(item.username));
+      if (item.user_id) u.push("ID " + esc(item.user_id));
+      rows.push(["用户", u.join(" · ")]);
+    }
+    if (item.forward_from) rows.push(["转发来源", esc(item.forward_from)]);
+    if (item.media_type) rows.push(["媒体", esc(item.media_type) + (item.file_name ? " · " + esc(item.file_name) : "")]);
+    rows.push(["长度", esc(text.length + " 字" + (lines ? " · " + lines + " 行" : ""))]);
+    var mediaItems = msgMediaItems(item);
+    if (item.media_group_id) {
+      rows.push(["媒体组合", "同一相册 / 媒体组（右侧合并为一条消息显示）"]);
+    }
+    var html = rows.map(function (r) {
+      return '<div class="msg-det-row"><span class="msg-det-k">' + esc(r[0]) + '</span><div class="msg-det-v">' + r[1] + '</div></div>';
+    }).join("");
+    if (mediaItems.length) {
+      html += '<div class="msg-det-row col"><div>' +
+        '<span class="msg-det-k" style="flex:none">媒体预览</span>' +
+        '<span class="muted small">' + mediaItems.length + ' 个媒体' +
+        (mediaItems.length > 1 ? "（同一气泡合并显示）" : "") + ' · 点击图片可查看大图</span></div>' +
+        '<div class="msg-det-media">' +
+        msgMediaBlockHtml(mediaItems, String(item.direction) === "out" ? "Bot" : (item.user_name || "用户")) +
+        '</div></div>';
+    }
+    html += '<div class="msg-det-row col"><div>' +
+      '<span class="msg-det-k" style="flex:none">完整内容</span>' +
+      '<button class="btn xs" type="button" data-md="copy" data-f="text"><i class="bi bi-clipboard"></i> 复制内容</button>' +
+      (item.chat_id ? '<button class="btn xs" type="button" data-md="copy" data-f="chat_id"><i class="bi bi-clipboard"></i> 复制 Chat ID</button>' : "") +
+      '</div><pre class="msg-det-pre">' + esc(text || "（空消息）") + '</pre></div>';
+    box.innerHTML = html;
+    var sub = $("msgDetSub");
+    if (sub) sub.textContent = "记录 " + String(item.id || "").slice(0, 8) + " · Chat " + (item.chat_id || "—");
+    var nav = $("msgDetNav");
+    if (nav && st) {
+      var idx = -1;
+      st.items.forEach(function (x, i) { if (String(x.id) === String(item.id)) idx = i; });
+      nav.innerHTML = (idx > 0 ? '<button class="btn xs" type="button" data-md="prev" title="查看上一条"><i class="bi bi-chevron-left"></i></button>' : "") +
+        (idx >= 0 && idx < st.items.length - 1 ? '<button class="btn xs" type="button" data-md="next" title="查看下一条"><i class="bi bi-chevron-right"></i></button>' : "");
+    }
+    if (st) st.target = item;
+  }
+  function msgDetSelect(id) {
+    var st = msgDetState;
+    if (!st) return;
+    var it = st.byId[String(id)];
+    if (!it) return;
+    st.targetId = String(it.id);
+    st.target = it;
+    msgRenderInfo(it);
+    var list = $("msgSimList");
+    if (list) {
+      list.querySelectorAll(".msg-sim-row").forEach(function (row) {
+        var raw = row.getAttribute("data-md-ids") || row.getAttribute("data-md-id") || "";
+        row.classList.toggle("cur", raw.split(",").indexOf(st.targetId) >= 0);
+      });
+      var cur = list.querySelector(".msg-sim-row.cur");
+      if (cur) msgSimScrollTo(cur, true);
+    }
+  }
+  function msgCopyText(text, okMsg) {
+    text = String(text == null ? "" : text);
+    if (!text) { toast("没有可复制的内容", "err"); return; }
+    var fallback = function () {
+      try {
+        var ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0";
+        document.body.appendChild(ta);
+        ta.select();
+        var ok = document.execCommand("copy");
+        document.body.removeChild(ta);
+        if (ok) toast(okMsg || "已复制", "ok");
+        else toast("复制失败，请手动选择复制", "err");
+      } catch (e) { toast("复制失败，请手动选择复制", "err"); }
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { toast(okMsg || "已复制", "ok"); }).catch(fallback);
+    } else fallback();
+  }
+  function msgDetPollStart() {
+    var st = msgDetState;
+    if (!st) return;
+    if (st.poll) clearInterval(st.poll);
+    st.poll = setInterval(function () {
+      var s2 = msgDetState;
+      if (!s2 || s2 !== st || s2.liveBusy) return;
+      s2.liveBusy = true;
+      api("/api/tgbot/admin/" + encodeURIComponent(BOT_ID) + "/messages/detail?id=" +
+        encodeURIComponent(s2.pollId) + "&since=" + encodeURIComponent(String(s2.latestTs || 0)))
+        .then(function (res) {
+          s2.liveBusy = false;
+          if (!msgDetState || msgDetState !== s2) return;
+          if (!res || !res.ok) return;
+          if (res.latest_ts) s2.latestTs = Number(res.latest_ts);
+          var fresh = [];
+          (res.items || []).forEach(function (it) {
+            var key = String(it.id || "");
+            if (!key || s2.byId[key]) return;
+            s2.byId[key] = it;
+            fresh.push(it);
+          });
+          if (!fresh.length) return;
+          s2.items = s2.items.concat(fresh);
+          var list = $("msgSimList");
+          if (!list) return;
+          var empty = list.querySelector(".msg-sim-empty");
+          if (empty) list.innerHTML = "";
+          var lastRow = null;
+          msgGroupVisual(fresh).forEach(function (v) {
+            var wrap = document.createElement("div");
+            wrap.innerHTML = msgVisualHtml(v, true);
+            lastRow = wrap.firstChild;
+            if (lastRow) list.appendChild(lastRow);
+          });
+          if (lastRow) msgSimScrollTo(lastRow, true);
+          s2.chatTotal += fresh.length;
+          var sub = $("msgSimSub");
+          if (sub) sub.textContent = "模拟会话 · 共 " + s2.chatTotal + " 条消息 · 当前展示 " + s2.items.length + " 条";
+          if (!s2.playing) {
+            msgSimSetState("实时收到 " + fresh.length + " 条新消息 · " + msgSimTime(fresh[fresh.length - 1].created_at));
+          }
+        }).catch(function () { s2.liveBusy = false; });
+    }, 2500);
+  }
+  function bindMsgDetEvents(ov) {
+    ov.addEventListener("click", function (e) {
+      var st = msgDetState;
+      if (!st || st.ov !== ov) return;
+      if (e.target === ov) { closeMsgDetail(); return; }
+      if (e.target.closest && e.target.closest("[data-act]")) return;
+      if (e.target.closest && e.target.closest("video, audio")) return;
+      var row = e.target.closest ? e.target.closest("[data-md-id]") : null;
+      if (row) { msgDetSelect(row.getAttribute("data-md-id")); return; }
+      var btn = e.target.closest ? e.target.closest("[data-md]") : null;
+      if (!btn) return;
+      var md = btn.getAttribute("data-md");
+      if (md === "close") { closeMsgDetail(); return; }
+      if (md === "copy") {
+        var f = btn.getAttribute("data-f") || "text";
+        msgCopyText(st.target ? st.target[f] : "", f === "chat_id" ? "已复制 Chat ID" : "已复制消息内容");
+        return;
+      }
+      if (md === "replay") { msgSimReplay(); return; }
+      if (md === "pause") {
+        st.paused = !st.paused;
+        msgSimSetPauseBtn();
+        msgSimSetState(st.paused ? "已暂停模拟" : (st.playing ? "模拟播放中…" : "实时监听中"));
+        return;
+      }
+      if (md === "speed") {
+        st.speed = st.speed === 1 ? 2 : (st.speed === 2 ? 4 : 1);
+        btn.innerHTML = '<i class="bi bi-speedometer2"></i> 速度 ' + st.speed + '×';
+        return;
+      }
+      if (md === "prev" || md === "next") {
+        var idx = -1;
+        st.items.forEach(function (x, i) { if (String(x.id) === String(st.targetId)) idx = i; });
+        var ni = md === "prev" ? idx - 1 : idx + 1;
+        if (ni >= 0 && ni < st.items.length) msgDetSelect(st.items[ni].id);
+        return;
+      }
+    });
+    var onKey = function (e) {
+      if (e.key !== "Escape" || !msgDetState || msgDetState.ov !== ov) return;
+      var imv = $("grpImgViewer");
+      if (imv && imv.classList.contains("show")) return;
+      closeMsgDetail();
+    };
+    ov.__mdKey = onKey;
+    document.addEventListener("keydown", onKey);
+  }
+  function closeMsgDetail() {
+    var st = msgDetState;
+    if (!st) return;
+    if (st.poll) clearInterval(st.poll);
+    if (st.ov && st.ov.__mdKey) document.removeEventListener("keydown", st.ov.__mdKey);
+    if (st.ov && st.ov.querySelectorAll) {
+      st.ov.querySelectorAll("video, audio").forEach(function (m) {
+        try { m.pause(); } catch (e) { }
+      });
+    }
+    msgDetCancelTimers();
+    msgDetState = null;
+    if (st.ov && st.ov.parentNode) st.ov.parentNode.removeChild(st.ov);
+  }
+  function openMsgDetail(id) {
+    id = String(id || "");
+    if (!id) return;
+    closeMsgDetail();
+    var ov = document.createElement("div");
+    ov.className = "modal-ov msg-det-ov show";
+    ov.id = "msgDetOv";
+    ov.innerHTML = '<div class="modal msg-det-modal" role="dialog" aria-modal="true" aria-label="消息详情">' +
+      '<div class="msg-det-hd"><h3><i class="bi bi-chat-square-text"></i> 消息详情 <small id="msgDetSub">加载中…</small></h3>' +
+      '<button class="btn sm" type="button" data-md="close" title="关闭"><i class="bi bi-x-lg"></i></button></div>' +
+      '<div class="msg-det-body">' +
+      '<div class="msg-det-col"><div class="msg-det-col-hd"><i class="bi bi-info-circle"></i> 详细信息' +
+      '<span class="sp msg-det-nav" id="msgDetNav"></span></div>' +
+      '<div class="msg-det-info" id="msgDetInfo"><div class="loading"><span class="spin"></span>加载中…</div></div></div>' +
+      '<div class="msg-det-col"><div class="msg-det-col-hd"><i class="bi bi-broadcast"></i> 实时模拟消息显示' +
+      '<span class="sp" id="msgSimState"></span></div>' +
+      '<div class="msg-sim-chat">' +
+      '<div class="msg-sim-hd"><span class="msg-sim-ava"><i class="bi bi-telegram"></i></span>' +
+      '<div class="msg-sim-ttl"><b id="msgSimTitle">会话</b><small id="msgSimSub">模拟 Telegram 消息流</small></div>' +
+      '<span class="msg-sim-live"><em></em>实时监听</span></div>' +
+      '<div class="msg-sim-list" id="msgSimList"><div class="msg-sim-empty">加载消息中…</div></div>' +
+      '<div class="msg-sim-ctl">' +
+      '<button class="btn xs" type="button" data-md="replay"><i class="bi bi-arrow-repeat"></i> 重播模拟</button>' +
+      '<button class="btn xs" type="button" data-md="pause"><i class="bi bi-pause-fill"></i> 暂停</button>' +
+      '<button class="btn xs" type="button" data-md="speed"><i class="bi bi-speedometer2"></i> 速度 1×</button>' +
+      '<span class="sp">点击气泡可切换查看该条详情</span>' +
+      '</div></div></div>' +
+      '</div></div>';
+    document.body.appendChild(ov);
+    msgDetState = {
+      ov: ov, targetId: id, pollId: id, target: null, items: [], byId: {},
+      latestTs: 0, chatId: "", chatTotal: 0, poll: null, timers: [],
+      gen: 0, speed: 1, paused: false, playing: false, liveBusy: false
+    };
+    bindMsgDetEvents(ov);
+    var st = msgDetState;
+    api("/api/tgbot/admin/" + encodeURIComponent(BOT_ID) + "/messages/detail?id=" + encodeURIComponent(id))
+      .then(function (res) {
+        if (!msgDetState || msgDetState !== st) return;
+        if (!res || !res.ok) {
+          var info = $("msgDetInfo");
+          if (info) info.innerHTML = '<div class="empty err"><i class="bi bi-exclamation-triangle"></i> ' + esc((res && res.error) || "加载消息详情失败") + '</div>';
+          var sub0 = $("msgDetSub");
+          if (sub0) sub0.textContent = "加载失败";
+          return;
+        }
+        st.items = res.items || [];
+        st.byId = {};
+        st.items.forEach(function (x) { st.byId[String(x.id)] = x; });
+        st.targetId = String(res.target_id || id);
+        st.chatId = String(res.chat_id || "");
+        st.chatTotal = Number(res.chat_total || st.items.length);
+        st.latestTs = Number(res.latest_ts || 0);
+        st.target = res.item || st.byId[st.targetId] || null;
+        msgRenderInfo(st.target);
+        var title = $("msgSimTitle"), sub = $("msgSimSub");
+        if (title) title.textContent = (res.item && res.item.chat_title) || ("Chat " + (st.chatId || "—"));
+        if (sub) sub.textContent = "模拟会话 · 共 " + st.chatTotal + " 条消息 · 当前展示 " + st.items.length + " 条";
+        msgSimRenderAll();
+        msgDetPollStart();
+      }).catch(function (err) {
+        if (!msgDetState || msgDetState !== st) return;
+        var info2 = $("msgDetInfo");
+        if (info2) info2.innerHTML = '<div class="empty err"><i class="bi bi-exclamation-triangle"></i> ' + esc(err.message || "加载失败") + '</div>';
+      });
   }
 
   function logsRowsHtml(d) {
@@ -1441,6 +2110,25 @@ window.__TGB_ADMIN__ = {
     var box = $("lotPrizes");
     if (box) box.innerHTML = lotPrizeRowsHtml(prizes);
   }
+  function lotPartsText(raw) {
+    if (Array.isArray(raw)) {
+      return raw.map(function (x) {
+        if (!x || typeof x !== "object") return String(x == null ? "" : x);
+        var nm = String(x.name != null ? x.name : (x.title != null ? x.title : "")).trim();
+        var wt = parseFloat(x.w != null ? x.w : (x.weight != null ? x.weight : 1));
+        if (!nm) return "";
+        return (wt && wt !== 1) ? (nm + ":" + wt) : nm;
+      }).filter(function (x) { return !!x; }).join("\n");
+    }
+    var s = raw == null ? "" : String(raw);
+    if (/^\s*\[/.test(s)) {
+      try {
+        var arr = JSON.parse(s);
+        if (Array.isArray(arr)) return lotPartsText(arr);
+      } catch (e) { /* 保持原文 */ }
+    }
+    return s;
+  }
   function lotDefaults(node) {
     var p = (node && node.params) || {};
     var d = {
@@ -1448,13 +2136,30 @@ window.__TGB_ADMIN__ = {
       keyword_match: "包含", min_messages: "10", join_btn: "🎉 我要参与",
       draw_trigger: "满足人数开奖", target_count: "10", draw_time: "+30分钟",
       draw_btn: "🏁 立即开奖", admin_only_draw: "是", allow_rejoin: "否",
-      session_tag: "", mode: "随机抽取", count: "1"
+      session_tag: "", mode: "随机抽取", count: "1", shuffle: "否", participants: ""
     };
     Object.keys(d).forEach(function (k) {
       if (p[k] !== undefined && p[k] !== null && String(p[k]) !== "") d[k] = String(p[k]);
     });
     if (d.mode === "随机数字") d.mode = "随机抽取";
     if (!d.session_tag && p.tag) d.session_tag = String(p.tag);
+    ["admin_only_draw", "allow_rejoin", "shuffle"].forEach(function (k) {
+      var v = p[k];
+      if (v === undefined || v === null) return;
+      if (v === true || v === 1) { d[k] = "是"; return; }
+      if (v === false || v === 0) { d[k] = "否"; return; }
+      var s = String(v).trim().toLowerCase();
+      if (s === "true" || s === "1" || s === "是") d[k] = "是";
+      else if (s === "false" || s === "0" || s === "否") d[k] = "否";
+    });
+    if (p.participants !== undefined && p.participants !== null && String(p.participants) !== "") {
+      d.participants = lotPartsText(p.participants);
+    }
+    if (!d.participants && p.participants_text) d.participants = String(p.participants_text);
+    if (p.draw_at && !/^\d{4}[-/]\d{1,2}[-/]\d{1,2}/.test(String(p.draw_time || "").trim())) {
+      var dtAt = new Date(Number(p.draw_at) * 1000);
+      if (!isNaN(dtAt.getTime())) d.draw_time = lotFmtLocal(dtAt);
+    }
     var prizes = lotPrizeParse(p.prizes);
     if (!prizes.length) {
       var cnt = parseInt(d.count, 10);
@@ -1492,6 +2197,7 @@ window.__TGB_ADMIN__ = {
     draw_btn: "lotDrawBtn"
   };
   var lotFilling = false;
+  var lotEditK = "";
   function lotPad2(n) {
     return (n < 10 ? "0" : "") + n;
   }
@@ -1589,42 +2295,127 @@ window.__TGB_ADMIN__ = {
     var body = pub.querySelector(".lot-pub-body");
     if (body) body.scrollTop = 0;
   }
-  function lotFillFromNode(nodeId) {
-    var d = state.payload.lotteries || {};
-    var hit = null;
-    (d.nodes || []).forEach(function (n) { if (String(n.node_id) === String(nodeId)) hit = n; });
-    if (!hit) return;
-    var p = lotDefaults(hit);
+  function lotApplyForm(p, chatId) {
     var map = {
       title: "lotTitle", desc: "lotDesc", join_mode: "lotJoinMode", keyword: "lotKeyword",
       keyword_match: "lotMatch", min_messages: "lotMinMsg", join_btn: "lotJoinBtn",
       draw_trigger: "lotTrigger", target_count: "lotTarget", draw_time: "lotTime",
       draw_btn: "lotDrawBtn", count: "lotCount", mode: "lotMode",
-      admin_only_draw: "lotAdminDraw", allow_rejoin: "lotRejoin", session_tag: "lotTag"
+      admin_only_draw: "lotAdminDraw", allow_rejoin: "lotRejoin", session_tag: "lotTag",
+      participants: "lotParticipants", shuffle: "lotShuffle"
     };
     lotFilling = true;
     try {
       Object.keys(map).forEach(function (k) {
         var el = $(map[k]);
         if (!el) return;
+        var v = p[k] == null ? "" : String(p[k]);
         if (el.tagName === "SELECT") {
           var ok = false;
-          for (var i = 0; i < el.options.length; i++) if (el.options[i].value === p[k]) ok = true;
+          for (var i = 0; i < el.options.length; i++) if (el.options[i].value === v) ok = true;
           if (ok) {
-            el.value = p[k];
+            el.value = v;
             el.dispatchEvent(new Event("change", { bubbles: true }));
           }
         } else if (map[k] === "lotTime") {
-          el.value = lotToLocalInput(p[k]);
+          el.value = lotToLocalInput(v);
         } else {
-          el.value = p[k];
+          el.value = v;
         }
       });
+      if (chatId !== undefined) {
+        var chatEl = $("lotChat");
+        if (chatEl) chatEl.value = String(chatId || "");
+      }
     } finally { lotFilling = false; }
     lotRenderPrizes(p.prizes);
     var recs = [["join_mode", p.join_mode], ["draw_trigger", p.draw_trigger]];
     recs.forEach(function (x) { lotApplyRecommended(x[0], x[1], true); });
     lotApplyWhen();
+  }
+  function lotFillFromNode(nodeId) {
+    var d = state.payload.lotteries || {};
+    var hit = null;
+    (d.nodes || []).forEach(function (n) { if (String(n.node_id) === String(nodeId)) hit = n; });
+    if (!hit) return;
+    lotApplyForm(lotDefaults(hit));
+  }
+  function lotResetMode() {
+    lotEditK = "";
+    var title = $("lotPubTitle");
+    if (title) title.innerHTML = '<i class="bi bi-send-plus"></i> 发布抽奖活动';
+    var pbtn = $("lotPublishBtn");
+    if (pbtn) pbtn.classList.remove("is-hidden");
+    var ubtn = $("lotUpdateBtn");
+    if (ubtn) { ubtn.classList.add("is-hidden"); ubtn.setAttribute("data-k", ""); }
+    var chatEl = $("lotChat");
+    if (chatEl) chatEl.readOnly = false;
+    var nodeEl = $("lotNode");
+    if (nodeEl) nodeEl.disabled = false;
+    var tagEl = $("lotTag");
+    if (tagEl) tagEl.readOnly = false;
+    var tip = $("lotEditTip");
+    if (tip) tip.classList.add("is-hidden");
+  }
+  function lotOpenEdit(k) {
+    var d = state.payload.lotteries || {};
+    var hit = null;
+    (d.items || []).forEach(function (x) { if (String(x.k) === String(k)) hit = x; });
+    if (!hit) { toast("抽奖活动不存在或已刷新，请刷新后重试", "err"); return; }
+    if (String(hit.status || "") !== "open") { toast("该活动已开奖或已结束，不能修改设置", "err"); return; }
+    var pub = $("lotPub");
+    if (!pub) { toast("当前画布没有抽奖卡片，无法打开编辑表单", "err"); return; }
+    lotEditK = String(hit.k || k);
+    var p = lotDefaults({ params: hit.params || {} });
+    lotApplyForm(p, hit.chat_id || "");
+    var title = $("lotPubTitle");
+    if (title) title.innerHTML = '<i class="bi bi-pencil-square"></i> 修改抽奖活动';
+    var chatEl = $("lotChat");
+    if (chatEl) chatEl.readOnly = true;
+    var nodeEl = $("lotNode");
+    if (nodeEl) nodeEl.disabled = true;
+    var tagEl = $("lotTag");
+    if (tagEl) tagEl.readOnly = true;
+    var tip = $("lotEditTip");
+    if (tip) tip.classList.remove("is-hidden");
+    var pbtn = $("lotPublishBtn");
+    if (pbtn) pbtn.classList.add("is-hidden");
+    var ubtn = $("lotUpdateBtn");
+    if (ubtn) { ubtn.classList.remove("is-hidden"); ubtn.setAttribute("data-k", lotEditK); }
+    pub.classList.add("show");
+    var tEl = $("lotTime");
+    if (tEl) tEl.min = lotFmtLocal(new Date());
+    lotTab("base");
+    lotApplyWhen();
+  }
+  function lotFormCollect() {
+    return {
+      node_id: fv("lotNode"), chat_id: fv("lotChat").trim(), title: fv("lotTitle"),
+      desc: fv("lotDesc"), join_mode: fv("lotJoinMode"), keyword: fv("lotKeyword"),
+      keyword_match: fv("lotMatch"), join_btn: fv("lotJoinBtn"), min_messages: fv("lotMinMsg"),
+      draw_trigger: fv("lotTrigger"), target_count: fv("lotTarget"),
+      draw_time: lotFromLocalInput(fv("lotTime")),
+      draw_btn: fv("lotDrawBtn"), count: fv("lotCount"), mode: fv("lotMode"),
+      admin_only_draw: fv("lotAdminDraw"), allow_rejoin: fv("lotRejoin"),
+      session_tag: fv("lotTag"), shuffle: fv("lotShuffle"),
+      participants: fv("lotParticipants"), prizes: lotPrizesCollect()
+    };
+  }
+  function lotTimeError(body) {
+    if (body.draw_trigger === "指定时间开奖" || body.draw_trigger === "时间或人数先到") {
+      if (!body.draw_time) return "请选择开奖时间";
+      var dtCheck = new Date(body.draw_time.replace(" ", "T"));
+      if (!isNaN(dtCheck.getTime()) && dtCheck.getTime() <= Date.now()) {
+        return "开奖时间需晚于当前时间，可点快捷按钮选择";
+      }
+    }
+    return "";
+  }
+  function lotPartError(body) {
+    if (body.join_mode === "按名单参与" && !String(body.participants || "").trim()) {
+      return "参与方式为「按名单参与」时请填写参与名单（每行一个名字）";
+    }
+    return "";
   }
   function lotFormHtml(d) {
     var nodes = d.nodes || [];
@@ -1636,6 +2427,7 @@ window.__TGB_ADMIN__ = {
     var W_KW = [{ join_mode: ["发送关键词参与", "按钮+关键词"] }];
     var W_BTN = [{ join_mode: ["点击按钮参与", "按钮+关键词"] }];
     var W_MSG = [{ join_mode: ["群消息计数参与"] }];
+    var W_PART = [{ join_mode: ["按名单参与"] }];
     var W_CNT = [{ draw_trigger: ["满足人数开奖", "时间或人数先到"] }];
     var W_TIME = [{ draw_trigger: ["指定时间开奖", "时间或人数先到"] }];
     var nodeOpts = nodes.map(function (n, i) {
@@ -1656,7 +2448,10 @@ window.__TGB_ADMIN__ = {
       lotFld("参与关键词", '<input id="lotKeyword" class="inp" value="' + esc(p.keyword) + '">', "多个关键词用逗号 / 换行分隔", W_KW) +
       lotFld("关键词匹配方式", '<select id="lotMatch" class="inp">' + lotOpts(opts.keyword_match || [], p.keyword_match) + '</select>', "", W_KW) +
       lotFld("参与按钮文字", '<input id="lotJoinBtn" class="inp" value="' + esc(p.join_btn) + '">', "", W_BTN) +
-      lotFld("群消息参与门槛（条）", '<input id="lotMinMsg" class="inp" type="number" min="1" value="' + esc(p.min_messages) + '">', "", W_MSG);
+      lotFld("群消息参与门槛（条）", '<input id="lotMinMsg" class="inp" type="number" min="1" value="' + esc(p.min_messages) + '">', "", W_MSG) +
+      lotFld("参与名单（按名单参与时生效）",
+        '<textarea id="lotParticipants" class="f-ta inp" rows="3" placeholder="每行一个名字；权重抽取可写 名字:权重，如 张三:3">' + esc(p.participants) + '</textarea>',
+        "按名单参与时按此名单生成参与者；权重抽取支持「名字:权重」", W_PART);
     var drawFields =
       lotFld("开奖条件", '<select id="lotTrigger" class="inp">' + lotOpts(opts.draw_trigger || [], p.draw_trigger) + '</select>') +
       lotFld("开奖人数（满足人数开奖）", '<input id="lotTarget" class="inp" type="number" min="1" value="' + esc(p.target_count) + '">', "", W_CNT) +
@@ -1675,7 +2470,9 @@ window.__TGB_ADMIN__ = {
       lotFld("抽奖算法", '<select id="lotMode" class="inp">' + lotOpts(opts.mode || [], p.mode) + '</select>') +
       lotFld("仅管理员可点开奖按钮", '<select id="lotAdminDraw" class="inp">' + lotOpts(["是", "否"], p.admin_only_draw) + '</select>',
         "选「是」时群公告只保留参与按钮，并会私发管理卡给全局管理员") +
-      lotFld("允许重复报名", '<select id="lotRejoin" class="inp">' + lotOpts(["是", "否"], p.allow_rejoin) + '</select>');
+      lotFld("允许重复报名", '<select id="lotRejoin" class="inp">' + lotOpts(["是", "否"], p.allow_rejoin) + '</select>') +
+      lotFld("打乱中奖顺序", '<select id="lotShuffle" class="inp">' + lotOpts(["否", "是"], p.shuffle) + '</select>',
+        "选「是」时中奖名单会随机打乱顺序");
     var prizeBlock = '<div class="fld" style="margin-top:12px"><span>奖项设置（几等奖 / 价值 / 数量）</span>' +
       '<div class="lot-prize-box">' +
       '<div class="lot-prize-head"><span>奖项</span><span>价值</span><span>数量</span><span></span></div>' +
@@ -1685,9 +2482,10 @@ window.__TGB_ADMIN__ = {
       '</div></div>';
     return '<div class="modal-ov lot-pub-ov" id="lotPub">' +
       '<div class="modal lot-pub-modal" role="dialog" aria-modal="true" aria-label="发布抽奖活动">' +
-      '<div class="lot-pub-hd"><h3><i class="bi bi-send-plus"></i> 发布抽奖活动</h3>' +
+      '<div class="lot-pub-hd"><h3 id="lotPubTitle"><i class="bi bi-send-plus"></i> 发布抽奖活动</h3>' +
       '<button class="btn sm" type="button" data-act="lot-pub-toggle" title="关闭"><i class="bi bi-x-lg"></i></button></div>' +
       '<div class="lot-pub-body">' +
+      '<div class="lot-edit-tip is-hidden" id="lotEditTip"><i class="bi bi-pencil-square"></i> 正在修改进行中的抽奖活动：保存后会同步更新群公告（若已发送）；目标群与活动标识不可修改。</div>' +
       '<div class="lot-tabs" role="tablist">' +
       '<button type="button" class="lot-tab active" data-act="lot-tab" data-tab="base"><i class="bi bi-sliders"></i> 基础设置</button>' +
       '<button type="button" class="lot-tab" data-act="lot-tab" data-tab="join"><i class="bi bi-people"></i> 参与设置</button>' +
@@ -1697,9 +2495,11 @@ window.__TGB_ADMIN__ = {
       '<div class="lot-tab-pane" data-pane="join"><div class="lot-form-grid">' + joinFields + '</div></div>' +
       '<div class="lot-tab-pane" data-pane="draw"><div class="lot-form-grid">' + drawFields + '</div>' + prizeBlock + '</div>' +
       '</div>' +
-      '<div class="lot-pub-ft"><span class="muted small">发布会立即向目标群发送带参与按钮的抽奖公告，需要 Bot 已配置 Token。</span>' +
+      '<div class="lot-pub-ft"><span class="muted small">发布会立即向目标群发送带参与按钮的抽奖公告，需要 Bot 已配置 Token；「保存为卡片默认」只写入所选卡片参数，不发群消息。</span>' +
       '<div class="lot-pub-btns"><button class="btn" type="button" data-act="lot-pub-toggle">取消</button>' +
-      '<button class="btn primary" type="button" data-act="lot-publish"><i class="bi bi-send"></i> 发布到群聊</button></div></div>' +
+      '<button class="btn" type="button" data-act="lot-save-node" title="把当前表单保存为所选卡片在 IDE 中的默认参数"><i class="bi bi-save"></i> 保存为卡片默认</button>' +
+      '<button class="btn primary" type="button" id="lotPublishBtn" data-act="lot-publish"><i class="bi bi-send"></i> 发布到群聊</button>' +
+      '<button class="btn primary is-hidden" type="button" id="lotUpdateBtn" data-act="lot-update" data-k=""><i class="bi bi-check2-circle"></i> 保存修改</button></div></div>' +
       '</div></div>';
   }
 
@@ -1710,7 +2510,7 @@ window.__TGB_ADMIN__ = {
       '<div class="head-acts">' +
       ((d.nodes || []).length ? '<button class="btn primary" type="button" data-act="lot-pub-toggle"><i class="bi bi-send-plus"></i> 发布抽奖</button>' : "") +
       '<button class="btn" type="button" data-act="reload"><i class="bi bi-arrow-clockwise"></i> 刷新</button></div></div>' +
-      '<div class="note"><i class="bi bi-info-circle"></i> 可在此直接发布抽奖并发送群公告，也可查看每场活动的报名进度与中奖名单；「立即开奖」会按卡片配置的抽奖算法开奖，并在 Bot 已配置 Token 时把结果发送到活动所在群聊。</div>' +
+      '<div class="note"><i class="bi bi-info-circle"></i> 可在此直接发布抽奖并发送群公告，也可查看每场活动的报名进度与中奖名单；进行中的活动支持「编辑设置」（保存后同步群公告）与「删除」；「立即开奖」会按卡片配置的抽奖算法开奖，并在 Bot 已配置 Token 时把结果发送到活动所在群聊。</div>' +
       (d.has_token ? "" : '<div class="err-banner"><i class="bi bi-exclamation-triangle"></i> 当前 Bot 未配置 Token，无法从后台发布抽奖（群公告发送需要 Token）；可先到 IDE 填写 Bot Token 并保存。</div>') +
       lotFormHtml(d);
     if (!items.length) {
@@ -1752,35 +2552,118 @@ window.__TGB_ADMIN__ = {
         '<div class="name-chips">' + wins + '</div></div>' +
         '<div class="lot-box"><div class="lot-box-hd"><i class="bi bi-person-check"></i> 报名名单<em>' + esc(it.participant_count || 0) + ' 人</em></div>' +
         '<div class="name-chips">' + parts + '</div></div></div>' +
-        (open ? '<div class="lot-foot"><button class="btn danger" type="button" data-act="lot-draw" data-k="' + esc(it.k) + '">' +
-          '<i class="bi bi-flag"></i> 立即开奖</button></div>' : "") + '</div>';
+        '<div class="lot-foot">' +
+        (open ? '<button class="btn" type="button" data-act="lot-edit" data-k="' + esc(it.k) + '"><i class="bi bi-pencil-square"></i> 编辑设置</button>' : "") +
+        (open ? '<button class="btn danger" type="button" data-act="lot-draw" data-k="' + esc(it.k) + '">' +
+          '<i class="bi bi-flag"></i> 立即开奖</button>' : "") +
+        '<button class="btn" type="button" data-act="lot-del" data-k="' + esc(it.k) + '" data-title="' + esc(it.title || "抽奖活动") + '"><i class="bi bi-trash3"></i> 删除</button>' +
+        '</div></div>';
     }).join("");
     $("content").innerHTML = head + html;
     lotApplyWhen();
   }
 
+  function menuRowScopeOpts(cur, opts) {
+    var list = opts && opts.length ? opts : [{ label: "所有聊天", key: "" }, { label: "仅私聊", key: "all_private_chats" },
+      { label: "仅群聊", key: "all_group_chats" }, { label: "仅群管理员", key: "all_chat_administrators" }];
+    var h = '<option value=""' + (!cur ? " selected" : "") + '>跟随卡片</option>';
+    h += list.map(function (o) {
+      return '<option value="' + esc(o.label) + '"' + (o.label === cur ? " selected" : "") + '>' + esc(o.label) + '</option>';
+    }).join("");
+    return h;
+  }
+  function menuRowHtml(c, opts) {
+    c = c || {};
+    var admin = c.admin_only ? "是" : "否";
+    var cmd = String(c.command || "").replace(/^\/+/, "");
+    return '<tr data-menu-row>' +
+      '<td><input class="inp mono" data-mf="command" value="' + esc(cmd ? "/" + cmd : "") + '" placeholder="/命令"></td>' +
+      '<td><input class="inp" data-mf="desc" value="' + esc(c.description || "") + '" placeholder="命令说明"></td>' +
+      '<td><select class="inp" data-mf="scope">' + menuRowScopeOpts(c.scope || "", opts) + '</select></td>' +
+      '<td><select class="inp" data-mf="admin"><option value="否"' + (admin === "否" ? " selected" : "") + '>否</option>' +
+      '<option value="是"' + (admin === "是" ? " selected" : "") + '>是</option></select></td>' +
+      '<td><button class="btn xs danger" type="button" data-act="menu-row-del" title="删除该命令"><i class="bi bi-trash3"></i></button></td>' +
+      '</tr>';
+  }
+  function menuTableHtml(cmds, opts) {
+    var rows = (cmds || []).map(function (c) { return menuRowHtml(c, opts); }).join("");
+    return '<div class="menu-tbl-wrap"><table class="tbl menu-tbl"><thead><tr>' +
+      '<th style="min-width:130px">命令</th>' +
+      '<th style="min-width:240px">说明</th><th style="min-width:130px">作用范围</th>' +
+      '<th style="min-width:96px">是否管理员使用的命令</th><th style="width:42px"></th></tr></thead>' +
+      '<tbody data-menu-rows>' + (rows || '<tr data-menu-empty><td colspan="5" class="menu-tbl-empty">暂无命令，点下方「添加命令」新增</td></tr>') +
+      '</tbody></table></div>';
+  }
+  function menuRowsCollect(panel) {
+    if (!panel) return "";
+    var out = [];
+    panel.querySelectorAll("[data-menu-row]").forEach(function (row) {
+      var gv = function (k) {
+        var el = row.querySelector('[data-mf="' + k + '"]');
+        return el ? String(el.value || "").trim() : "";
+      };
+      var cmd = gv("command").replace(/^\/+/, "").replace(/[^A-Za-z0-9_\-]/g, "").toLowerCase();
+      if (!cmd) return;
+      var desc = gv("desc").replace(/[,，]+/g, " ").trim();
+      var scope = gv("scope");
+      var admin = gv("admin") === "是" ? "是" : "否";
+      out.push("/" + cmd + "," + desc + "," + scope + "," + admin);
+    });
+    return out.join("\n");
+  }
+
   function renderMenu(d) {
     var menus = d.menus || [];
+    var opts = d.scope_options || [];
     var head = '<div class="page-head"><div><h2><i class="bi bi-list-task"></i> 命令菜单</h2>' +
       '<p class="sub">共 ' + esc(d.total || 0) + ' 条命令，来自「菜单设置」卡片</p></div>' +
-      '<div class="head-acts"><button class="btn" type="button" data-act="reload"><i class="bi bi-arrow-clockwise"></i> 刷新</button></div></div>' +
-      '<div class="note"><i class="bi bi-info-circle"></i> 点击「同步到底部菜单」会调用 Telegram setMyCommands，把该卡片的命令注册为 Bot 底部菜单；需要填写有效 Token 且网络可访问 Telegram。</div>';
+      '<div class="head-acts"><button class="btn" type="button" data-act="menu-sync-all"><i class="bi bi-cloud-arrow-up"></i> 同步全部范围</button>' +
+      '<button class="btn" type="button" data-act="reload"><i class="bi bi-arrow-clockwise"></i> 刷新</button></div></div>' +
+      '<div class="note"><i class="bi bi-info-circle"></i> 每个命令一行表格填写：命令、说明、作用范围、是否管理员使用的命令（兼容旧数据）。可有权限范围：<b>所有聊天</b> / <b>仅私聊</b> / <b>仅群聊</b> / <b>仅群管理员</b>，对应 Telegram setMyCommands 的 scope；作用范围 / 是否管理员会实际拦截非授权使用。保存会写回 Bot 画布中的「菜单设置」卡片；「保存并同步」会立即注册到 Telegram（需要有效 Token）。</div>';
+    var optHtml = function (cur) {
+      var list = opts.length ? opts : [{ label: "所有聊天", key: "", desc: "" }, { label: "仅私聊", key: "all_private_chats", desc: "" },
+        { label: "仅群聊", key: "all_group_chats", desc: "" }, { label: "仅群管理员", key: "all_chat_administrators", desc: "" }];
+      return list.map(function (o) {
+        var lab = esc(o.label) + (o.key ? "" : "（默认）");
+        return '<option value="' + esc(o.label) + '"' + (o.label === cur ? " selected" : "") +
+          (o.desc ? ' title="' + esc(o.desc) + '"' : "") + '>' + lab + '</option>';
+      }).join("");
+    };
+    var addPanel = '<div class="panel menu-add-panel"><div class="panel-hd"><h3><i class="bi bi-plus-circle"></i> 新增权限菜单</h3>' +
+      '<span class="muted small">为私聊 / 群聊 / 群管理员单独设置一组命令</span></div>' +
+      '<div class="menu-ed-grid">' +
+      '<div class="fld"><span>生效范围（权限）</span><select class="inp" id="menuAddScope">' + optHtml("所有聊天") + '</select></div>' +
+      '<div class="fld"><span>卡片名称（可选）</span><input class="inp" id="menuAddLabel" placeholder="例如：私聊命令菜单"></div>' +
+      '</div>' +
+      '<div class="fld"><span>命令列表（一行一个命令）</span>' + menuTableHtml([{}], opts) +
+      '<div class="menu-ed-foot"><button class="btn" type="button" data-act="menu-row-add"><i class="bi bi-plus-lg"></i> 添加命令</button></div></div>' +
+      '<div class="menu-ed-foot"><button class="btn primary sm" type="button" data-act="menu-add" data-sync="1"><i class="bi bi-cloud-upload"></i> 新增并同步</button>' +
+      '<button class="btn sm" type="button" data-act="menu-add" data-sync="0"><i class="bi bi-save"></i> 仅新增</button></div></div>';
     if (!menus.length) {
-      $("content").innerHTML = head + '<div class="empty">没有可解析的命令，请在菜单设置卡片中按「/命令 说明」每行一条填写。</div>';
+      $("content").innerHTML = head + addPanel +
+        '<div class="empty">没有可解析的命令，可在上方新增，或在编排画布的「菜单设置」卡片中用表格填写。</div>';
       return;
     }
     var html = menus.map(function (m) {
       var cmds = m.commands || [];
-      return '<div class="panel"><div class="panel-hd"><h3><i class="bi bi-terminal"></i> ' + esc(m.label || "菜单设置") +
+      var scope = m.scope || "所有聊天";
+      return '<div class="panel menu-ed-panel" data-node="' + esc(m.node_id) + '">' +
+        '<div class="panel-hd"><h3><i class="bi bi-terminal"></i> ' + esc(m.label || "菜单设置") +
         ' <em>' + cmds.length + ' 条</em></h3>' +
-        (m.scope ? '<span class="pill ghost">范围：' + esc(m.scope) + '</span>' : "") +
-        '<button class="btn sm primary" type="button" data-act="menu-sync" data-node="' + esc(m.node_id) + '"><i class="bi bi-cloud-upload"></i> 同步到底部菜单</button></div>' +
-        (cmds.length ? '<div class="table-wrap"><table class="tbl cmd-tbl"><thead><tr><th>命令</th><th>说明</th></tr></thead><tbody>' +
-          cmds.map(function (c) {
-            return '<tr><td>/' + esc(c.command) + '</td><td>' + esc(c.description || "—") + '</td></tr>';
-          }).join("") + '</tbody></table></div>' : '<div class="muted">该卡片命令列表为空</div>') + '</div>';
+        '<span class="pill ' + (m.scope_key ? "info" : "ghost") + '">范围：' + esc(scope) + '</span>' +
+        '<span class="menu-ed-acts">' +
+        '<button class="btn sm" type="button" data-act="menu-save" data-sync="0"><i class="bi bi-save"></i> 保存</button>' +
+        '<button class="btn sm primary" type="button" data-act="menu-save" data-sync="1"><i class="bi bi-cloud-upload"></i> 保存并同步</button>' +
+        '<button class="btn sm" type="button" data-act="menu-sync" data-node="' + esc(m.node_id) + '"><i class="bi bi-send"></i> 同步已保存菜单</button>' +
+        '</span></div>' +
+        '<div class="menu-ed-grid">' +
+        '<div class="fld"><span>生效范围（权限）</span><select class="inp" data-menu-scope>' + optHtml(scope) + '</select></div>' +
+        '<div class="fld"><span>说明</span><div class="muted small menu-ed-tip">每行一个命令：命令 / 说明 / 作用范围 / 是否管理员使用的命令。「作用范围」留空则跟随左侧卡片范围；作用范围与是否管理员会实际校验命令权限；可添加多张卡片设置不同范围，同范围命令合并去重。</div></div>' +
+        '</div>' +
+        '<div class="fld"><span>命令列表（一行一个命令）</span>' + menuTableHtml(cmds, opts) +
+        '<div class="menu-ed-foot"><button class="btn" type="button" data-act="menu-row-add"><i class="bi bi-plus-lg"></i> 添加命令</button></div></div></div>';
     }).join("");
-    $("content").innerHTML = head + html;
+    $("content").innerHTML = head + addPanel + html;
   }
 
   function renderMedia(d) {
@@ -3506,6 +4389,15 @@ window.__TGB_ADMIN__ = {
   }
 
   /* ------------------------------------------------------------------ */
+  /* 命令菜单：私聊 / 群聊 / 群管理员等权限范围设置                        */
+  /* ------------------------------------------------------------------ */
+  function menuSyncTip(res) {
+    if (!res) return "";
+    if (res.ok) return "，已同步 " + Number(res.registered || 0) + " 条到 Telegram";
+    return "；Telegram 未同步：" + (res.reason || res.error || "稍后可点同步全部范围重试");
+  }
+
+  /* ------------------------------------------------------------------ */
   /* 事件委托                                                             */
   /* ------------------------------------------------------------------ */
   document.addEventListener("click", function (e) {
@@ -3559,6 +4451,10 @@ window.__TGB_ADMIN__ = {
             openModule("records"); refreshSchema();
           }).catch(function (err) { toast(err.message || "清空失败", "err"); });
       });
+      return;
+    }
+    if (act === "msg-open") {
+      openMsgDetail(el.getAttribute("data-id") || "");
       return;
     }
     if (act === "msg-dir") {
@@ -3658,6 +4554,11 @@ window.__TGB_ADMIN__ = {
       var pub = $("lotPub");
       if (!pub) return;
       var show = !pub.classList.contains("show");
+      if (show && lotEditK) {
+        var curNode = fv("lotNode");
+        lotResetMode();
+        if (curNode) lotFillFromNode(curNode);
+      }
       pub.classList.toggle("show", show);
       if (show) {
         lotApplyRecommended("join_mode", fv("lotJoinMode"), true);
@@ -3667,32 +4568,79 @@ window.__TGB_ADMIN__ = {
         lotApplyWhen();
         var firstInp = pub.querySelector("#lotNode");
         if (firstInp) setTimeout(function () { try { firstInp.focus({ preventScroll: true }); } catch (e) {} }, 40);
-      } else if (document.activeElement && pub.contains(document.activeElement)) {
-        document.activeElement.blur();
+      } else {
+        if (lotEditK) {
+          var backNode = fv("lotNode");
+          lotResetMode();
+          if (backNode) lotFillFromNode(backNode);
+        }
+        if (document.activeElement && pub.contains(document.activeElement)) {
+          document.activeElement.blur();
+        }
       }
       return;
     }
+    if (act === "lot-edit") {
+      lotOpenEdit(el.getAttribute("data-k") || "");
+      return;
+    }
+    if (act === "lot-save-node") {
+      var sbody = lotFormCollect();
+      if (!sbody.node_id) { toast("请选择抽奖卡片", "err"); return; }
+      el.disabled = true;
+      var sOrig = el.innerHTML;
+      el.innerHTML = '<span class="spin"></span> 保存中…';
+      api("/api/tgbot/admin/" + encodeURIComponent(BOT_ID) + "/lotteries/settings/save", { method: "POST", body: sbody })
+        .then(function (res) {
+          el.disabled = false;
+          el.innerHTML = sOrig;
+          if (!res || !res.ok) { toast((res && res.error) || "保存失败", "err"); return; }
+          toast(res.message || "已保存为卡片默认设置", "ok");
+          openModule("lotteries");
+          refreshSchema();
+        }).catch(function (err) {
+          el.disabled = false;
+          el.innerHTML = sOrig;
+          toast(err.message || "保存失败", "err");
+        });
+      return;
+    }
+    if (act === "lot-update") {
+      var uk = el.getAttribute("data-k") || lotEditK;
+      if (!uk) { toast("缺少抽奖活动标识", "err"); return; }
+      var ubody = lotFormCollect();
+      ubody.k = uk;
+      var puErr = lotPartError(ubody);
+      if (puErr) { toast(puErr, "err"); return; }
+      var tuErr = lotTimeError(ubody);
+      if (tuErr) { toast(tuErr, "err"); return; }
+      el.disabled = true;
+      var uOrig = el.innerHTML;
+      el.innerHTML = '<span class="spin"></span> 保存中…';
+      api("/api/tgbot/admin/" + encodeURIComponent(BOT_ID) + "/lotteries/update", { method: "POST", body: ubody })
+        .then(function (res) {
+          el.disabled = false;
+          el.innerHTML = uOrig;
+          if (!res || !res.ok) { toast((res && res.error) || "保存修改失败", "err"); return; }
+          toast(res.message || "抽奖设置已保存", "ok");
+          lotResetMode();
+          openModule("lotteries");
+          refreshSchema();
+        }).catch(function (err) {
+          el.disabled = false;
+          el.innerHTML = uOrig;
+          toast(err.message || "保存修改失败", "err");
+        });
+      return;
+    }
     if (act === "lot-publish") {
-      var body = {
-        node_id: fv("lotNode"), chat_id: fv("lotChat").trim(), title: fv("lotTitle"),
-        desc: fv("lotDesc"), join_mode: fv("lotJoinMode"), keyword: fv("lotKeyword"),
-        keyword_match: fv("lotMatch"), join_btn: fv("lotJoinBtn"), min_messages: fv("lotMinMsg"),
-        draw_trigger: fv("lotTrigger"), target_count: fv("lotTarget"),
-        draw_time: lotFromLocalInput(fv("lotTime")),
-        draw_btn: fv("lotDrawBtn"), count: fv("lotCount"), mode: fv("lotMode"),
-        admin_only_draw: fv("lotAdminDraw"), allow_rejoin: fv("lotRejoin"),
-        session_tag: fv("lotTag"), prizes: lotPrizesCollect()
-      };
+      var body = lotFormCollect();
       if (!body.node_id) { toast("请选择抽奖卡片", "err"); return; }
       if (!body.chat_id) { toast("请填写目标群 / 频道 Chat ID", "err"); return; }
-      if ((body.draw_trigger === "指定时间开奖" || body.draw_trigger === "时间或人数先到")) {
-        if (!body.draw_time) { toast("请选择开奖时间", "err"); return; }
-        var dtCheck = new Date(body.draw_time.replace(" ", "T"));
-        if (!isNaN(dtCheck.getTime()) && dtCheck.getTime() <= Date.now()) {
-          toast("开奖时间需晚于当前时间，可点快捷按钮选择", "err");
-          return;
-        }
-      }
+      var pErr = lotPartError(body);
+      if (pErr) { toast(pErr, "err"); return; }
+      var tErr = lotTimeError(body);
+      if (tErr) { toast(tErr, "err"); return; }
       var pubOrig = el.innerHTML;
       el.disabled = true;
       el.innerHTML = '<span class="spin"></span> 发布中…';
@@ -3711,6 +4659,26 @@ window.__TGB_ADMIN__ = {
         });
       return;
     }
+    if (act === "lot-del") {
+      var dk = el.getAttribute("data-k") || "";
+      var dTitle = el.getAttribute("data-title") || "抽奖活动";
+      confirmDlg("确定删除抽奖活动「" + dTitle + "」？删除后报名与中奖记录将无法在后台查看，且无法恢复。", "删除活动").then(function (ok) {
+        if (!ok) return;
+        el.disabled = true;
+        api("/api/tgbot/admin/" + encodeURIComponent(BOT_ID) + "/lotteries/delete", { method: "POST", body: { k: dk } })
+          .then(function (res) {
+            if (!res || !res.ok) {
+              el.disabled = false;
+              toast((res && res.error) || "删除失败", "err");
+              return;
+            }
+            toast(res.message || "已删除抽奖活动", "ok");
+            openModule("lotteries");
+            refreshSchema();
+          }).catch(function (err) { el.disabled = false; toast(err.message || "删除失败", "err"); });
+      });
+      return;
+    }
     if (act === "lot-draw") {
       var k = el.getAttribute("data-k") || "";
       confirmDlg("确定立即开奖？开奖结果会发送到活动所在群聊（Bot 已配置 Token 时），结束后不可继续报名。", "立即开奖").then(function (ok) {
@@ -3727,6 +4695,87 @@ window.__TGB_ADMIN__ = {
             openModule("lotteries"); refreshSchema();
           }).catch(function (err) { el.disabled = false; toast(err.message || "开奖失败", "err"); });
       });
+      return;
+    }
+    if (act === "menu-sync-all") {
+      el.disabled = true;
+      api("/api/tgbot/admin/" + encodeURIComponent(BOT_ID) + "/menu/sync_all", { method: "POST", body: {} })
+        .then(function (res) {
+          el.disabled = false;
+          if (!res || !res.ok) { toast((res && (res.reason || res.error)) || "同步失败", "err"); return; }
+          toast("已同步全部范围菜单：" + Number(res.registered || 0) + " 条命令", "ok");
+          openModule("menu");
+        }).catch(function (err) { el.disabled = false; toast(err.message || "同步失败", "err"); });
+      return;
+    }
+    if (act === "menu-row-add") {
+      var rowPanel = el.closest ? el.closest(".menu-ed-panel, .menu-add-panel") : null;
+      if (!rowPanel) return;
+      var rowBox = rowPanel.querySelector("[data-menu-rows]");
+      if (!rowBox) return;
+      var emptyRow = rowBox.querySelector("[data-menu-empty]");
+      if (emptyRow && emptyRow.parentNode) emptyRow.parentNode.removeChild(emptyRow);
+      var tmpBody = document.createElement("tbody");
+      tmpBody.innerHTML = menuRowHtml({}, (state.payload.menu || {}).scope_options || []);
+      var addedRow = tmpBody.firstChild;
+      if (!addedRow) return;
+      rowBox.appendChild(addedRow);
+      var firstInp = addedRow.querySelector('[data-mf="command"]');
+      if (firstInp) setTimeout(function () { try { firstInp.focus({ preventScroll: true }); } catch (e) {} }, 20);
+      return;
+    }
+    if (act === "menu-row-del") {
+      var delRow = el.closest ? el.closest("[data-menu-row]") : null;
+      var delBox = delRow ? delRow.parentNode : null;
+      if (!delRow || !delBox) return;
+      delBox.removeChild(delRow);
+      if (!delBox.querySelector("[data-menu-row]")) {
+        delBox.innerHTML = '<tr data-menu-empty><td colspan="5" class="menu-tbl-empty">暂无命令，点下方「添加命令」新增</td></tr>';
+      }
+      return;
+    }
+    if (act === "menu-add") {
+      var addScopeEl = $("menuAddScope"), addLabelEl = $("menuAddLabel");
+      var addPanelEl = el.closest ? el.closest(".menu-add-panel") : null;
+      var addCmds = menuRowsCollect(addPanelEl);
+      if (!addCmds) { toast("请至少填写一条命令（表格每行一个命令）", "err"); return; }
+      var addSync = el.getAttribute("data-sync") === "1";
+      el.disabled = true;
+      api("/api/tgbot/admin/" + encodeURIComponent(BOT_ID) + "/menu/add", { method: "POST", body: {
+        scope: addScopeEl ? addScopeEl.value : "",
+        label: addLabelEl ? addLabelEl.value.trim() : "",
+        commands: addCmds, sync: addSync } })
+        .then(function (res) {
+          el.disabled = false;
+          if (!res || !res.ok) { toast((res && res.error) || "新增失败", "err"); return; }
+          var msg = "已新增「" + (res.scope || "所有聊天") + "」菜单（" + ((res.commands || []).length) + " 条命令）";
+          if (addSync) msg += menuSyncTip(res.sync);
+          toast(msg, "ok");
+          openModule("menu"); refreshSchema();
+        }).catch(function (err) { el.disabled = false; toast(err.message || "新增失败", "err"); });
+      return;
+    }
+    if (act === "menu-save") {
+      var menuPanel = el.closest ? el.closest(".menu-ed-panel") : null;
+      if (!menuPanel) return;
+      var menuNodeId = menuPanel.getAttribute("data-node") || "";
+      var menuScopeEl = menuPanel.querySelector("[data-menu-scope]");
+      var menuCmds = menuRowsCollect(menuPanel);
+      if (!menuCmds) { toast("命令列表不能为空，请至少填写一条命令（表格每行一个命令）", "err"); return; }
+      var menuDoSync = el.getAttribute("data-sync") === "1";
+      el.disabled = true;
+      api("/api/tgbot/admin/" + encodeURIComponent(BOT_ID) + "/menu/save", { method: "POST", body: {
+        node_id: menuNodeId, scope: menuScopeEl ? menuScopeEl.value : "",
+        commands: menuCmds, sync: menuDoSync } })
+        .then(function (res) {
+          el.disabled = false;
+          if (!res || !res.ok) { toast((res && res.error) || "保存失败", "err"); return; }
+          var savedMsg = "已保存「" + (res.scope || "所有聊天") + "」菜单（" + ((res.commands || []).length) + " 条命令）";
+          if (menuDoSync) savedMsg += menuSyncTip(res.sync);
+          if (res.cleanup_error) savedMsg += "；旧范围清理失败：" + res.cleanup_error;
+          toast(savedMsg, "ok");
+          openModule("menu"); refreshSchema();
+        }).catch(function (err) { el.disabled = false; toast(err.message || "保存失败", "err"); });
       return;
     }
     if (act === "menu-sync") {

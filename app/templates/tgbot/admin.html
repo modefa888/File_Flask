@@ -29,6 +29,7 @@
     --purple: #a78bfa;
     --shadow: 0 18px 50px rgba(0, 0, 0, .42);
     --mono: "SF Mono", Menlo, Consolas, "JetBrains Mono", monospace;
+    --inp-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%239aa8bb' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
     --cs-bg: var(--card);
     --cs-bg-hover: var(--card-2);
     --cs-panel: var(--card);
@@ -62,6 +63,7 @@
       --warn: #b45309;
       --err: #c0392b;
       --shadow: 0 18px 40px rgba(20, 40, 80, .12);
+      --inp-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%238b98a8' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
     }
   }
   * { box-sizing: border-box; }
@@ -164,16 +166,41 @@
   .btn[disabled] { opacity: .45; cursor: not-allowed; pointer-events: none; }
   .inp {
     height: 34px; padding: 6px 10px; border: 1px solid var(--brd-2); border-radius: 8px;
-    background: var(--card); color: var(--text); font-size: 12.5px; outline: none; min-width: 0;
+    background: var(--card); color: var(--text); font-family: inherit; font-size: 12.5px; outline: none; min-width: 0;
+  }
+  select.inp {
+    appearance: none; -webkit-appearance: none; box-sizing: border-box;
+    height: 34px; line-height: 32px; padding: 0 28px 0 10px;
+    background-image: var(--inp-arrow); background-repeat: no-repeat;
+    background-position: right 9px center; background-size: 13px;
   }
   .inp:focus { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(82, 182, 255, .15); }
   .inp.sm { height: 30px; font-size: 12px; width: 190px; }
+  select.inp.sm { height: 30px; line-height: 28px; }
   .inp.mono { font-family: var(--mono); font-size: 12px; }
   .pill {
     display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 99px;
     border: 1px solid var(--brd-2); font-size: 11px; line-height: 1.5; white-space: nowrap; color: var(--dim);
   }
   .pill.ok { color: var(--ok); border-color: rgba(52, 211, 153, .35); background: rgba(52, 211, 153, .08); }
+  /* 「运行中」状态徽章：呼吸光晕 + 脉冲圆点，表示 Bot 正在在线运行 */
+  .pill.ok.live { animation: pillOkBreath 2.4s ease-in-out infinite; }
+  .pill.ok.live::before {
+    content: ""; width: 6px; height: 6px; flex: none; border-radius: 50%;
+    background: var(--ok); animation: pillOkDot 1.8s ease-out infinite;
+  }
+  @keyframes pillOkBreath {
+    0%, 100% { border-color: rgba(52, 211, 153, .35); background: rgba(52, 211, 153, .08); box-shadow: 0 0 0 0 rgba(52, 211, 153, 0); }
+    50% { border-color: rgba(52, 211, 153, .7); background: rgba(52, 211, 153, .16); box-shadow: 0 0 10px 0 rgba(52, 211, 153, .28); }
+  }
+  @keyframes pillOkDot {
+    0% { box-shadow: 0 0 0 0 rgba(52, 211, 153, .55); }
+    70% { box-shadow: 0 0 0 5px rgba(52, 211, 153, 0); }
+    100% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .pill.ok.live, .pill.ok.live::before { animation: none; }
+  }
   .pill.err { color: var(--err); border-color: rgba(251, 113, 133, .35); background: rgba(251, 113, 133, .08); }
   .pill.off { color: var(--mute); }
   .pill.info { color: var(--accent); border-color: rgba(82, 182, 255, .32); background: rgba(82, 182, 255, .08); }
@@ -686,7 +713,9 @@
   }
   .fld { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
   .fld.is-hidden { display: none; }
-  .fld > span { font-size: 11.5px; color: var(--dim); font-weight: 600; }
+  /* :not(.cselect)：custom-select 会把 <select> 包进 <span class="cselect">，
+     它也是 .fld 的直接子级 span，不能被当成字段标签压成 18px 高 */
+  .fld > span:not(.cselect) { font-size: 11.5px; color: var(--dim); font-weight: 600; }
   .fld small { font-size: 10.5px; color: var(--mute); line-height: 1.5; }
   .fld .inp { width: 100%; }
   .fld .f-ta { height: auto; min-height: 58px; resize: vertical; padding: 7px 10px; line-height: 1.55; font-family: inherit; }
@@ -708,6 +737,32 @@
   .cmd-tbl td:first-child { font-family: var(--mono); color: var(--accent); white-space: nowrap; }
   .menu-ed-panel .panel-hd { align-items: center; }
   .menu-ed-acts { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-left: auto; }
+  .settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 14px;
+    padding: 14px 16px 6px; align-items: start; }
+  .settings-grid .fld { margin: 0; }
+  .settings-grid .fld > span:not(.cselect) { display: block; height: 18px; line-height: 18px; }
+  .settings-grid .inp { height: 34px; box-sizing: border-box; }
+  .settings-grid .fld > small { display: block; min-height: 30px; line-height: 1.45; }
+  .settings-status {
+    display: flex; align-items: baseline; gap: 8px; margin: 8px 16px 0; padding: 9px 11px;
+    border-radius: 9px; font-size: 12px; line-height: 1.55; border: 1px solid var(--brd);
+  }
+  .settings-status > i { flex: none; font-size: 14px; line-height: 1.55; }
+  .settings-status.err { color: var(--err); border-color: rgba(251, 113, 133, .35); background: rgba(251, 113, 133, .08); }
+  .settings-status.ok { color: var(--ok); border-color: rgba(52, 211, 153, .35); background: rgba(52, 211, 153, .08); }
+  .settings-status.off { color: var(--mute); }
+  .settings-status .muted { margin-top: 3px; }
+  .settings-ft { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 16px 14px; }
+  .verify-res {
+    display: inline-flex; align-items: flex-start; gap: 5px; font-size: 11.5px; line-height: 1.5;
+    max-width: min(620px, 100%); white-space: normal; word-break: break-word; overflow-wrap: anywhere;
+  }
+  .verify-res i { flex: none; margin-top: 2px; }
+  .verify-res .spin.sm { flex: none; margin-top: 3px; }
+  .verify-res.testing { color: var(--dim); }
+  .verify-res.ok { color: var(--ok); }
+  .verify-res.err { color: var(--err); }
+  @media (max-width: 720px) { .settings-grid { grid-template-columns: 1fr; } }
   .menu-ed-grid { display: grid; grid-template-columns: minmax(160px, 240px) minmax(0, 1fr); gap: 10px;
     margin-bottom: 8px; align-items: start; }
   .menu-ed-grid .fld { margin: 0; }
@@ -723,6 +778,7 @@
   .menu-tbl td:first-child { padding-left: 8px; }
   .menu-tbl td:last-child { padding-right: 8px; text-align: center; }
   .menu-tbl .inp { width: 100%; box-sizing: border-box; height: 30px; font-size: 12px; padding: 0 7px; }
+  .menu-tbl select.inp { line-height: 28px; padding-right: 22px; }
   .menu-tbl .inp.mono { font-family: var(--mono); }
   .menu-tbl td.menu-tbl-empty { color: var(--mute); font-size: 11.5px; padding: 12px 8px; text-align: center; }
   .menu-ed-panel .menu-ed-foot, .menu-add-panel .menu-ed-foot { margin-top: 6px; }
@@ -871,6 +927,31 @@
   .msg-sim-b.has-media { padding: 5px; }
   .msg-sim-b.has-media .msg-sim-caption { padding: 5px 4px 2px; }
   .msg-sim-caption { white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; }
+  /* Telegram HTML 消息格式化（<b>/<i>/<code>/<pre>/<a>/<blockquote>/剧透等） */
+  .msg-sim-caption b, .msg-sim-caption strong { font-weight: 700; }
+  .msg-sim-caption i, .msg-sim-caption em { font-style: italic; }
+  .msg-sim-caption u, .msg-sim-caption ins { text-decoration: underline; }
+  .msg-sim-caption s, .msg-sim-caption strike, .msg-sim-caption del { text-decoration: line-through; }
+  .msg-sim-caption code {
+    font-family: var(--mono); font-size: 11.5px; background: rgba(0, 0, 0, .28);
+    padding: 1px 4px; border-radius: 4px;
+  }
+  .msg-sim-caption pre {
+    margin: 4px 0 0; padding: 8px 9px; border-radius: 8px; background: rgba(0, 0, 0, .28);
+    font-family: var(--mono); font-size: 11.5px; line-height: 1.55;
+    white-space: pre-wrap; word-break: break-word; overflow-x: auto;
+  }
+  .msg-sim-caption pre code { background: none; padding: 0; }
+  .msg-sim-caption blockquote {
+    margin: 4px 0 0; padding: 4px 9px; border-left: 3px solid var(--accent);
+    background: rgba(82, 182, 255, .08); border-radius: 0 6px 6px 0;
+  }
+  .msg-sim-caption a { color: var(--accent); text-decoration: underline; word-break: break-all; }
+  .msg-sim-caption .tg-spoiler {
+    background: rgba(127, 127, 127, .55); color: transparent; border-radius: 4px;
+    padding: 0 3px; cursor: pointer;
+  }
+  .msg-sim-caption .tg-spoiler:hover { color: inherit; background: rgba(127, 127, 127, .22); }
   .msg-sim-media { position: relative; display: inline-block; max-width: 100%; margin-top: 0; vertical-align: top; }
   .msg-sim-media .grp-msg-img { max-width: 230px; max-height: 180px; }
   .msg-sim-media .grp-msg-img.sticker { max-width: 110px; max-height: 110px; object-fit: contain; background: transparent; }
@@ -901,7 +982,120 @@
   .msg-det-media .msg-sim-media-grid { max-width: 100%; }
   .msg-det-media .msg-sim-media-cell .grp-msg-img { height: 84px; }
   .msg-det-media .msg-sim-media-cell .grp-msg-vid { height: 90px; }
+  /* 真实内联键盘按钮：还原 Telegram 按钮网格，用户点击过的按钮高亮 */
+  .msg-kb { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+  .msg-kb-row { display: flex; gap: 4px; flex-wrap: wrap; }
+  .msg-kb-btn {
+    flex: 1 1 0; min-width: 68px; box-sizing: border-box; text-align: center; padding: 6px 8px;
+    border: 1px solid var(--brd-2); border-radius: 8px; background: rgba(42, 171, 238, .12);
+    color: var(--text); font-size: 11.5px; line-height: 1.35; font-weight: 600;
+    text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    cursor: default; user-select: none;
+  }
+  a.msg-kb-btn { cursor: pointer; }
+  .msg-kb-btn.active {
+    border-color: var(--accent); color: #fff;
+    background: linear-gradient(135deg, rgba(42, 171, 238, .85), rgba(82, 182, 255, .7));
+    box-shadow: 0 0 0 2px rgba(82, 182, 255, .28), 0 3px 10px rgba(42, 171, 238, .35);
+  }
+  .msg-kb-btn.active::after { content: " ✓"; font-weight: 700; }
+  /* Telegram 绿色主题聊天窗：还原 Telegram 绿底花纹、白色机器人消息卡与绿色按钮 */
+  .msg-sim-chat.tg-chat {
+    background-color: #8cc58f;
+    background-image:
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140' viewBox='0 0 140 140'%3E%3Cg fill='none' stroke='%23ffffff' stroke-opacity='0.22' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='20' cy='24' r='8'/%3E%3Cpath d='M66 16l9 15h-18z'/%3E%3Crect x='100' y='14' width='18' height='13' rx='4'/%3E%3Cpath d='M12 76c9-11 22-11 29 0s20 11 29 0'/%3E%3Ccircle cx='96' cy='82' r='8'/%3E%3Cpath d='M34 112l10-9 10 9'/%3E%3Cpath d='M80 114h22'/%3E%3Cpath d='M120 58v16M112 66h16'/%3E%3Cpath d='M56 58h8v8'/%3E%3C/g%3E%3C/svg%3E"),
+      linear-gradient(160deg, #a7d5a3 0%, #85c48f 48%, #68b47d 100%);
+    background-repeat: repeat, no-repeat;
+    background-size: 150px 150px, cover;
+  }
+  .tg-chat .msg-sim-hd {
+    background: rgba(255, 255, 255, .86);
+    border-bottom: 1px solid rgba(0, 0, 0, .08);
+    backdrop-filter: blur(4px);
+  }
+  .tg-chat .msg-sim-ava { background: linear-gradient(135deg, #2e8b57, #1f7a4d); }
+  .tg-chat .msg-sim-ttl b { color: #12301f; }
+  .tg-chat .msg-sim-ttl small { color: #4a6a58; }
+  .tg-chat .msg-sim-live { color: #1f7a4d; }
+  .tg-chat .msg-sim-live em { background: #1f7a4d; }
+  .tg-chat .msg-sim-list { padding: 12px 11px; }
+  .tg-chat .msg-sim-empty { color: rgba(18, 48, 31, .78); font-weight: 600; text-shadow: 0 1px 0 rgba(255, 255, 255, .35); }
+  .tg-chat .msg-sim-meta { color: rgba(16, 46, 29, .82); text-shadow: 0 1px 0 rgba(255, 255, 255, .35); }
+  .tg-chat .msg-sim-meta span { color: inherit; }
+  /* 与 Telegram 视角相反：机器人消息（out）靠右浅绿气泡，用户消息（in）靠左白色卡片 */
+  .tg-chat .msg-sim-row.out { align-self: flex-end; align-items: flex-end; max-width: 86%; }
+  .tg-chat .msg-sim-row.in { align-self: flex-start; align-items: flex-start; max-width: 86%; }
+  .tg-chat .msg-sim-row.out .msg-sim-b {
+    background: #e3f7d6; border-color: rgba(0, 0, 0, .08); color: #10241a;
+    border-top-left-radius: 13px; border-top-right-radius: 4px;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, .22);
+  }
+  .tg-chat .msg-sim-row.in .msg-sim-b {
+    background: #ffffff; border-color: rgba(0, 0, 0, .08); color: #10241a;
+    border-top-left-radius: 4px; border-top-right-radius: 13px;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, .22);
+  }
+  .tg-chat .msg-sim-row.cur .msg-sim-b {
+    border-color: #2aabee; box-shadow: 0 0 0 2px rgba(42, 171, 238, .45), 0 1px 2px rgba(0, 0, 0, .22);
+  }
+  .tg-chat .msg-sim-caption code,
+  .tg-chat .msg-sim-caption pre { background: rgba(18, 70, 42, .09); color: #143d26; }
+  .tg-chat .msg-sim-caption pre code { background: transparent; }
+  .tg-chat .msg-sim-caption blockquote {
+    background: rgba(46, 139, 87, .10); border-left-color: #2e8b57;
+  }
+  .tg-chat .msg-sim-caption a { color: #1d7a4a; }
+  .tg-chat .msg-sim-caption .tg-spoiler { background: rgba(18, 70, 42, .35); }
+  .tg-chat .msg-sim-file {
+    background: rgba(255, 255, 255, .86); border-color: rgba(0, 0, 0, .1); color: #1d7a4a;
+  }
+  /* 内联键盘：对应 Telegram 绿色半透明按钮；已点击按钮用金边 + 更亮绿底 + ✓ 高亮 */
+  .tg-chat .msg-kb { gap: 5px; margin-top: 7px; }
+  .tg-chat .msg-kb-row { gap: 5px; }
+  .tg-chat .msg-kb-btn {
+    background: rgba(55, 118, 86, .82); border: 1px solid rgba(255, 255, 255, .14);
+    color: #ffffff; font-weight: 700; border-radius: 9px; padding: 7px 8px;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, .2);
+  }
+  .tg-chat a.msg-kb-btn:hover, .tg-chat .msg-kb-btn:hover { background: rgba(46, 108, 76, .94); }
+  .tg-chat .msg-kb-btn.active {
+    background: linear-gradient(135deg, #2f855a, #236b45);
+    border-color: #ffe08a; color: #ffffff;
+    box-shadow: 0 0 0 2px rgba(255, 224, 138, .5), 0 2px 7px rgba(0, 0, 0, .28);
+  }
+  .tg-chat .msg-sim-ctl {
+    background: rgba(255, 255, 255, .88); border-top: 1px solid rgba(0, 0, 0, .08);
+  }
+  .tg-chat .msg-sim-ctl .sp { color: #557062; }
+  .tg-chat .msg-sim-ctl .btn {
+    background: rgba(255, 255, 255, .94); border-color: rgba(0, 0, 0, .12); color: #1c4a30;
+  }
+  .tg-chat .msg-sim-ctl .btn:hover { border-color: #2e8b57; color: #1f7a4d; }
+  /* 私聊窗口底部输入区同步为 Telegram 浅色输入条 */
+  .uc-modal .uc-input-wrap { background: rgba(255, 255, 255, .9); border-top: 1px solid rgba(0, 0, 0, .08); }
+  .uc-modal .uc-input-wrap textarea {
+    background: #f4f8f4; border-color: rgba(0, 0, 0, .12); color: #12261b;
+  }
+  .uc-modal .uc-input-wrap textarea::placeholder { color: #7b9084; }
+  .uc-modal .uc-input-wrap textarea:focus { border-color: #2e8b57; box-shadow: 0 0 0 2px rgba(46, 139, 87, .18); }
   .msg-det-nav { display: inline-flex; align-items: center; gap: 4px; }
+  /* 用户管理：点击用户弹出的实时私聊聊天框 */
+  .modal.msg-det-modal.uc-modal { width: min(560px, 100%); }
+  .uc-modal .msg-sim-chat { flex: 1 1 auto; min-height: 0; }
+  .uc-input-wrap {
+    flex: none; display: flex; align-items: flex-end; gap: 8px; padding: 9px 11px;
+    border-top: 1px solid var(--brd); background: rgba(0, 0, 0, .12);
+  }
+  .uc-input-wrap textarea {
+    flex: 1 1 auto; min-width: 0; height: 38px; min-height: 38px; max-height: 38px; resize: none;
+    white-space: nowrap; overflow-x: auto; overflow-y: hidden;
+    padding: 8px 10px; box-sizing: border-box; border: 1px solid var(--brd); border-radius: 9px;
+    background: var(--card-2); color: var(--text); font: inherit; font-size: 12.5px; line-height: 1.5;
+  }
+  .uc-input-wrap textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px rgba(82, 182, 255, .15); }
+  .uc-input-wrap .btn { flex: none; height: 38px; }
+  .uc-input-wrap .btn:disabled { opacity: .6; cursor: not-allowed; }
+  .spin.sm { width: 11px; height: 11px; border-width: 2px; display: inline-block; vertical-align: -1px; }
   .toast {
     position: fixed; left: 50%; bottom: 26px; z-index: 1100; transform: translate(-50%, 16px);
     padding: 9px 15px; border-radius: 10px; border: 1px solid var(--brd-2); background: var(--card);
@@ -1068,7 +1262,7 @@ window.__TGB_ADMIN__ = {
         return '<a class="bot-tile" href="/tgbot-admin/' + encodeURIComponent(b.id) + '">' +
           '<div class="bot-tile-hd">' + avatarHtml(b, true) +
           '<div><b>' + esc(b.name) + '</b><small>' + esc(b.bot_type_name || b.bot_type || "") + '</small></div>' +
-          '<span class="pill ' + stCls + '">' + stTxt + '</span></div>' +
+          '<span class="pill ' + stCls + (stTxt === "运行中" ? " live" : "") + '">' + stTxt + '</span></div>' +
           '<div class="bot-tile-acts"><span><i class="bi bi-grid-3x3-gap"></i> ' + cards + ' 张卡片</span>' +
           '<span><i class="bi bi-chat-dots"></i> ' + Number(b.msg_count || 0) + ' 条消息</span></div>' +
           '<div class="bot-tile-go">进入后台管理 <i class="bi bi-arrow-right-short"></i></div></a>';
@@ -1125,7 +1319,8 @@ window.__TGB_ADMIN__ = {
     $("top").innerHTML =
       '<div class="bot-head">' + avatarHtml(b, false) +
       '<div class="bot-head-tx"><div class="bot-name-row"><h1>' + esc(b.name || "未命名 Bot") + '</h1>' +
-      '<span class="pill ' + stCls + '">' + stTxt + '</span>' +
+      '<span class="pill ' + stCls + (stTxt === "运行中" ? " live" : "") + '"' +
+      (b.last_error ? ' title="' + esc(b.last_error) + '"' : "") + '>' + stTxt + '</span>' +
       '<span class="pill ghost">' + esc(b.bot_type_name || b.bot_type || "Bot") + '</span></div>' +
       '<p class="sub">' + esc(b.description || "后台页面由当前 Bot 的功能卡片自动生成，修改画布后刷新即同步更新") + '</p></div>' +
       '<div class="top-acts">' +
@@ -1361,7 +1556,7 @@ window.__TGB_ADMIN__ = {
 
   function dirLabel(v) {
     v = String(v || "").toLowerCase();
-    var map = { "in": "收到", "out": "发出", "log": "日志", "test": "推演", "err": "错误", "error": "错误", "info": "信息", "ok": "成功", "registered": "已注册" };
+    var map = { "in": "收到", "out": "发出", "log": "日志", "test": "推演", "err": "错误", "error": "错误", "info": "信息", "ok": "成功", "registered": "已注册", "real": "真实" };
     return map[v] || v || "—";
   }
   function dirClass(v) {
@@ -1530,6 +1725,146 @@ window.__TGB_ADMIN__ = {
     }
     return out;
   }
+  var TG_SIMPLE_TAGS = {
+    b: "b", strong: "b", i: "i", em: "i", u: "u", ins: "u",
+    s: "s", strike: "s", del: "s", code: "code", pre: "pre", blockquote: "blockquote"
+  };
+  function tgSafeHref(raw) {
+    var u = String(raw || "").trim();
+    return /^(https?:|tg:|mailto:)/i.test(u) ? u : "";
+  }
+  function tgRichHtml(raw) {
+    var s = String(raw == null ? "" : raw);
+    if (!s) return "";
+    if (s.indexOf("<") < 0) return esc(s);
+    var out = "", last = 0, m, stack = [];
+    var re = /<(\/?)([a-zA-Z][a-zA-Z0-9-]*)((?:\s+[^<>]*)?)>/g;
+    function closeTag(tag) {
+      var idx = stack.lastIndexOf(tag);
+      if (idx < 0) return false;
+      while (stack.length > idx) out += "</" + stack.pop() + ">";
+      return true;
+    }
+    while ((m = re.exec(s))) {
+      var tagRaw = m[0];
+      var closing = m[1] === "/";
+      var name = m[2].toLowerCase();
+      var attrs = m[3] || "";
+      if (m.index > last) out += esc(s.slice(last, m.index));
+      last = re.lastIndex;
+      if (name === "a") {
+        if (!closing) {
+          var hm = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(attrs);
+          var href = hm ? tgSafeHref(hm[1] !== undefined ? hm[1] : hm[2]) : "";
+          if (!href) { out += esc(tagRaw); continue; }
+          stack.push("a");
+          out += '<a href="' + esc(href) + '" target="_blank" rel="noopener">';
+        } else if (!closeTag("a")) {
+          out += esc(tagRaw);
+        }
+        continue;
+      }
+      if (name === "span") {
+        if (!closing) {
+          if (/\bclass\s*=\s*(?:"tg-spoiler"|'tg-spoiler')/i.test(attrs)) {
+            stack.push("span");
+            out += '<span class="tg-spoiler" title="敏感内容，悬停查看">';
+          } else {
+            out += esc(tagRaw);
+          }
+        } else if (!closeTag("span")) {
+          out += esc(tagRaw);
+        }
+        continue;
+      }
+      if (name === "tg-spoiler") {
+        if (!closing) {
+          stack.push("span");
+          out += '<span class="tg-spoiler" title="敏感内容，悬停查看">';
+        } else if (!closeTag("span")) {
+          out += esc(tagRaw);
+        }
+        continue;
+      }
+      var mapped = TG_SIMPLE_TAGS[name];
+      if (!mapped) { out += esc(tagRaw); continue; }
+      if (!closing) {
+        stack.push(mapped);
+        out += "<" + mapped + ">";
+      } else if (!closeTag(mapped)) {
+        out += esc(tagRaw);
+      }
+    }
+    if (last < s.length) out += esc(s.slice(last));
+    while (stack.length) out += "</" + stack.pop() + ">";
+    return out;
+  }
+  function msgButtonsHtml(buttons, clicks) {
+    if (!buttons || !buttons.length) return "";
+    var html = "";
+    buttons.forEach(function (row) {
+      if (!Array.isArray(row) || !row.length) return;
+      var inner = "";
+      row.forEach(function (b) {
+        if (!b || typeof b !== "object") return;
+        var txt = String(b.text == null ? "" : b.text);
+        if (!txt) return;
+        var cb = String(b.callback_data == null ? "" : b.callback_data);
+        var url = String(b.url == null ? "" : b.url);
+        var on = !!(cb && clicks && clicks[cb]);
+        var cls = "msg-kb-btn" + (on ? " active" : "");
+        if (url) {
+          inner += '<a class="' + cls + '" href="' + esc(url) + '" target="_blank" rel="noopener">' +
+            esc(txt) + '</a>';
+        } else {
+          inner += '<span class="' + cls + '"' + (cb ? ' data-cb="' + esc(cb) + '"' : "") +
+            (on ? ' title="用户已点击此按钮"' : "") + '>' + esc(txt) + '</span>';
+        }
+      });
+      if (inner) html += '<div class="msg-kb-row">' + inner + '</div>';
+    });
+    return html ? '<div class="msg-kb">' + html + '</div>' : "";
+  }
+  function msgMarkClicks(items) {
+    var lastOut = {};
+    (items || []).forEach(function (it) {
+      delete it._clicks;
+      var dir = String(it.direction || "");
+      if (dir === "out" && Array.isArray(it.buttons) && it.buttons.length) {
+        it.buttons.forEach(function (row) {
+          (Array.isArray(row) ? row : []).forEach(function (b) {
+            if (b && b.callback_data) lastOut[String(b.callback_data)] = it;
+          });
+        });
+      } else if (dir === "in" && it.callback_data) {
+        var target = lastOut[String(it.callback_data)];
+        if (target) {
+          target._clicks = target._clicks || {};
+          target._clicks[String(it.callback_data)] = true;
+        }
+      }
+    });
+  }
+  function msgApplyClicks(root, items) {
+    if (!root) return;
+    (items || []).forEach(function (it) {
+      if (String(it.direction || "") !== "out" || !it._clicks) return;
+      var row = root.querySelector('[data-md-id="' + String(it.id || "") + '"]');
+      if (!row) return;
+      row.querySelectorAll(".msg-kb-btn").forEach(function (b) {
+        b.classList.remove("active");
+        b.removeAttribute("title");
+      });
+      Object.keys(it._clicks).forEach(function (cb) {
+        row.querySelectorAll(".msg-kb-btn[data-cb]").forEach(function (b) {
+          if (b.getAttribute("data-cb") === cb) {
+            b.classList.add("active");
+            b.setAttribute("title", "用户已点击此按钮");
+          }
+        });
+      });
+    });
+  }
   function msgVisualHtml(v, pop) {
     var st = msgDetState || {};
     var head = v.head, members = v.members && v.members.length ? v.members : [head];
@@ -1552,11 +1887,13 @@ window.__TGB_ADMIN__ = {
       (head.detail ? '<span>· ' + esc(head.detail) + '</span>' : "") +
       (v.album ? '<span>· 组合消息 ×' + members.length + '</span>' :
         (mediaItems.length > 1 ? '<span>· 组合媒体 ×' + mediaItems.length + '</span>' : ""));
+    var capHtml = isOut ? tgRichHtml(cap) : esc(cap);
     return '<div class="msg-sim-row ' + (isOut ? "out" : "in") + (isCur ? " cur" : "") +
       '" data-md-id="' + esc(head.id) + '" data-md-ids="' + esc(ids) + '">' +
       '<div class="msg-sim-meta">' + meta + '</div>' +
       '<div class="msg-sim-b' + (pop ? " pop" : "") + (mediaHtml ? " has-media" : "") + '">' +
-      mediaHtml + (cap ? '<div class="msg-sim-caption">' + esc(cap) + '</div>' : "") + '</div></div>';
+      mediaHtml + (cap ? '<div class="msg-sim-caption">' + capHtml + '</div>' : "") +
+      (isOut ? msgButtonsHtml(head.buttons, head._clicks) : "") + '</div></div>';
   }
   function msgSimSetState(txt) {
     var el = $("msgSimState");
@@ -1581,6 +1918,7 @@ window.__TGB_ADMIN__ = {
       msgSimSetState("实时监听中");
       return;
     }
+    msgMarkClicks(st.items);
     list.innerHTML = msgGroupVisual(st.items).map(function (v) { return msgVisualHtml(v, true); }).join("");
     var cur = list.querySelector(".msg-sim-row.cur");
     if (cur) msgSimScrollTo(cur, false);
@@ -1610,6 +1948,7 @@ window.__TGB_ADMIN__ = {
     st.paused = false;
     var gen = st.gen;
     var seq = msgGroupVisual(st.items);
+    msgMarkClicks(st.items);
     if (!seq.length) {
       list.innerHTML = '<div class="msg-sim-empty">该会话暂无收发消息</div>';
       st.playing = false;
@@ -1775,6 +2114,7 @@ window.__TGB_ADMIN__ = {
           if (!list) return;
           var empty = list.querySelector(".msg-sim-empty");
           if (empty) list.innerHTML = "";
+          msgMarkClicks(s2.items);
           var lastRow = null;
           msgGroupVisual(fresh).forEach(function (v) {
             var wrap = document.createElement("div");
@@ -1782,6 +2122,7 @@ window.__TGB_ADMIN__ = {
             lastRow = wrap.firstChild;
             if (lastRow) list.appendChild(lastRow);
           });
+          msgApplyClicks(list, s2.items);
           if (lastRow) msgSimScrollTo(lastRow, true);
           s2.chatTotal += fresh.length;
           var sub = $("msgSimSub");
@@ -1857,6 +2198,7 @@ window.__TGB_ADMIN__ = {
     id = String(id || "");
     if (!id) return;
     closeMsgDetail();
+    closeUserChat();
     var ov = document.createElement("div");
     ov.className = "modal-ov msg-det-ov show";
     ov.id = "msgDetOv";
@@ -1869,8 +2211,8 @@ window.__TGB_ADMIN__ = {
       '<div class="msg-det-info" id="msgDetInfo"><div class="loading"><span class="spin"></span>加载中…</div></div></div>' +
       '<div class="msg-det-col"><div class="msg-det-col-hd"><i class="bi bi-broadcast"></i> 实时模拟消息显示' +
       '<span class="sp" id="msgSimState"></span></div>' +
-      '<div class="msg-sim-chat">' +
-      '<div class="msg-sim-hd"><span class="msg-sim-ava"><i class="bi bi-telegram"></i></span>' +
+      '<div class="msg-sim-chat tg-chat">' +
+      '<div class="msg-sim-hd"><span class="msg-sim-ava"><i class="bi bi-broadcast"></i></span>' +
       '<div class="msg-sim-ttl"><b id="msgSimTitle">会话</b><small id="msgSimSub">模拟 Telegram 消息流</small></div>' +
       '<span class="msg-sim-live"><em></em>实时监听</span></div>' +
       '<div class="msg-sim-list" id="msgSimList"><div class="msg-sim-empty">加载消息中…</div></div>' +
@@ -1920,6 +2262,225 @@ window.__TGB_ADMIN__ = {
       });
   }
 
+  /* 用户管理：点击用户弹出该用户的实时私聊聊天框（仅私聊，可手动以 Bot 身份发消息） */
+  var userChatState = null;
+  function ucSetSub(st) {
+    var sub = $("ucSub");
+    if (sub) sub.textContent = "私聊对话 · 共 " + st.items.length + " 条消息";
+  }
+  function ucRenderHead(st) {
+    var u = st.user || {};
+    var nm = String(u.first_name || st.name || "").trim();
+    var un = String(u.username || st.username || "").trim();
+    var title = $("ucTitle"), meta = $("ucMeta");
+    if (title) title.textContent = (nm || (un ? "@" + un : "用户 " + st.uid)) + (un && nm ? " (@" + un + ")" : "");
+    if (meta) {
+      var parts = ["用户 ID " + st.uid];
+      if (u.msg_count) parts.push("累计 " + Number(u.msg_count) + " 条消息");
+      if (u.last_action) parts.push(String(u.last_action));
+      if (u.last_seen) parts.push("最近活跃 " + fmtTime(u.last_seen));
+      meta.textContent = parts.join(" · ");
+    }
+    ucSetSub(st);
+  }
+  function ucRenderAll() {
+    var st = userChatState, list = $("ucList");
+    if (!st || !list) return;
+    if (!st.items.length) {
+      list.innerHTML = '<div class="msg-sim-empty">该用户暂无私聊对话记录<br>可在下方输入消息，以 Bot 身份直接发送</div>';
+      ucSetSub(st);
+      return;
+    }
+    msgMarkClicks(st.items);
+    list.innerHTML = msgGroupVisual(st.items).map(function (v) { return msgVisualHtml(v, false); }).join("");
+    list.scrollTop = list.scrollHeight;
+    ucSetSub(st);
+  }
+  function ucAppendItems(items, pop, forceScroll) {
+    var st = userChatState, list = $("ucList");
+    if (!st || !list) return 0;
+    var fresh = [];
+    (items || []).forEach(function (it) {
+      var key = String(it.id || "");
+      var ts = Number(it.created_at || 0);
+      if (!key || st.byId[key]) {
+        if (ts > st.latestTs) st.latestTs = ts;
+        return;
+      }
+      st.byId[key] = it;
+      st.items.push(it);
+      fresh.push(it);
+      if (ts > st.latestTs) st.latestTs = ts;
+    });
+    if (!fresh.length) return 0;
+    var nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 90;
+    var empty = list.querySelector(".msg-sim-empty");
+    if (empty) list.innerHTML = "";
+    msgMarkClicks(st.items);
+    msgGroupVisual(fresh).forEach(function (v) {
+      var wrap = document.createElement("div");
+      wrap.innerHTML = msgVisualHtml(v, pop);
+      var row = wrap.firstChild;
+      if (row) list.appendChild(row);
+    });
+    msgApplyClicks(list, st.items);
+    if (forceScroll || nearBottom) list.scrollTop = list.scrollHeight;
+    ucSetSub(st);
+    return fresh.length;
+  }
+  function ucPollOnce() {
+    var st = userChatState;
+    if (!st || st.liveBusy) return;
+    st.liveBusy = true;
+    api("/api/tgbot/admin/" + encodeURIComponent(BOT_ID) + "/users/chat?user_id=" +
+      encodeURIComponent(st.uid) + "&since=" + encodeURIComponent(String(st.latestTs || 0)))
+      .then(function (res) {
+        if (!userChatState || userChatState !== st) return;
+        st.liveBusy = false;
+        if (!res || !res.ok) return;
+        if (res.user) { st.user = res.user; ucRenderHead(st); }
+        var lt = Number(res.latest_ts || 0);
+        if (lt > st.latestTs) st.latestTs = lt;
+        ucAppendItems(res.items || [], true, false);
+      }).catch(function () { if (userChatState === st) st.liveBusy = false; });
+  }
+  function ucPollStart() {
+    var st = userChatState;
+    if (!st) return;
+    if (st.poll) clearInterval(st.poll);
+    st.poll = setInterval(function () {
+      if (!userChatState || userChatState !== st) return;
+      ucPollOnce();
+    }, 2500);
+  }
+  function ucSend() {
+    var st = userChatState;
+    if (!st || st.sending) return;
+    var ta = $("ucInput");
+    var text = ta ? String(ta.value || "").trim() : "";
+    if (!text) { toast("请输入要发送的消息内容", "err"); return; }
+    var btn = st.ov.querySelector('[data-uc="send"]');
+    st.sending = true;
+    if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spin sm"></span>发送中…'; }
+    api("/api/tgbot/admin/" + encodeURIComponent(BOT_ID) + "/users/message", {
+      method: "POST", body: { user_id: st.uid, text: text }
+    }).then(function (res) {
+      if (btn) { btn.disabled = false; btn.innerHTML = '<i class="bi bi-send"></i> 发送'; }
+      if (!userChatState || userChatState !== st) return;
+      st.sending = false;
+      if (!res || !res.ok) { toast((res && res.error) || "发送失败", "err"); return; }
+      if (ta) { ta.value = ""; ta.focus(); }
+      toast(res.message || "已发送给用户", "ok");
+      if (res.item) ucAppendItems([res.item], true, true);
+      else ucPollOnce();
+    }).catch(function (err) {
+      if (userChatState !== st) return;
+      st.sending = false;
+      if (btn) { btn.disabled = false; btn.innerHTML = '<i class="bi bi-send"></i> 发送'; }
+      toast(err.message || "发送失败", "err");
+    });
+  }
+  function bindUserChatEvents(ov) {
+    ov.addEventListener("click", function (e) {
+      var st = userChatState;
+      if (!st || st.ov !== ov) return;
+      if (e.target === ov) { closeUserChat(); return; }
+      if (e.target.closest && e.target.closest("[data-act]")) return;
+      if (e.target.closest && e.target.closest("video, audio")) return;
+      var btn = e.target.closest ? e.target.closest("[data-uc]") : null;
+      if (!btn) return;
+      var uc = btn.getAttribute("data-uc");
+      if (uc === "close") { closeUserChat(); return; }
+      if (uc === "send") { ucSend(); return; }
+    });
+    var ta = $("ucInput");
+    if (ta) ta.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) {
+        e.preventDefault();
+        ucSend();
+      }
+    });
+    var onKey = function (e) {
+      if (e.key !== "Escape" || !userChatState || userChatState.ov !== ov) return;
+      var imv = $("grpImgViewer");
+      if (imv && imv.classList.contains("show")) return;
+      closeUserChat();
+    };
+    ov.__ucKey = onKey;
+    document.addEventListener("keydown", onKey);
+  }
+  function closeUserChat() {
+    var st = userChatState;
+    if (!st) return;
+    if (st.poll) clearInterval(st.poll);
+    st.poll = null;
+    if (st.ov && st.ov.__ucKey) document.removeEventListener("keydown", st.ov.__ucKey);
+    if (st.ov && st.ov.querySelectorAll) {
+      st.ov.querySelectorAll("video, audio").forEach(function (m) { try { m.pause(); } catch (e) { } });
+    }
+    userChatState = null;
+    if (st.ov && st.ov.parentNode) st.ov.parentNode.removeChild(st.ov);
+  }
+  function openUserChat(uid, name, un) {
+    uid = String(uid || "").trim();
+    if (!uid) return;
+    if (userChatState && userChatState.uid === uid) {
+      var inp0 = $("ucInput");
+      if (inp0) inp0.focus();
+      return;
+    }
+    closeUserChat();
+    closeMsgDetail();
+    var ov = document.createElement("div");
+    ov.className = "modal-ov msg-det-ov show";
+    ov.id = "userChatOv";
+    ov.innerHTML =
+      '<div class="modal msg-det-modal uc-modal" role="dialog" aria-modal="true" aria-label="用户私聊">' +
+      '<div class="msg-det-hd"><h3><i class="bi bi-chat-dots"></i> 用户私聊 <small id="ucSub">加载中…</small></h3>' +
+      '<button class="btn sm" type="button" data-uc="close" title="关闭"><i class="bi bi-x-lg"></i></button></div>' +
+      '<div class="msg-sim-chat tg-chat">' +
+      '<div class="msg-sim-hd"><span class="msg-sim-ava"><i class="bi bi-person"></i></span>' +
+      '<div class="msg-sim-ttl"><b id="ucTitle">' + esc(name || ("用户 " + uid)) + '</b><small id="ucMeta">用户 ID ' + esc(uid) + '</small></div>' +
+      '<span class="msg-sim-live"><em></em>实时刷新</span></div>' +
+      '<div class="msg-sim-list" id="ucList"><div class="msg-sim-empty">加载私聊消息中…</div></div>' +
+      '<div class="uc-input-wrap"><textarea id="ucInput" rows="1" maxlength="3900" placeholder="以 Bot 身份给该用户发送私聊消息…（Enter 发送）" title="仅显示该用户与 Bot 的私聊对话；发送的消息会以 Bot 身份真实发给用户，仅能私聊已与 Bot 开始对话的用户"></textarea>' +
+      '<button class="btn primary" type="button" data-uc="send"><i class="bi bi-send"></i> 发送</button></div>' +
+      '</div></div>';
+    document.body.appendChild(ov);
+    var st = {
+      ov: ov, uid: uid, name: name || "", username: un || "", user: null,
+      items: [], byId: {}, latestTs: 0, poll: null, liveBusy: false, sending: false
+    };
+    userChatState = st;
+    bindUserChatEvents(ov);
+    setTimeout(function () { var t = $("ucInput"); if (t && userChatState === st) t.focus(); }, 30);
+    api("/api/tgbot/admin/" + encodeURIComponent(BOT_ID) + "/users/chat?user_id=" + encodeURIComponent(uid))
+      .then(function (res) {
+        if (!userChatState || userChatState !== st) return;
+        if (!res || !res.ok) {
+          var list0 = $("ucList");
+          if (list0) list0.innerHTML = '<div class="msg-sim-empty">' + esc((res && res.error) || "加载私聊对话失败") + '</div>';
+          var sub0 = $("ucSub");
+          if (sub0) sub0.textContent = "加载失败";
+          return;
+        }
+        st.user = res.user || null;
+        st.items = res.items || [];
+        st.byId = {};
+        st.items.forEach(function (x) { st.byId[String(x.id)] = x; });
+        st.latestTs = Number(res.latest_ts || 0);
+        ucRenderHead(st);
+        ucRenderAll();
+        ucPollStart();
+      }).catch(function (err) {
+        if (!userChatState || userChatState !== st) return;
+        var list1 = $("ucList");
+        if (list1) list1.innerHTML = '<div class="msg-sim-empty">' + esc(err.message || "加载失败") + '</div>';
+        var sub1 = $("ucSub");
+        if (sub1) sub1.textContent = "加载失败";
+      });
+  }
+
   function logsRowsHtml(d) {
     var items = d.items || [];
     return items.length ? items.map(function (r) {
@@ -1945,9 +2506,15 @@ window.__TGB_ADMIN__ = {
     var ui = state.ui.logs = state.ui.logs || { kind: "", q: "", offset: 0, limit: 80 };
     var kinds = d.kinds || [];
     var m = modMeta("logs");
-    var totalAll = kinds.reduce(function (a, k) { return a + Number(k.count || 0); }, 0);
+    // "真实" 是 in + out 的合集，不计入「全部」的累加，避免重复计算
+    var totalAll = kinds.reduce(function (a, k) {
+      return a + (k.kind === "real" ? 0 : Number(k.count || 0));
+    }, 0);
+    var ordered = kinds.slice().sort(function (a, b) {
+      return (a.kind === "real" ? -1 : (b.kind === "real" ? 1 : 0));
+    });
     var chips = '<button class="chip' + (!ui.kind ? " active" : "") + '" type="button" data-act="log-kind" data-k="">全部 <em>' + totalAll + '</em></button>' +
-      kinds.map(function (k) {
+      ordered.map(function (k) {
         return '<button class="chip' + (ui.kind === k.kind ? " active" : "") + '" type="button" data-act="log-kind" data-k="' +
           esc(k.kind) + '">' + esc(dirLabel(k.kind)) + ' <em>' + esc(k.count) + '</em></button>';
       }).join("");
@@ -1971,11 +2538,18 @@ window.__TGB_ADMIN__ = {
     var adminSet = {}, blockSet = {};
     admins.forEach(function (a) { adminSet[String(a.user_id)] = 1; });
     blocks.forEach(function (b) { blockSet[String(b.user_id)] = 1; });
+    var selfUid = String((state.schema && state.schema.bot && state.schema.bot.self_user_id) || "");
     var rowsHtml = users.length ? users.map(function (u) {
       var uid = String(u.user_id || "");
       var isAdm = !!adminSet[uid], isBlk = !!blockSet[uid];
+      var isSelf = !!(selfUid && uid === selfUid);
       var nm = u.first_name || u.username || "未知用户";
-      var ops = (isAdm
+      // 机器人自己不能给自己发私聊，也不显示「私聊」按钮
+      var ops = (isSelf ? "" :
+        '<button class="btn xs primary" type="button" data-act="user-chat" data-uid="' + esc(uid) +
+        '" data-name="' + esc(u.first_name || "") + '" data-un="' + esc(u.username || "") +
+        '" title="查看该用户与 Bot 的私聊对话，并以 Bot 身份发送消息"><i class="bi bi-chat-dots"></i> 私聊</button>') +
+        (isAdm
         ? '<button class="btn xs" type="button" data-act="user-op" data-op="remove_admin" data-uid="' + esc(uid) + '">取消管理员</button>'
         : '<button class="btn xs" type="button" data-act="user-op" data-op="set_admin" data-uid="' + esc(uid) + '" data-name="' +
           esc(u.first_name || "") + '" data-un="' + esc(u.username || "") + '">设为管理员</button>') +
@@ -1984,6 +2558,7 @@ window.__TGB_ADMIN__ = {
           : '<button class="btn xs danger" type="button" data-act="user-op" data-op="set_block" data-uid="' + esc(uid) + '" data-name="' +
             esc(u.first_name || "") + '" data-un="' + esc(u.username || "") + '">拉黑</button>');
       return '<tr><td><b>' + esc(nm) + '</b>' + (u.username ? ' <span class="muted">@' + esc(u.username) + '</span>' : "") +
+        (isSelf ? ' <span class="pill tiny ghost">机器人自己</span>' : "") +
         (isAdm ? ' <span class="pill tiny ok">管理员</span>' : "") + (isBlk ? ' <span class="pill tiny err">黑名单</span>' : "") + '</td>' +
         '<td class="mono">' + esc(uid) + '</td><td class="mono">' + esc(u.chat_id || "—") + '</td>' +
         '<td>' + Number(u.msg_count || 0) + '</td>' +
@@ -2004,6 +2579,8 @@ window.__TGB_ADMIN__ = {
   function renderSettings(d) {
     var admins = d.admins || [];
     var blocks = d.blocks || [];
+    var bot = d.bot || {};
+    var enabled = !!bot.enabled;
     var adminHtml = admins.length ? admins.map(function (a) {
       return '<span class="person-chip"><i class="bi bi-shield-check"></i><b>' + esc(a.first_name || a.username || a.user_id) + '</b>' +
         '<small>' + esc(a.user_id) + '</small>' +
@@ -2014,10 +2591,53 @@ window.__TGB_ADMIN__ = {
         '<small>' + esc(b.user_id) + '</small>' + (b.reason ? '<small>' + esc(b.reason) + '</small>' : "") +
         '<button class="x" type="button" data-act="user-op" data-op="remove_block" data-uid="' + esc(b.user_id) + '" title="解除拉黑"><i class="bi bi-x-lg"></i></button></span>';
     }).join("") : '<span class="muted">黑名单为空。</span>';
+    // 轮询真实状态：顶部「运行中 / 连接异常」取决于 last_error，这里把具体原因直接展示出来
+    var pollBanner = "";
+    if (enabled && bot.last_error) {
+      pollBanner = '<div class="settings-status err"><i class="bi bi-exclamation-triangle"></i>' +
+        '<div><b>getUpdates 轮询异常</b>：' + esc(bot.last_error) +
+        '<div class="muted small">「校验连接」只做一次 getMe 请求；徽章显示「运行中」需要后台长轮询成功。' +
+        (Number(bot.fail_count || 0) > 0 ? '累计失败 ' + Number(bot.fail_count) + ' 次。' : '') +
+        ' 若提示代理超时 / 409 冲突，请检查代理是否支持长连接、是否有其它程序共用该 Token，再点「重启轮询」。</div></div></div>';
+    } else if (enabled) {
+      pollBanner = '<div class="settings-status ok"><i class="bi bi-check-circle"></i>' +
+        '<div><b>轮询运行中</b>：后台 getUpdates 长轮询正常' +
+        (bot.worker_running ? '（线程在线）' : '') + '。</div></div>';
+    } else {
+      pollBanner = '<div class="settings-status off"><i class="bi bi-pause-circle"></i>' +
+        '<div><b>已停用</b>：后台未开启 getUpdates 轮询。</div></div>';
+    }
     $("content").innerHTML =
       '<div class="page-head"><div><h2><i class="bi bi-sliders"></i> Bot 设置</h2>' +
-      '<p class="sub">Bot 全局设置：全局管理员与黑名单（对当前 Bot 的所有流程生效）</p></div>' +
+      '<p class="sub">Bot 连接与代理设置、全局管理员与黑名单（对当前 Bot 的所有流程生效）</p></div>' +
       '<div class="head-acts"><button class="btn" type="button" data-act="reload"><i class="bi bi-arrow-clockwise"></i> 刷新</button></div></div>' +
+      '<div class="panel"><div class="panel-hd"><h3><i class="bi bi-wifi"></i> 连接与代理设置</h3>' +
+      '<span class="muted small">影响 Token 校验、消息下发与 getUpdates 轮询</span></div>' +
+      '<div class="settings-grid">' +
+      '<div class="fld"><span>Bot 名称</span><input id="setName" class="inp" value="' + esc(bot.name || "") + '" placeholder="后台显示名称"></div>' +
+      '<div class="fld"><span>运行状态</span><select id="setEnabled" class="inp">' +
+      '<option value="1"' + (enabled ? " selected" : "") + '>启用（开启后台轮询）</option>' +
+      '<option value="0"' + (!enabled ? " selected" : "") + '>停用</option></select></div>' +
+      '<div class="fld"><span>Bot Token</span><input id="setToken" class="inp mono" type="password" autocomplete="new-password" placeholder="' +
+      (bot.has_token ? '已配置（' + esc(bot.token || "******") + '），留空则不修改' : '未配置，填入 数字ID:密钥') + '">' +
+      '<small> Telegram BotFather 提供的 Token；留空或保持掩码则保留原 Token。</small></div>' +
+      '<div class="fld"><span>API 地址</span><input id="setApiBase" class="inp mono" value="' +
+      esc(bot.api_base || "https://api.telegram.org") + '" placeholder="https://api.telegram.org">' +
+      '<small> 自建 Telegram Bot API 服务地址；留空使用官方地址。</small></div>' +
+      '<div class="fld"><span>代理地址（可选）</span><input id="setProxy" class="inp mono" value="' +
+      esc(bot.proxy || "") + '" placeholder="http://127.0.0.1:7890 或 socks5://127.0.0.1:1080">' +
+      '<small> 支持 http / https / socks5 代理，留空则直连；修改后轮询会自动重连。</small></div>' +
+      '<div class="fld"><span>备注说明</span><input id="setDesc" class="inp" value="' +
+      esc(bot.description || "") + '" placeholder="可选的 Bot 描述">' +
+      '<small> 显示在 Bot 后台标题下方，仅作说明用途。</small></div>' +
+      '</div>' +
+      pollBanner +
+      '<div class="settings-ft">' +
+      '<button class="btn sm primary" type="button" data-act="settings-save"><i class="bi bi-save"></i> 保存设置</button>' +
+      '<button class="btn sm" type="button" data-act="settings-verify" title="使用已保存的 Token / API 地址 / 代理校验连通性，修改后请先保存"><i class="bi bi-plug"></i> 校验连接（getMe）</button>' +
+      '<button class="btn sm" type="button" data-act="settings-reconnect" title="停止旧轮询线程并重新启动，清空失败标记；修改代理 / Token 后可用"><i class="bi bi-arrow-repeat"></i> 重启轮询</button>' +
+      '<span class="verify-res" id="setVerifyResult"></span>' +
+      '</div></div>' +
       '<div class="panel"><div class="panel-hd"><h3><i class="bi bi-shield-check"></i> 全局管理员 <em>' + admins.length + '</em></h3>' +
       '<div class="inline-add"><input id="addAdminId" class="inp sm" placeholder="Telegram 数字用户 ID">' +
       '<button class="btn sm primary" type="button" data-act="user-add-admin"><i class="bi bi-plus-lg"></i> 添加管理员</button></div></div>' +
@@ -4511,8 +5131,73 @@ window.__TGB_ADMIN__ = {
       return;
     }
     if (act === "user-op") { doUserOp(el); return; }
+    if (act === "user-chat") {
+      openUserChat(el.getAttribute("data-uid") || "", el.getAttribute("data-name") || "",
+        el.getAttribute("data-un") || "");
+      return;
+    }
     if (act === "user-add-admin") { addUserById("set_admin", "addAdminId"); return; }
     if (act === "user-add-block") { addUserById("set_block", "addBlockId"); return; }
+    if (act === "settings-save") {
+      var nm = fv("setName").trim();
+      if (!nm) { toast("请填写 Bot 名称", "err"); return; }
+      var body = {
+        name: nm,
+        token: fv("setToken").trim(),
+        api_base: fv("setApiBase").trim() || "https://api.telegram.org",
+        proxy: fv("setProxy").trim(),
+        description: fv("setDesc").trim(),
+        enabled: $("setEnabled") ? $("setEnabled").value === "1" : true
+      };
+      api("/api/tgbot/admin/" + encodeURIComponent(BOT_ID) + "/settings/save",
+          { method: "POST", body: body }).then(function (res) {
+        if (!res || !res.ok) { toast((res && res.error) || "保存失败", "err"); return; }
+        toast("设置已保存" + (body.enabled ? "" : "（已停用轮询）"), "ok");
+        openModule("settings"); refreshSchema();
+      }).catch(function (err) { toast(err.message || "保存失败", "err"); });
+      return;
+    }
+    if (act === "settings-verify") {
+      var vbox = $("setVerifyResult");
+      el.disabled = true;
+      if (vbox) { vbox.className = "verify-res testing"; vbox.innerHTML = '<span class="spin sm"></span> 测试中…'; }
+      function verifyDone(cls, txt) {
+        el.disabled = false;
+        if (vbox) { vbox.className = "verify-res " + cls; vbox.innerHTML = txt; }
+      }
+      api("/api/tgbot/bots/" + encodeURIComponent(BOT_ID) + "/verify", { method: "POST", body: {} })
+        .then(function (res) {
+          if (!res || !res.ok) {
+            verifyDone("err", '<i class="bi bi-x-circle"></i> ' + esc((res && res.error) || "连接失败"));
+            return;
+          }
+          var who = res.username ? "@" + res.username : (res.first_name || "Bot");
+          verifyDone("ok", '<i class="bi bi-check-circle"></i> 连接成功：' + esc(who) +
+            (res.first_name && res.username ? '（' + esc(res.first_name) + '）' : ""));
+        }).catch(function (err) {
+          verifyDone("err", '<i class="bi bi-x-circle"></i> ' + esc(err.message || "连接失败"));
+        });
+      return;
+    }
+    if (act === "settings-reconnect") {
+      var rbox = $("setVerifyResult");
+      el.disabled = true;
+      if (rbox) { rbox.className = "verify-res testing"; rbox.innerHTML = '<span class="spin sm"></span> 正在重启轮询…'; }
+      api("/api/tgbot/admin/" + encodeURIComponent(BOT_ID) + "/settings/reconnect",
+          { method: "POST", body: {} }).then(function (res) {
+        el.disabled = false;
+        if (!res || !res.ok) {
+          if (rbox) { rbox.className = "verify-res err"; rbox.innerHTML = '<i class="bi bi-x-circle"></i> ' + esc((res && res.error) || "重启失败"); }
+          return;
+        }
+        if (rbox) { rbox.className = "verify-res ok"; rbox.innerHTML = '<i class="bi bi-check-circle"></i> 已重启轮询，等待 getUpdates 成功即显示运行中'; }
+        openModule("settings"); refreshSchema();
+      }).catch(function (err) {
+        el.disabled = false;
+        if (rbox) { rbox.className = "verify-res err"; rbox.innerHTML = '<i class="bi bi-x-circle"></i> ' + esc(err.message || "重启失败"); }
+      });
+      return;
+    }
     if (act === "lot-time-add") {
       var addMin = Number(el.getAttribute("data-min") || "30");
       if (!(addMin > 0)) addMin = 30;

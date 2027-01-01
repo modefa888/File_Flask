@@ -11,13 +11,19 @@
   接收外部 Webhook 入站 JSON。所有收发动向写 tgbot_logs，前端可实时查看。
 * 仅依赖标准库 + 项目已有的 store_db / secret / proxyutil，不引入第三方 Bot 框架。
 """
+import base64
+import collections
 import datetime
+import decimal
 import hashlib
+import html
+import itertools
 import json
 import math
 import os
 import random
 import re
+import statistics
 import threading
 import time
 import urllib.error
@@ -658,6 +664,17 @@ NODE_CATALOG = [
           "placeholder": "1-20"},
          {"key": "allow_broadcast", "label": "允许群发通知", "type": "select",
           "options": ["允许", "禁止"], "value": "允许"},
+         {"key": "tpl_home", "label": "统计页消息模板", "type": "textarea", "rows": 4,
+          "placeholder": "留空 = 默认版式。占位符：{{title}} 菜单标题、{{total}} 用户总数、{{msgs}} 累计消息、{{admins}} 管理员数、{{blocks}} 黑名单数、{{notice}} 操作提示",
+          "value": ""},
+         {"key": "tpl_list", "label": "列表页消息模板", "type": "textarea", "rows": 3,
+          "placeholder": "用户列表 / 管理员 / 黑名单三个视图共用；留空 = 默认版式。占位符：{{title}}、{{view}} 页面名、{{count}} 人数、{{page}} 当前页、{{pages}} 总页数",
+          "value": ""},
+         {"key": "parse_mode", "label": "面板消息格式", "type": "select",
+          "options": ["", "HTML", "Markdown", "MarkdownV2"], "value": "",
+          "placeholder": "统计页 / 列表页模板共用的解析格式，纯文本留空"},
+         {"key": "keyboard", "label": "附加按钮（可选）", "type": "textarea", "rows": 2,
+          "placeholder": "追加在面板功能按钮下方。每行一组（同组并排）：\n官网:https://example.com、群组:t.me/mygroup\n帮助:cb_help"},
      ]},
     {"type": "action.edit_message", "name": "编辑消息", "group": "action", "icon": "bi-pencil-square", "color": "#38bdf8",
      "desc": "修改已发送消息的文字或内联按钮，留空消息 ID 表示编辑当前消息",
@@ -814,6 +831,13 @@ NODE_CATALOG = [
      "fields": [
          {"key": "chat_id", "label": "群 / 频道 ID", "type": "text", "placeholder": "留空 = 当前聊天"},
          {"key": "user_id", "label": "查询成员 ID", "type": "text", "placeholder": "可选，填写后查询该成员身份"},
+         {"key": "template", "label": "消息模板", "type": "textarea", "rows": 4,
+          "placeholder": "留空 = 默认 6 行版式；占位符：{{chat_id}} {{title}} {{type}} {{member_count}} {{description}} {{invite_link}} {{pinned}} {{permissions}}；查询成员时可加 {{user_id}} {{user_status}}；也支持 {{vars.xxx}}",
+          "value": ""},
+         {"key": "parse_mode", "label": "消息格式", "type": "select",
+          "options": ["", "HTML", "Markdown", "MarkdownV2"], "value": ""},
+         {"key": "keyboard", "label": "内联按钮（可选）", "type": "textarea", "rows": 2,
+          "placeholder": "每行一组（同组并排），例：查看:cb_view、官网:https://example.com；支持 {{变量}}"},
          {"key": "save_as", "label": "存入变量名", "type": "text", "value": "chat_info"},
      ]},
     {"type": "action.group_settings", "name": "群设置", "group": "action", "icon": "bi-gear-wide-connected", "color": "#f59e0b",
@@ -830,6 +854,13 @@ NODE_CATALOG = [
           "placeholder": "设置管理员头衔时填写该管理员的用户 ID"},
          {"key": "admin_ids", "label": "允许操作的管理员 ID", "type": "text",
           "placeholder": "可选，逗号分隔；填写后仅这些 ID 可执行本节点"},
+         {"key": "admins_template", "label": "管理员列表模板", "type": "textarea", "rows": 4,
+          "placeholder": "操作=管理员列表时生效；留空 = 默认版式。占位符：{{count}} 人数、{{list}} 每行「• 名称（身份）」、{{names}} 顿号分隔名单、{{chat_id}}；也支持 {{vars.xxx}}",
+          "value": ""},
+         {"key": "parse_mode", "label": "消息格式", "type": "select",
+          "options": ["", "HTML", "Markdown", "MarkdownV2"], "value": ""},
+         {"key": "keyboard", "label": "内联按钮（可选）", "type": "textarea", "rows": 2,
+          "placeholder": "每行一组（同组并排），例：查看:cb_view、官网:https://example.com；支持 {{变量}}"},
          {"key": "save_as", "label": "结果存入变量名", "type": "text", "value": "group_settings",
           "placeholder": "邀请链接 / 管理员列表等结果存入 {{vars.名称}}"},
      ]},
@@ -845,6 +876,13 @@ NODE_CATALOG = [
          {"key": "reply", "label": "直接回复列表", "type": "select", "options": ["是", "否"], "value": "是"},
          {"key": "admin_ids", "label": "允许操作的管理员 ID", "type": "text",
           "placeholder": "可选，逗号分隔；填写后仅这些 ID 可执行本节点"},
+         {"key": "template", "label": "消息模板", "type": "textarea", "rows": 4,
+          "placeholder": "留空 = 默认版式。占位符：{{total}} 总人数、{{roles}} 身份统计、{{list}} 每行一条名单、{{chat_id}}；也支持 {{vars.xxx}}",
+          "value": ""},
+         {"key": "parse_mode", "label": "消息格式", "type": "select",
+          "options": ["", "HTML", "Markdown", "MarkdownV2"], "value": ""},
+         {"key": "keyboard", "label": "内联按钮（可选）", "type": "textarea", "rows": 2,
+          "placeholder": "每行一组（同组并排），例：查看:cb_view、官网:https://example.com；支持 {{变量}}"},
          {"key": "save_as", "label": "结果存入变量名", "type": "text", "value": "group_members",
           "placeholder": "列表文本存入 {{vars.名称}}"},
      ]},
@@ -874,6 +912,13 @@ NODE_CATALOG = [
          {"key": "keyword", "label": "关键词", "type": "text", "placeholder": "留空 = 全部消息"},
          {"key": "direction", "label": "方向", "type": "select", "options": ["全部", "收到", "发出"], "value": "全部"},
          {"key": "limit", "label": "条数", "type": "number", "value": "10"},
+         {"key": "template", "label": "消息模板", "type": "textarea", "rows": 3,
+          "placeholder": "留空 = 默认版式。占位符：{{count}} 命中条数、{{list}} 每行一条记录；也支持 {{vars.xxx}}",
+          "value": ""},
+         {"key": "parse_mode", "label": "消息格式", "type": "select",
+          "options": ["", "HTML", "Markdown", "MarkdownV2"], "value": ""},
+         {"key": "keyboard", "label": "内联按钮（可选）", "type": "textarea", "rows": 2,
+          "placeholder": "每行一组（同组并排），例：查看:cb_view、官网:https://example.com；支持 {{变量}}"},
          {"key": "save_as", "label": "存入变量名", "type": "text", "value": "messages"},
      ]},
     {"type": "action.query_logs", "name": "日志查询", "group": "action", "icon": "bi-journal-text", "color": "#94a3b8",
@@ -881,6 +926,13 @@ NODE_CATALOG = [
      "fields": [
          {"key": "keyword", "label": "关键词", "type": "text", "placeholder": "留空 = 全部日志"},
          {"key": "limit", "label": "条数", "type": "number", "value": "10"},
+         {"key": "template", "label": "消息模板", "type": "textarea", "rows": 3,
+          "placeholder": "留空 = 默认版式。占位符：{{count}} 命中条数、{{list}} 每行一条日志；也支持 {{vars.xxx}}",
+          "value": ""},
+         {"key": "parse_mode", "label": "消息格式", "type": "select",
+          "options": ["", "HTML", "Markdown", "MarkdownV2"], "value": ""},
+         {"key": "keyboard", "label": "内联按钮（可选）", "type": "textarea", "rows": 2,
+          "placeholder": "每行一组（同组并排），例：查看:cb_view、官网:https://example.com；支持 {{变量}}"},
          {"key": "save_as", "label": "存入变量名", "type": "text", "value": "logs"},
      ]},
     {"type": "action.db_query", "name": "数据库查询", "group": "action", "icon": "bi-database", "color": "#22d3ee",
@@ -1008,6 +1060,13 @@ NODE_CATALOG = [
          {"key": "member_limit", "label": "人数上限（0=不限）", "type": "number", "value": "0"},
          {"key": "creates_join_request", "label": "需管理员审批", "type": "select",
           "options": ["否", "是"], "value": "否"},
+         {"key": "template", "label": "消息模板", "type": "textarea", "rows": 3,
+          "placeholder": "留空 = 默认版式；占位符：{{link}} 链接、{{action}} 操作、{{name}} 链接名称、{{chat_id}}；也支持 {{vars.xxx}}",
+          "value": ""},
+         {"key": "parse_mode", "label": "消息格式", "type": "select",
+          "options": ["", "HTML", "Markdown", "MarkdownV2"], "value": ""},
+         {"key": "keyboard", "label": "内联按钮（可选）", "type": "textarea", "rows": 2,
+          "placeholder": "每行一组（同组并排），例：查看:cb_view、官网:https://example.com；支持 {{变量}}"},
          {"key": "admin_ids", "label": "允许操作的管理员 ID", "type": "text", "placeholder": "可选，逗号分隔"},
          {"key": "save_as", "label": "链接存入变量名", "type": "text", "value": "invite_link"},
      ]},
@@ -1062,11 +1121,25 @@ NODE_CATALOG = [
      "fields": [
          {"key": "dir_path", "label": "目录路径", "type": "text", "placeholder": "如 /media/文件卷/电影"},
          {"key": "recursive", "label": "包含子目录", "type": "select", "options": ["是", "否"], "value": "是"},
+         {"key": "template", "label": "消息模板", "type": "textarea", "rows": 3,
+          "placeholder": "留空 = 默认版式。占位符：{{dir}} 目录、{{total}} 文件总数、{{size}} 总大小(MB)、{{photo}}/{{video}}/{{audio}}/{{other}} 各类数量；也支持 {{vars.xxx}}",
+          "value": ""},
+         {"key": "parse_mode", "label": "消息格式", "type": "select",
+          "options": ["", "HTML", "Markdown", "MarkdownV2"], "value": ""},
+         {"key": "keyboard", "label": "内联按钮（可选）", "type": "textarea", "rows": 2,
+          "placeholder": "每行一组（同组并排），例：查看:cb_view、官网:https://example.com；支持 {{变量}}"},
          {"key": "save_as", "label": "结果存入变量名", "type": "text", "value": "media_stats"},
      ]},
     {"type": "action.data_stats", "name": "数据统计", "group": "action", "icon": "bi-pie-chart", "color": "#22d3ee",
      "desc": "统计本 Bot 的用户数、消息数、保存记录数与日志数并回复 / 存入变量",
      "fields": [
+         {"key": "template", "label": "消息模板", "type": "textarea", "rows": 3,
+          "placeholder": "留空 = 默认版式。占位符：{{users}} 用户数、{{messages}} 消息数、{{saved}} 保存记录数、{{logs}} 日志数；也支持 {{vars.xxx}}",
+          "value": ""},
+         {"key": "parse_mode", "label": "消息格式", "type": "select",
+          "options": ["", "HTML", "Markdown", "MarkdownV2"], "value": ""},
+         {"key": "keyboard", "label": "内联按钮（可选）", "type": "textarea", "rows": 2,
+          "placeholder": "每行一组（同组并排），例：查看:cb_view、官网:https://example.com；支持 {{变量}}"},
          {"key": "save_as", "label": "结果存入变量名", "type": "text", "value": "data_stats"},
      ]},
     {"type": "action.translate", "name": "智能翻译", "group": "action", "icon": "bi-translate", "color": "#f472b6",
@@ -1081,6 +1154,24 @@ NODE_CATALOG = [
          {"key": "model", "label": "模型", "type": "text", "placeholder": "gpt-4o-mini"},
          {"key": "send", "label": "翻译结果直接发送", "type": "select", "options": ["否", "是"], "value": "否"},
          {"key": "save_as", "label": "结果存入变量名", "type": "text", "value": "translate"},
+     ]},
+    {"type": "action.code", "name": "万能代码卡片", "group": "action", "cat": "code",
+     "icon": "bi-code-slash", "color": "#a78bfa",
+     "desc": "用 Python 代码实现任意逻辑、数据处理与第三方库调用；可读写变量、调 Telegram API、发消息（仅受信任的管理员编写，带超时保护）",
+     "fields": [
+         {"key": "code", "label": "Python 代码", "type": "textarea", "rows": 10,
+          "value": "# 可用：vars（自定义变量）、ctx（text / first_name / chat_id…）、event、bot、result、log()、reply()、tg()\n"
+                   "name = ctx.get('first_name') or '访客'\n"
+                   "result = '你好，' + name + '！'\n"
+                   "log('已处理用户：' + name)\n",
+          "placeholder": "设置 result 作为输出；可直接 import 第三方库，print / log() 写入日志"},
+         {"key": "timeout", "label": "超时秒数（1-30）", "type": "number", "value": "5"},
+         {"key": "save_as", "label": "输出存入变量名", "type": "text", "value": "code_result"},
+         {"key": "send", "label": "把输出作为消息发送", "type": "select", "options": ["否", "是"], "value": "否"},
+         {"key": "parse_mode", "label": "消息格式", "type": "select",
+          "options": ["", "HTML", "Markdown", "MarkdownV2"], "value": ""},
+         {"key": "keyboard", "label": "内联按钮（可选）", "type": "textarea", "rows": 2,
+          "placeholder": "send=是 时生效，每行一组：查看:cb_view、官网:https://example.com；支持 {{变量}}"},
      ]},
 ]
 
@@ -2567,7 +2658,7 @@ def _lottery_handle_event(bot: Dict[str, Any], event: Dict[str, Any],
         return {"ok": True, "matched": True, "steps": steps,
                 "replies": [n["text"] for n in nts],
                 "cards": [{"text": n["text"], "kind": n["kind"], "markup": {},
-                           "lottery": n["lottery"]} for n in nts],
+                           "lottery": n["lottery"], "node_id": nid} for n in nts],
                 "menus": [], "message": "",
                 "toast": (tip or toast)[:190], "toast_alert": bool(alert or toast_alert)}
 
@@ -3757,6 +3848,21 @@ def fetch_bot_avatar(bot: Dict[str, Any]) -> Optional[tuple]:
 # 数据库 CRUD
 # ---------------------------------------------------------------------------
 
+def bot_self_id(bot: Any) -> str:
+    """机器人自身的 Telegram 数字 ID（Token 格式为 <bot_user_id>:<密钥>）。"""
+    if not isinstance(bot, dict):
+        return ""
+    sid = str(bot.get("self_user_id") or "").strip()
+    if sid.isdigit():
+        return sid
+    try:
+        raw = secret.decrypt(str(bot.get("token") or "").strip())
+        prefix = raw.split(":", 1)[0].strip()
+        return prefix if prefix.isdigit() else ""
+    except Exception:
+        return ""
+
+
 def _row_to_dict(row, include_token: bool = False) -> Dict[str, Any]:
     d = dict(row)
     graph = _clean_graph(d.get("graph"))
@@ -3766,8 +3872,11 @@ def _row_to_dict(row, include_token: bool = False) -> Dict[str, Any]:
     graph = canvases[0]["graph"]
     d["graph"] = graph
     raw_token = d.get("token") or ""
-    d["token"] = raw_token if include_token else secret.mask(secret.decrypt(raw_token))
+    plain_token = secret.decrypt(raw_token)
+    d["token"] = raw_token if include_token else secret.mask(plain_token)
     d["has_token"] = bool(raw_token)
+    _self_prefix = plain_token.split(":", 1)[0].strip()
+    d["self_user_id"] = _self_prefix if _self_prefix.isdigit() else ""
     d["enabled"] = bool(d.get("enabled"))
     for key in ("msg_count", "fail_count", "enabled_at", "update_offset", "created_at", "updated_at", "last_run_at"):
         try:
@@ -4022,7 +4131,9 @@ def add_log(bot_id: str, direction: str, text: str = "", chat_id: str = "", deta
             file_name: str = "", media_group_id: str = "", message_id: str = "",
             media_url: str = "", chat_type: str = "", chat_title: str = "",
             user_id: str = "", user_name: str = "", username: str = "",
-            forward_from: str = "") -> None:
+            forward_from: str = "", buttons: str = "", callback_data: str = "") -> str:
+    """写一条消息 / 运行日志，成功返回新记录 ID（失败返回空串）。"""
+    new_id = uuid.uuid4().hex[:12]
     try:
         _ensure_bot_data(bot_id)
         with _bot_tx(bot_id) as conn:
@@ -4030,9 +4141,9 @@ def add_log(bot_id: str, direction: str, text: str = "", chat_id: str = "", deta
                 """INSERT INTO tgbot_logs (id, bot_id, bot_name, direction, chat_id, text, detail,
                    media_type, file_id, thumb_file_id, file_name, media_group_id, message_id,
                    media_url, chat_type, chat_title, user_id, user_name, username,
-                   forward_from, created_at)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (uuid.uuid4().hex[:12], bot_id, "", str(direction)[:20], str(chat_id)[:80],
+                   forward_from, buttons, callback_data, created_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (new_id, bot_id, "", str(direction)[:20], str(chat_id)[:80],
                  str(text)[:MAX_TEXT], str(detail)[:2000],
                  str(media_type or "")[:30], str(file_id or "")[:2000],
                  str(thumb_file_id or "")[:2000], str(file_name or "")[:160],
@@ -4040,6 +4151,7 @@ def add_log(bot_id: str, direction: str, text: str = "", chat_id: str = "", deta
                  str(media_url or "")[:8000], str(chat_type or "")[:20],
                  str(chat_title or "")[:200], str(user_id or "")[:80], str(user_name or "")[:120],
                  str(username or "")[:80], str(forward_from or "")[:160],
+                 str(buttons or "")[:8000], str(callback_data or "")[:200],
                  time.time()))
             # MySQL 不支持 DELETE ... WHERE id NOT IN (SELECT ... LIMIT ...)，
             # 先查再删在 SQLite / MySQL 下均兼容
@@ -4048,8 +4160,10 @@ def add_log(bot_id: str, direction: str, text: str = "", chat_id: str = "", deta
                 (bot_id, 1000, LOG_KEEP)).fetchall()
             for r in old:
                 conn.execute("DELETE FROM tgbot_logs WHERE id=?", (r[0],))
+        return new_id
     except Exception as e:
         _log.warning("TG Bot 写日志失败：%s", e)
+        return ""
 
 
 def record_bot_user(bot_id: str, event: Dict[str, Any], action: str = "", text: str = "") -> None:
@@ -4938,7 +5052,8 @@ def list_bot_chats(bot_id: str, only_member: bool = True, limit: int = 100) -> L
         conn = _bot_conn(bot_id)
         try:
             sql = ("SELECT chat_id, title, username, chat_type, status, is_member, added_by, "
-                   "added_by_name, added_at, updated_at FROM tgbot_bot_chats WHERE bot_id=?")
+                   "added_by_name, added_at, updated_at FROM tgbot_bot_chats "
+                   "WHERE bot_id=? AND chat_type IN ('group','supergroup','channel')")
             args: List[Any] = [bot_id]
             if only_member:
                 sql += " AND is_member=1"
@@ -4966,13 +5081,15 @@ def bot_chat_allowed(bot_id: str, target: Any) -> Optional[Dict[str, Any]]:
                 row = conn.execute(
                     "SELECT chat_id, title, username, chat_type, status, is_member, added_by, "
                     "added_by_name, added_at, updated_at FROM tgbot_bot_chats "
-                    "WHERE bot_id=? AND is_member=1 AND lower(username)=lower(?) LIMIT 1",
+                    "WHERE bot_id=? AND is_member=1 AND chat_type IN ('group','supergroup','channel') "
+                    "AND lower(username)=lower(?) LIMIT 1",
                     (bot_id, t[1:])).fetchone()
             else:
                 row = conn.execute(
                     "SELECT chat_id, title, username, chat_type, status, is_member, added_by, "
                     "added_by_name, added_at, updated_at FROM tgbot_bot_chats "
-                    "WHERE bot_id=? AND is_member=1 AND chat_id=? LIMIT 1",
+                    "WHERE bot_id=? AND is_member=1 AND chat_type IN ('group','supergroup','channel') "
+                    "AND chat_id=? LIMIT 1",
                     (bot_id, t)).fetchone()
         finally:
             conn.close()
@@ -5012,13 +5129,17 @@ def sync_bot_chat_from_event(bot_id: str, ev: Dict[str, Any]) -> None:
         new_st = str(ev.get("new_status") or
                      ((cm.get("new_chat_member") or {}).get("status") if isinstance(cm, dict) else "") or "")
         change = str(ev.get("change") or "")
+        ct = str(chat.get("type") or ev.get("chat_type") or "")
+        # 私聊也会推 my_chat_member（/start、解除屏蔽等），只登记群 / 超级群 / 频道
+        if ct not in ("group", "supergroup", "channel"):
+            return
         if change in ("leave", "kicked") or new_st in ("left", "kicked"):
             mark_bot_chat_left(bot_id, cid, "kicked" if change == "kicked" or new_st == "kicked" else "left")
             return
         record_bot_chat(
             bot_id, cid, title=str(chat.get("title") or ""),
             username=str(chat.get("username") or ""),
-            chat_type=str(chat.get("type") or ev.get("chat_type") or ""),
+            chat_type=ct,
             status=new_st or "member", is_member=True,
             added_by=str(ev.get("operator_id") or ""),
             added_by_name=str(ev.get("operator_name") or ""))
@@ -5093,8 +5214,9 @@ def _chat_perm_state(perm: Any) -> str:
     return "未开启全员禁言（允许正常发言）"
 
 
-def _chat_info_text(chat: str, info: Any, cnt: Any = None) -> str:
-    """把 getChat 结果整理成群资料文本（名称 / 类型 / 成员数 / 简介 / 邀请链接 / 置顶 / 默认权限）。"""
+def _chat_info_vals(chat: str, info: Any, cnt: Any = None) -> Dict[str, str]:
+    """把 getChat 结果整理成模板占位符字典（chat_id / title / type / member_count /
+    description / invite_link / pinned / permissions），供默认版式与自定义消息模板共用。"""
     c = info if isinstance(info, dict) else {}
     type_lbl = {"group": "群组", "supergroup": "超级群", "channel": "频道",
                 "private": "私聊"}.get(str(c.get("type") or ""), str(c.get("type") or "会话"))
@@ -5114,15 +5236,89 @@ def _chat_info_text(chat: str, info: Any, cnt: Any = None) -> str:
                 ptext = "[投票]"
         pinned = "#%s%s" % (str(pm.get("message_id") or ""),
                             (" " + ptext[:120]) if ptext else "")
+    return {
+        "chat_id": chat,
+        "title": title,
+        "type": type_lbl,
+        "member_count": str(cnt) if cnt is not None and cnt != "" else "未知",
+        "description": str(c.get("description") or "") or "（无）",
+        "invite_link": str(c.get("invite_link") or "") or "（无）",
+        "pinned": pinned,
+        "permissions": _chat_perm_state(c.get("permissions")),
+    }
+
+
+def _chat_info_text(chat: str, info: Any, cnt: Any = None) -> str:
+    """把 getChat 结果整理成群资料文本（名称 / 类型 / 成员数 / 简介 / 邀请链接 / 置顶 / 默认权限）。"""
+    v = _chat_info_vals(chat, info, cnt)
     lines = [
-        "群 / 频道 %s：%s（%s）" % (chat, title, type_lbl),
-        "成员数：%s" % (cnt if cnt is not None and cnt != "" else "未知"),
-        "简介：" + (str(c.get("description") or "") or "（无）"),
-        "邀请链接：" + (str(c.get("invite_link") or "") or "（无）"),
-        "置顶消息：" + (pinned if pinned != "（无）" else "（无）"),
-        "默认发言权限：" + _chat_perm_state(c.get("permissions")),
+        "群 / 频道 %s：%s（%s）" % (v["chat_id"], v["title"], v["type"]),
+        "成员数：%s" % v["member_count"],
+        "简介：" + v["description"],
+        "邀请链接：" + v["invite_link"],
+        "置顶消息：" + v["pinned"],
+        "默认发言权限：" + v["permissions"],
     ]
     return "\n".join(lines)[:MAX_TEXT]
+
+
+def _norm_parse_mode(v: Any) -> str:
+    """归一化消息解析模式参数：仅接受 HTML / Markdown / MarkdownV2，其余视为纯文本。"""
+    m = str(v or "").strip()
+    return m if m in ("HTML", "Markdown", "MarkdownV2") else ""
+
+
+# 四格式编辑模块的格式 → 内容键后缀（<base>、<base>_html、<base>_md、<base>_md2）
+_TPL_MODE_SUFS = {"HTML": "_html", "Markdown": "_md", "MarkdownV2": "_md2"}
+
+
+def _tpl_by_mode(p: Dict[str, Any], base: str) -> Tuple[str, str]:
+    """按 parse_mode 读取模板内容：优先 <base><后缀> 键，回退 <base> 键（兼容旧数据）。
+
+    返回 (模板文本, 解析模式)。与 action.reply 的 text/text_html/text_md/text_md2 机制一致。"""
+    pm = _norm_parse_mode(p.get("parse_mode"))
+    key = base + _TPL_MODE_SUFS.get(pm, "")
+    return str(p.get(key) or p.get(base) or ""), pm
+
+
+def _run_custom_code(code: str, env: Dict[str, Any], timeout: Any = 5) -> None:
+    """在守护线程中执行管理员自定义 Python 代码，超时立即返回，避免卡死节点流。
+
+    变量与辅助函数通过 env 注入；设置 result / output 即输出，print / log() 写入 _logs。
+    注意：Python 无法强杀线程，超时后该守护线程会自行结束，故限制超时上限为 30 秒。
+    """
+    import queue
+    import threading as _threading
+
+    try:
+        tmo = max(1.0, min(float(timeout or 5), 30.0))
+    except (TypeError, ValueError):
+        tmo = 5.0
+    done = queue.Queue(maxsize=1)
+
+    def _exec() -> None:
+        try:
+            exec(compile(code, "<万能代码卡片>", "exec"), env, env)
+            done.put(None)
+        except BaseException as e:
+            done.put(e)
+
+    t = _threading.Thread(target=_exec, daemon=True, name="tgbot-code")
+    t.start()
+    try:
+        err = done.get(timeout=tmo)
+    except queue.Empty:
+        raise TimeoutError("代码执行超时（>%gs），请检查死循环或慢速请求" % tmo)
+    if err is not None:
+        raise err
+
+
+def _chat_info_apply_tpl(tpl: str, vals: Dict[str, str]) -> str:
+    """按自定义消息模板渲染群信息：{{key}} 占位符替换，未识别的占位符原样保留。"""
+    out = str(tpl or "")
+    for k, v in (vals or {}).items():
+        out = out.replace("{{" + k + "}}", str(v if v is not None else ""))
+    return out[:MAX_TEXT]
 
 
 def _chat_sync_text(chat: str, info: Dict[str, Any]) -> str:
@@ -7017,6 +7213,10 @@ def _user_manage_run(node: Dict[str, Any], bot: Dict[str, Any], event: Dict[str,
     p = node.get("params") or {}
     nid = node["id"]
     prefix = "uman:" + nid + ":"
+    pm_um = _norm_parse_mode(p.get("parse_mode"))
+    # 附加按钮：追加在四个视图自动生成的功能按钮下方（不影响面板自身回调逻辑）
+    kb_um = (_parse_keyboard(render_vars(str(p.get("keyboard") or ""), ctx)
+                             ).get("inline_keyboard") or [])
     bot_id = str(bot.get("id") or "")
     title = render_vars(str(p.get("title") or "👥 用户管理"), ctx)
     try:
@@ -7055,9 +7255,16 @@ def _user_manage_run(node: Dict[str, Any], bot: Dict[str, Any], event: Dict[str,
         blocks = list_bot_blocks(bot_id)
         total = users_info.get("total", 0)
         msgs = sum(int(u.get("msg_count") or 0) for u in users_info.get("users", []))
-        txt = ("📊 " + title + " · 统计\n用户总数：%d　累计消息：%d\n管理员：%d　黑名单：%d" %
-               (total, msgs, len(admins), len(blocks)))
-        if notice:
+        tpl_home, _pm_h = _tpl_by_mode(p, "tpl_home")
+        if tpl_home.strip():
+            txt = render_vars(_chat_info_apply_tpl(tpl_home, {
+                "title": title, "total": str(total), "msgs": str(msgs),
+                "admins": str(len(admins)), "blocks": str(len(blocks)),
+                "notice": notice}), ctx)
+        else:
+            txt = ("📊 " + title + " · 统计\n用户总数：%d　累计消息：%d\n管理员：%d　黑名单：%d" %
+                   (total, msgs, len(admins), len(blocks)))
+        if notice and not tpl_home.strip():
             txt += "\n" + notice
         rows = [_tabs("stats", total, len(admins), len(blocks))]
         foot = [_tg_btn("🔄 刷新", prefix + "home")]
@@ -7065,7 +7272,9 @@ def _user_manage_run(node: Dict[str, Any], bot: Dict[str, Any], event: Dict[str,
             foot.append(_tg_btn("📢 群发通知", prefix + "bcast"))
         rows.append(foot)
         step["detail"] = "用户管理首页：%d 用户 / %d 管理员 / %d 黑名单" % (total, len(admins), len(blocks))
-        add_reply(txt, markup={"inline_keyboard": rows}, send=True)
+        rows.extend(kb_um)
+        add_reply(txt, markup={"inline_keyboard": rows}, send=True,
+                  parse_mode=pm_um if tpl_home.strip() else "")
 
     def _list(page: int) -> None:
         info = list_bot_users(bot_id, limit=1000)
@@ -7076,7 +7285,13 @@ def _user_manage_run(node: Dict[str, Any], bot: Dict[str, Any], event: Dict[str,
         chunk = users[page * per_page:(page + 1) * per_page]
         admins = set(x["user_id"] for x in list_bot_admins(bot_id))
         blocks = set(x["user_id"] for x in list_bot_blocks(bot_id))
-        txt = title + " · 用户列表\n共 %d 人 · 第 %d/%d 页" % (total, page + 1, pages)
+        tpl_list, _pm_l = _tpl_by_mode(p, "tpl_list")
+        if tpl_list.strip():
+            txt = render_vars(_chat_info_apply_tpl(tpl_list, {
+                "title": title, "view": "用户列表", "count": str(total),
+                "page": str(page + 1), "pages": str(pages)}), ctx)
+        else:
+            txt = title + " · 用户列表\n共 %d 人 · 第 %d/%d 页" % (total, page + 1, pages)
         rows = [_tabs("users", total, len(admins), len(blocks))]
         for u in chunk:
             uu = str(u.get("user_id") or "")
@@ -7095,7 +7310,9 @@ def _user_manage_run(node: Dict[str, Any], bot: Dict[str, Any], event: Dict[str,
         nav.append(_tg_btn("🏠 统计", prefix + "home"))
         rows.append(nav)
         step["detail"] = "用户列表第 %d/%d 页（共 %d 人）" % (page + 1, pages, total)
-        add_reply(txt, markup={"inline_keyboard": rows}, send=True)
+        rows.extend(kb_um)
+        add_reply(txt, markup={"inline_keyboard": rows}, send=True,
+                  parse_mode=pm_um if tpl_list.strip() else "")
 
     def _admins() -> None:
         admins = list_bot_admins(bot_id)
@@ -7110,8 +7327,14 @@ def _user_manage_run(node: Dict[str, Any], bot: Dict[str, Any], event: Dict[str,
             rows.append([_tg_btn("👑 超级管理员：" + ", ".join(sorted(super_admins))[:40], prefix + "noop")])
         rows.append([_tg_btn("🏠 统计", prefix + "home")])
         step["detail"] = "管理员列表：%d 人" % len(admins)
-        add_reply(title + " · 管理员（%d 人）" % len(admins),
-                  markup={"inline_keyboard": rows}, send=True)
+        tpl_list, _pm_a = _tpl_by_mode(p, "tpl_list")
+        txt = (render_vars(_chat_info_apply_tpl(tpl_list, {
+            "title": title, "view": "管理员", "count": str(len(admins)),
+            "page": "1", "pages": "1"}), ctx) if tpl_list.strip()
+            else title + " · 管理员（%d 人）" % len(admins))
+        rows.extend(kb_um)
+        add_reply(txt, markup={"inline_keyboard": rows}, send=True,
+                  parse_mode=pm_um if tpl_list.strip() else "")
 
     def _blocks() -> None:
         blocks = list_bot_blocks(bot_id)
@@ -7124,8 +7347,14 @@ def _user_manage_run(node: Dict[str, Any], bot: Dict[str, Any], event: Dict[str,
                          _tg_btn("✅ 解封", prefix + "unban:" + uu)])
         rows.append([_tg_btn("🏠 统计", prefix + "home")])
         step["detail"] = "黑名单：%d 人" % len(blocks)
-        add_reply(title + " · 黑名单（%d 人）" % len(blocks),
-                  markup={"inline_keyboard": rows}, send=True)
+        tpl_list, _pm_b = _tpl_by_mode(p, "tpl_list")
+        txt = (render_vars(_chat_info_apply_tpl(tpl_list, {
+            "title": title, "view": "黑名单", "count": str(len(blocks)),
+            "page": "1", "pages": "1"}), ctx) if tpl_list.strip()
+            else title + " · 黑名单（%d 人）" % len(blocks))
+        rows.extend(kb_um)
+        add_reply(txt, markup={"inline_keyboard": rows}, send=True,
+                  parse_mode=pm_um if tpl_list.strip() else "")
 
     def _info(target: str) -> None:
         info = list_bot_users(bot_id, limit=1000)
@@ -7148,6 +7377,7 @@ def _user_manage_run(node: Dict[str, Any], bot: Dict[str, Any], event: Dict[str,
                          prefix + ("unban:" if target in blocks else "ban:") + target)],
                 [_tg_btn("◀ 返回列表", prefix + "list:0"), _tg_btn("🏠 统计", prefix + "home")]]
         step["detail"] = "用户详情：" + target
+        rows.extend(kb_um)
         add_reply(txt, markup={"inline_keyboard": rows}, send=True)
 
     def _broadcast(text: str) -> None:
@@ -7287,17 +7517,26 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
     menus: List[Dict[str, Any]] = []
     error = ""
 
+    # 推演期间记录当前执行节点：模拟窗口的回复气泡可据此在画布上定位编辑卡片
+    _cur_nid = {"id": ""}
+
     def add_reply(text: str, kind: str = "text", media: Any = None,
                   markup: Optional[Dict[str, Any]] = None, send: bool = False,
                   poll: Optional[Dict[str, Any]] = None,
-                  lottery: Optional[Dict[str, Any]] = None) -> None:
+                  lottery: Optional[Dict[str, Any]] = None,
+                  parse_mode: str = "") -> None:
         """同步记录纯文本 replies（兼容旧调用）与结构化 cards（供模拟聊天窗口渲染）。
         send=True 用于自接管节点的用户可见提示 / 菜单（节点内没有自行调 API 发送），
         真实模式下补发 sendMessage；模拟推演只记录不发送。
+        parse_mode 为 HTML / Markdown / MarkdownV2 时真实发送与模拟卡片都按该格式解析。
         poll=结构化投票数据，lottery=结构化抽奖数据，供模拟窗口渲染可交互卡片。"""
         replies.append(text)
         card: Dict[str, Any] = {"text": text, "kind": kind, "media": media or "",
                                 "markup": markup or {}}
+        if parse_mode:
+            card["parse_mode"] = parse_mode
+        if _cur_nid["id"]:
+            card["node_id"] = _cur_nid["id"]
         if poll:
             card["poll"] = poll
         if lottery:
@@ -7309,6 +7548,8 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
         cards.append(card)
         if send and not dry_run:
             payload: Dict[str, Any] = {"chat_id": ctx["chat_id"] or "", "text": text or " "}
+            if parse_mode:
+                payload["parse_mode"] = parse_mode
             if markup:
                 payload["reply_markup"] = markup
             res = call_api(token, "sendMessage", payload, api_base, proxy)
@@ -7474,6 +7715,7 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
             ctx["vars"].update(edge_vars)
         ntype = node["type"]
         p = node.get("params") or {}
+        _cur_nid["id"] = nid
         step = {"node": node["label"], "type": ntype, "id": nid, "status": "ok"}
         branch = ""
         try:
@@ -8531,6 +8773,8 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
                 chat = render_vars(p.get("chat_id", ""), ctx).strip() or str(ctx.get("chat_id") or "") or ("测试群" if dry_run else "")
                 uid = render_vars(p.get("user_id", ""), ctx).strip()
                 save_as = str(p.get("save_as") or "chat_info").strip() or "chat_info"
+                tpl, pm = _tpl_by_mode(p, "template")
+                kb_ci = _parse_keyboard(render_vars(p.get("keyboard", ""), ctx))
                 ok_chat, why_chat = _group_target_ok(bot, chat, event, dry_run)
                 if not ok_chat:
                     step["status"] = "blocked"; step["detail"] = "目标群拦截：" + why_chat
@@ -8541,15 +8785,20 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
                 else:
                     chat_v = int(chat) if chat.lstrip("-").isdigit() else chat
                     if dry_run:
+                        _mock = {
+                            "title": "（模拟）", "type": "supergroup",
+                            "description": "（模拟群简介）", "invite_link": "https://t.me/+EXAMPLE",
+                            "pinned_message": {"message_id": 1, "text": "（模拟置顶）"},
+                            "permissions": {"can_send_messages": True,
+                                            "can_send_photos": True, "can_send_videos": True,
+                                            "can_add_web_page_previews": True},
+                        }
                         info = ("群 %s 成员 %s 身份：member（模拟）" % (chat, uid)) if uid else \
-                            _chat_info_text(chat, {
-                                "title": "（模拟）", "type": "supergroup",
-                                "description": "（模拟群简介）", "invite_link": "https://t.me/+EXAMPLE",
-                                "pinned_message": {"message_id": 1, "text": "（模拟置顶）"},
-                                "permissions": {"can_send_messages": True,
-                                                "can_send_photos": True, "can_send_videos": True,
-                                                "can_add_web_page_previews": True},
-                            }, 0)
+                            _chat_info_text(chat, _mock, 0)
+                        if tpl.strip():
+                            info = _chat_info_apply_tpl(tpl, {"chat_id": chat, "user_id": uid,
+                                                              "user_status": "member（模拟）"} if uid else
+                                                         _chat_info_vals(chat, _mock, 0))
                     elif uid:
                         uid_v = int(uid) if uid.lstrip("-").isdigit() else uid
                         r = call_api(token, "getChatMember",
@@ -8558,16 +8807,28 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
                             step["status"] = "err"; step["detail"] = r.get("error", "查询成员身份失败")
                             error = step["detail"]; info = ""
                         else:
-                            info = "群 %s 成员 %s 身份：%s" % (
-                                chat, uid, (r.get("result") or {}).get("status") or "unknown")
+                            _status = str((r.get("result") or {}).get("status") or "unknown")
+                            info = "群 %s 成员 %s 身份：%s" % (chat, uid, _status)
+                            if tpl.strip():
+                                info = _chat_info_apply_tpl(tpl, {"chat_id": chat, "user_id": uid,
+                                                                  "user_status": _status})
                     else:
                         r = call_api(token, "getChat", {"chat_id": chat_v}, api_base, proxy)
                         r2 = call_api(token, "getChatMemberCount", {"chat_id": chat_v}, api_base, proxy)
                         cnt = r2.get("result") if r2.get("ok") else "未知"
                         info = _chat_info_text(chat, (r.get("result") if r.get("ok") else {}), cnt)
+                        if tpl.strip():
+                            info = _chat_info_apply_tpl(tpl, _chat_info_vals(
+                                chat, (r.get("result") if r.get("ok") else {}), cnt))
                     if not step.get("status") == "err" and info:
+                        # 自定义模板时不再强加 ℹ️ 前缀，版式完全由模板决定；
+                        # 模板里可再引用 {{vars.xxx}}，先渲染完再存入变量，保证下游引用一致
+                        if tpl.strip():
+                            info = render_vars(info, ctx)
                         ctx.setdefault("vars", {})[save_as] = info
-                        add_reply("ℹ️ " + info, send=True)
+                        add_reply(info if tpl.strip() else "ℹ️ " + info, send=True,
+                                  markup=kb_ci,
+                                  parse_mode=pm if tpl.strip() else "")
                         step["detail"] = "信息写入 vars." + save_as + "：" + info[:120]
             elif ntype == "action.group_settings":
                 act = str(p.get("action") or "修改群名称").strip()
@@ -8588,6 +8849,8 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
                 else:
                     val = render_vars(p.get("value", ""), ctx).strip()
                     uid = render_vars(p.get("user_id", ""), ctx).strip()
+                    tpl_ls, pm_ls = _tpl_by_mode(p, "admins_template")
+                    kb_ls = _parse_keyboard(render_vars(p.get("keyboard", ""), ctx))
                     chat_v = int(chat) if chat.lstrip("-").isdigit() else chat
                     result_txt = ""
                     method = ""
@@ -8645,11 +8908,20 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
                                 result_txt = "🔗 邀请链接（模拟）：https://t.me/+EXAMPLE_" + str(chat)
                             elif act == "管理员列表":
                                 result_txt = "👑 管理员列表（模拟）：群主、管理员（当前为推演模式）"
+                                if tpl_ls.strip():
+                                    # 模板模式：版式完全由模板决定，不再强加 ⚙ 前缀
+                                    result_txt = render_vars(_chat_info_apply_tpl(tpl_ls, {
+                                        "chat_id": chat, "count": "2",
+                                        "list": "• 测试群主（群主）\n• 测试管理员（管理员）",
+                                        "names": "测试群主、测试管理员"}), ctx)
                             elif act == "查看当前权限":
                                 result_txt = "🔐 当前默认发言权限：未开启全员禁言（允许正常发言）（模拟）"
                             elif act == "同步群设置":
                                 result_txt = "🔄 群设置已同步（模拟）：群 " + str(chat)
-                            add_reply("⚙ " + (result_txt or ("群设置：" + act)), send=True)
+                            add_reply(result_txt if (tpl_ls.strip() and act == "管理员列表")
+                                      else ("⚙ " + (result_txt or ("群设置：" + act))), send=True,
+                                      markup=kb_ls,
+                                      parse_mode=pm_ls if (tpl_ls.strip() and act == "管理员列表") else "")
                             step["detail"] = "群设置：" + act + ((" · " + val[:40]) if val else "")
                         elif act == "同步群设置":
                             try:
@@ -8672,7 +8944,7 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
                                     if bid_s:
                                         _tba._chat_cache_write(bid_s, cid_s, info_s, time.time())
                                     result_txt = _chat_sync_text(cid_s, info_s)
-                                    add_reply(result_txt, send=True)
+                                    add_reply(result_txt, send=True, markup=kb_ls)
                                     step["detail"] = "群设置：同步群设置"
                             except Exception as e:
                                 step["status"] = "err"
@@ -8690,19 +8962,31 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
                                 elif act == "管理员列表":
                                     arr = data if isinstance(data, list) else []
                                     lines = []
+                                    names = []
                                     for ad in arr:
                                         au = ad.get("user") or {}
                                         anm = str(au.get("first_name") or au.get("username") or au.get("id") or "")
                                         role = "群主" if ad.get("status") == "creator" else \
                                             ("管理员" + (" · " + str(ad.get("custom_title")) if ad.get("custom_title") else ""))
                                         lines.append("• " + anm + "（" + role + "）")
+                                        names.append(anm)
                                     result_txt = "👑 管理员列表（%d 人）：\n" % len(arr) + ("\n".join(lines) if lines else "暂无")
+                                    if tpl_ls.strip():
+                                        result_txt = _chat_info_apply_tpl(tpl_ls, {
+                                            "chat_id": chat, "count": str(len(arr)),
+                                            "list": "\n".join(lines) if lines else "暂无",
+                                            "names": "、".join(names) if names else "暂无"})
                                 elif act == "查看当前权限":
                                     cdata = data if isinstance(data, dict) else {}
                                     result_txt = "🔐 当前默认发言权限：" + _chat_perm_state(cdata.get("permissions"))
                                     if cdata.get("title"):
                                         result_txt += "\n群名称：" + str(cdata.get("title") or "")
-                                add_reply(result_txt or ("⚙ " + act + "已完成"), send=True)
+                                if tpl_ls.strip() and act == "管理员列表":
+                                    # 模板模式：先渲染 {{vars.xxx}} 再回复 / 存变量，保证下游引用一致
+                                    result_txt = render_vars(result_txt, ctx)
+                                add_reply(result_txt or ("⚙ " + act + "已完成"), send=True,
+                                          markup=kb_ls,
+                                          parse_mode=pm_ls if (tpl_ls.strip() and act == "管理员列表") else "")
                                 step["detail"] = "群设置：" + act
                         if not step.get("status") == "err" and result_txt:
                             ctx.setdefault("vars", {})[save_as] = result_txt
@@ -8729,6 +9013,8 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
                         lim_mem = max(1, min(int(float(p.get("limit") or 50)), 200))
                     except (TypeError, ValueError):
                         lim_mem = 50
+                    tpl_gm, pm_gm = _tpl_by_mode(p, "template")
+                    kb_gm = _parse_keyboard(render_vars(p.get("keyboard", ""), ctx))
                     role_map = {"群主": "owner", "管理员": "admin", "机器人": "bot", "普通用户": "member"}
                     role_key = role_map.get(role_lbl, "")
                     labels = {"owner": "群主", "admin": "管理员", "bot": "机器人", "member": "普通用户"}
@@ -8737,16 +9023,23 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
                                    "• 群主 [群主] · ID 1 · 发言 1 条\n"
                                    "• 管理员 [管理员] · ID 2 · 发言 2 条\n"
                                    "• 普通用户 [普通用户] · ID 3 · 发言 1 条")
+                        if tpl_gm.strip():
+                            summary = render_vars(_chat_info_apply_tpl(tpl_gm, {
+                                "chat_id": chat, "total": "3",
+                                "roles": "群主 1 / 管理员 1 / 机器人 0 / 普通用户 1",
+                                "list": "• 群主 [群主] · ID 1 · 发言 1 条\n"
+                                        "• 管理员 [管理员] · ID 2 · 发言 2 条\n"
+                                        "• 普通用户 [普通用户] · ID 3 · 发言 1 条"}), ctx)
                         step["detail"] = "群成员列表（模拟）：" + (role_lbl or "全部")
                     else:
                         bid = str(bot.get("id") or "")
                         res_mem = group_members_query(bid, chat, q_mem, role_key, lim_mem, 0)
                         rc = res_mem.get("role_counts") or {}
-                        lines = ["👥 群成员列表：共 %d 位（群主 %d / 管理员 %d / 机器人 %d / 普通用户 %d）" % (
-                            int(res_mem.get("total") or 0), int(rc.get("owner") or 0),
-                            int(rc.get("admin") or 0), int(rc.get("bot") or 0),
-                            int(rc.get("member") or 0))]
+                        roles_mem = "群主 %d / 管理员 %d / 机器人 %d / 普通用户 %d" % (
+                            int(rc.get("owner") or 0), int(rc.get("admin") or 0),
+                            int(rc.get("bot") or 0), int(rc.get("member") or 0))
                         items_mem = res_mem.get("items") or []
+                        lines = []
                         for x in items_mem:
                             nm = str(x.get("first_name") or "") or (
                                 ("@" + str(x.get("username") or "")) if x.get("username")
@@ -8762,15 +9055,25 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
                             lines.append("（没有符合条件的已知成员）")
                         if res_mem.get("admins_known") is False:
                             lines.append("⚠ 暂时无法读取群管理员表，群主与管理员可能显示为普通用户")
-                        summary = "\n".join(lines)[:3600]
+                        summary = ("👥 群成员列表：共 %d 位（%s）\n" % (
+                            int(res_mem.get("total") or 0), roles_mem)) + "\n".join(lines)
+                        if tpl_gm.strip():
+                            summary = render_vars(_chat_info_apply_tpl(tpl_gm, {
+                                "chat_id": chat, "total": str(int(res_mem.get("total") or 0)),
+                                "roles": roles_mem, "list": "\n".join(lines)}), ctx)
+                        summary = summary[:3600]
                         step["detail"] = "群成员列表：共 %d 位" % int(res_mem.get("total") or 0)
                     if save_as:
                         ctx.setdefault("vars", {})[save_as] = summary
                     if do_reply:
-                        add_reply(summary, send=True)
+                        add_reply(summary, send=True,
+                                  markup=kb_gm,
+                                  parse_mode=pm_gm if tpl_gm.strip() else "")
             elif ntype == "action.query_messages":
                 bid = str(bot.get("id") or "")
                 kw = render_vars(p.get("keyword", ""), ctx).strip()
+                tpl_qm, pm_qm = _tpl_by_mode(p, "template")
+                kb_qm = _parse_keyboard(render_vars(p.get("keyboard", ""), ctx))
                 direction = {"收到": "in", "发出": "out"}.get(
                     str(p.get("direction") or "全部").strip(), "")
                 try:
@@ -8788,14 +9091,23 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
                     lines.append("%s %s [%s] %s" % (
                         mark, tm, r.get("chat_id") or "-", (r.get("text") or "")[:120]))
                 summary = ("共 %d 条匹配消息\n" % len(rows) + "\n".join(lines)) if rows else "没有匹配的消息记录"
+                if tpl_qm.strip():
+                    summary = render_vars(_chat_info_apply_tpl(tpl_qm, {
+                        "count": str(len(rows)),
+                        "list": "\n".join(lines) if lines else "（没有匹配的消息记录）"}), ctx)
                 save_as = str(p.get("save_as") or "").strip()
                 if save_as:
                     ctx.setdefault("vars", {})[save_as] = summary
-                add_reply("🔎 " + summary[:3600])
+                # 模板模式无前缀；无论模板与否均需发送（send=True），否则真实模式用户收不到结果
+                add_reply((summary if tpl_qm.strip() else "🔎 " + summary)[:3600], send=True,
+                          markup=kb_qm,
+                          parse_mode=pm_qm if tpl_qm.strip() else "")
                 step["detail"] = "消息查询：命中 %d 条" % len(rows)
             elif ntype == "action.query_logs":
                 bid = str(bot.get("id") or "")
                 kw = render_vars(p.get("keyword", ""), ctx).strip().lower()
+                tpl_ql, pm_ql = _tpl_by_mode(p, "template")
+                kb_ql = _parse_keyboard(render_vars(p.get("keyboard", ""), ctx))
                 try:
                     limit = max(1, min(int(float(p.get("limit") or 10)), 50))
                 except (ValueError, TypeError):
@@ -8815,10 +9127,17 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
                     lines.append("%s [%s] %s" % (tm, l.get("direction") or "-",
                                                  (l.get("text") or l.get("detail") or "")[:120]))
                 summary = ("共 %d 条匹配日志\n" % len(logs) + "\n".join(lines)) if logs else "没有匹配的运行日志"
+                if tpl_ql.strip():
+                    summary = render_vars(_chat_info_apply_tpl(tpl_ql, {
+                        "count": str(len(logs)),
+                        "list": "\n".join(lines) if lines else "（没有匹配的运行日志）"}), ctx)
                 save_as = str(p.get("save_as") or "").strip()
                 if save_as:
                     ctx.setdefault("vars", {})[save_as] = summary
-                add_reply("📋 " + summary[:3600])
+                # 模板模式无前缀；无论模板与否均需发送（send=True），否则真实模式用户收不到结果
+                add_reply((summary if tpl_ql.strip() else "📋 " + summary)[:3600], send=True,
+                          markup=kb_ql,
+                          parse_mode=pm_ql if tpl_ql.strip() else "")
                 step["detail"] = "日志查询：命中 %d 条" % len(logs)
             elif ntype == "action.db_query":
                 bid = str(bot.get("id") or "")
@@ -9298,6 +9617,8 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
                 chat = render_vars(p.get("chat_id", ""), ctx).strip() or str(ctx.get("chat_id") or "") or ("测试群" if dry_run else "")
                 admins = _group_effective_admins(bot, chat, p, ctx)
                 save_as = str(p.get("save_as") or "invite_link").strip() or "invite_link"
+                tpl_iv, pm_iv = _tpl_by_mode(p, "template")
+                kb_iv = _parse_keyboard(render_vars(p.get("keyboard", ""), ctx))
                 link = render_vars(p.get("link", ""), ctx).strip()
                 name = render_vars(p.get("name", ""), ctx).strip()
                 if name in ("-", "无", "不命名"):
@@ -9362,7 +9683,14 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
                         else:
                             ctx.setdefault("vars", {})[save_as] = ""
                             step["detail"] = "撤销邀请链接（模拟）：" + link
-                        add_reply("🔗 " + step["detail"], send=True)
+                        if tpl_iv.strip():
+                            # 模板模式：版式完全由模板决定，不再强加 🔗 前缀
+                            add_reply(render_vars(_chat_info_apply_tpl(tpl_iv, {
+                                "action": act, "chat_id": chat, "name": name,
+                                "link": str((ctx.get("vars") or {}).get(save_as) or link)}), ctx), send=True,
+                                markup=kb_iv, parse_mode=pm_iv)
+                        else:
+                            add_reply("🔗 " + step["detail"], send=True, markup=kb_iv)
                     else:
                         res = call_api(token, method, payload, api_base, proxy)
                         if not res.get("ok"):
@@ -9377,7 +9705,14 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
                                 out = str(data.get("invite_link") or "") if isinstance(data, dict) else str(data or "")
                                 ctx.setdefault("vars", {})[save_as] = out
                                 step["detail"] = act + "：" + out[:120]
-                            add_reply("🔗 " + step["detail"], send=True)
+                            if tpl_iv.strip():
+                                # 模板模式：版式完全由模板决定，不再强加 🔗 前缀
+                                add_reply(render_vars(_chat_info_apply_tpl(tpl_iv, {
+                                    "action": act, "chat_id": chat, "name": name,
+                                    "link": str((ctx.get("vars") or {}).get(save_as) or link)}), ctx), send=True,
+                                    markup=kb_iv, parse_mode=pm_iv)
+                            else:
+                                add_reply("🔗 " + step["detail"], send=True, markup=kb_iv)
             elif ntype == "action.leave_chat":
                 chat = render_vars(p.get("chat_id", ""), ctx).strip() or str(ctx.get("chat_id") or "") or ("测试群" if dry_run else "")
                 admins = _group_effective_admins(bot, chat, p, ctx)
@@ -9607,12 +9942,22 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
                         step["status"] = "err"; step["detail"] = "读取目录失败：" + str(ex)[:100]
                         error = step["detail"]
                     if step.get("status") != "err":
+                        tpl_ms, pm_ms = _tpl_by_mode(p, "template")
+                        kb_ms = _parse_keyboard(render_vars(p.get("keyboard", ""), ctx))
                         summary = ("📁 媒体目录统计：%s\n文件总数：%d · 总大小：%.1fMB\n"
                                    "图片 %d · 视频 %d · 音频 %d · 其他 %d" % (
                                        dp, total, total_size / 1048576.0, counts["photo"],
                                        counts["video"], counts["audio"], counts["other"]))
+                        if tpl_ms.strip():
+                            summary = render_vars(_chat_info_apply_tpl(tpl_ms, {
+                                "dir": dp, "total": str(total),
+                                "size": "%.1f" % (total_size / 1048576.0),
+                                "photo": str(counts["photo"]), "video": str(counts["video"]),
+                                "audio": str(counts["audio"]), "other": str(counts["other"])}), ctx)
                         ctx.setdefault("vars", {})[name] = summary
-                        add_reply(summary)
+                        add_reply(summary, send=True,
+                                  markup=kb_ms,
+                                  parse_mode=pm_ms if tpl_ms.strip() else "")
                         step["detail"] = "统计写入 vars.%s：%d 个文件" % (name, total)
             elif ntype == "action.data_stats":
                 bid = str(bot.get("id") or "")
@@ -9638,10 +9983,18 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
                     step["status"] = "err"; step["detail"] = "统计失败：" + str(ex)[:100]
                     error = step["detail"]
                 if step.get("status") != "err":
+                    tpl_ds, pm_ds = _tpl_by_mode(p, "template")
+                    kb_ds = _parse_keyboard(render_vars(p.get("keyboard", ""), ctx))
                     summary = "📊 数据统计\n用户：%d · 消息：%d · 保存记录：%d · 日志：%d" % (
                         counts["users"], counts["messages"], counts["saved"], counts["logs"])
+                    if tpl_ds.strip():
+                        summary = render_vars(_chat_info_apply_tpl(tpl_ds, {
+                            "users": str(counts["users"]), "messages": str(counts["messages"]),
+                            "saved": str(counts["saved"]), "logs": str(counts["logs"])}), ctx)
                     ctx.setdefault("vars", {})[name] = summary
-                    add_reply(summary)
+                    add_reply(summary, send=True,
+                              markup=kb_ds,
+                              parse_mode=pm_ds if tpl_ds.strip() else "")
                     step["detail"] = "统计写入 vars." + name
             elif ntype == "action.translate":
                 src = render_vars(p.get("text", ""), ctx)
@@ -9666,6 +10019,79 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
                             if not res.get("ok"):
                                 step["status"] = "err"; step["detail"] = res.get("error", "翻译结果发送失败")
                                 error = step["detail"]
+            elif ntype == "action.code":
+                code = str(p.get("code") or "")
+                if not code.strip():
+                    step["status"] = "err"; step["detail"] = "请填写 Python 代码"
+                    error = step["detail"]
+                else:
+                    pm_code = _norm_parse_mode(p.get("parse_mode"))
+                    kb_code = _parse_keyboard(render_vars(str(p.get("keyboard") or ""), ctx))
+                    _logs: List[str] = []
+                    _pending: List[Dict[str, Any]] = []
+
+                    def _code_log(*args: Any) -> None:
+                        _logs.append(" ".join(str(a) for a in args))
+
+                    def _code_print(*args: Any, **kw: Any) -> None:
+                        _logs.append(kw.get("sep", " ").join(str(a) for a in args))
+
+                    def _code_reply(text: Any, parse_mode: str = "", markup: Any = None) -> None:
+                        _pending.append({"text": str(text or ""), "parse_mode": str(parse_mode or ""),
+                                         "markup": markup})
+
+                    def _code_tg(method: str, payload: Any = None) -> Dict[str, Any]:
+                        return call_api(token, str(method or ""),
+                                        payload if isinstance(payload, dict) else {}, api_base, proxy)
+
+                    _bid_code = str(bot.get("id") or "")
+                    _env: Dict[str, Any] = {
+                        "__name__": "__tgbot_code__",
+                        "vars": ctx.setdefault("vars", {}), "ctx": ctx, "event": event, "bot": bot,
+                        "result": None, "output": None,
+                        "log": _code_log, "print": _code_print, "reply": _code_reply, "tg": _code_tg,
+                        "_logs": _logs,
+                        "json": json, "re": re, "math": math, "time": time,
+                        "datetime": datetime, "random": random, "hashlib": hashlib,
+                        "urllib": urllib, "os": os, "collections": collections,
+                        "itertools": itertools, "statistics": statistics,
+                        "decimal": decimal, "html": html, "base64": base64,
+                        "bot_chats": lambda: list_bot_chats(_bid_code),
+                        "bot_users": lambda: list_bot_users(_bid_code, 500),
+                        "add_log": lambda text: add_log(_bid_code, "log", str(text)[:500], "", "万能代码卡片"),
+                    }
+                    try:
+                        try:
+                            import requests as _requests
+                            _env["requests"] = _requests
+                        except ImportError:
+                            pass
+                        _run_custom_code(code, _env, p.get("timeout") or 5)
+                        val = _env.get("result")
+                        if val is None:
+                            val = _env.get("output")
+                        out_text = "" if val is None else (
+                            val if isinstance(val, str) else json.dumps(val, ensure_ascii=False))
+                        if not out_text:
+                            out_text = "\n".join(_env.get("_logs") or [])
+                        save_as = str(p.get("save_as") or "code_result").strip()
+                        if save_as:
+                            ctx.setdefault("vars", {})[save_as] = out_text[:MAX_TEXT]
+                        for _msg in _pending:
+                            _mk = _msg["markup"]
+                            add_reply(_msg["text"][:MAX_TEXT], send=True,
+                                      markup=_parse_keyboard(_mk) if isinstance(_mk, str) else (_mk or {}),
+                                      parse_mode=_norm_parse_mode(_msg["parse_mode"]))
+                        if str(p.get("send") or "否") == "是" and out_text:
+                            add_reply(out_text[:MAX_TEXT], send=True,
+                                      markup=kb_code, parse_mode=pm_code)
+                        step["detail"] = "万能代码执行完成" + (("：" + out_text[:120]) if out_text else "")
+                        if _logs:
+                            add_log(_bid_code, "log", "代码日志：" + " | ".join(_logs)[:500], "", "万能代码卡片")
+                    except Exception as e:
+                        step["status"] = "err"
+                        step["detail"] = "代码执行失败：" + _zh_err(e, "请检查代码语法与运行时错误")
+                        error = step["detail"]
             if edge_vars:
                 _ed = "，".join(str(k) + "=" + str(v)[:40] for k, v in edge_vars.items())
                 step["detail"] = (str(step.get("detail") or "") + " · 连线数据 {" + _ed[:200] + "}").lstrip(" ·")
@@ -10293,6 +10719,76 @@ def _reply_log_media(cards: Any, idx: int, reply: Any) -> Dict[str, str]:
     return {}
 
 
+def _card_log_buttons(card: Any) -> str:
+    """从节点流回复卡片里提取键盘按钮（inline_keyboard / keyboard）JSON，供后台聊天窗还原真实按钮。"""
+    if not isinstance(card, dict):
+        return ""
+    mk = card.get("markup")
+    if not isinstance(mk, dict) or not mk:
+        return ""
+    rows = mk.get("inline_keyboard")
+    kind = "inline_keyboard"
+    if not isinstance(rows, list):
+        rows = mk.get("keyboard")
+        kind = "keyboard"
+    if not isinstance(rows, list):
+        return ""
+    clean = []
+    for row in rows:
+        if not isinstance(row, list):
+            continue
+        crow = []
+        for b in row:
+            if not isinstance(b, dict):
+                continue
+            item: Dict[str, Any] = {}
+            for k in ("text", "callback_data", "url", "web_app", "switch_inline_query",
+                      "switch_inline_query_current_chat", "login_url", "pay"):
+                if k in b and b[k] not in (None, ""):
+                    item[k] = b[k]
+            if item:
+                crow.append(item)
+        if crow:
+            clean.append(crow)
+    if not clean:
+        return ""
+    try:
+        return json.dumps({kind: clean}, ensure_ascii=False, separators=(",", ":"))
+    except Exception:
+        return ""
+
+
+def _reply_log_fields(cards: Any, idx: int, reply: Any) -> Dict[str, str]:
+    """按回复序号返回日志需要的附加字段：媒体预览 + 键盘按钮 JSON。"""
+    out = _reply_log_media(cards, idx, reply)
+    if isinstance(cards, list) and 0 <= idx < len(cards):
+        card = cards[idx]
+        if isinstance(card, dict) and str(card.get("text") or "") == str(reply or ""):
+            btns = _card_log_buttons(card)
+            if btns:
+                out["buttons"] = btns
+    return out
+
+
+def _callback_button_text(upd: Dict[str, Any], cb_data: str) -> str:
+    """从 Telegram callback_query 原消息里找出被点击按钮的显示文字（找不到返回空串）。"""
+    try:
+        cq = upd.get("callback_query") or {}
+        msg = cq.get("message") or cq.get("message_reply") or {}
+        rm = msg.get("reply_markup") or {}
+        rows = rm.get("inline_keyboard") or []
+        target = str(cb_data or "")
+        for row in rows:
+            for b in (row or []):
+                if isinstance(b, dict) and str(b.get("callback_data") or "") == target:
+                    t = str(b.get("text") or "").strip()
+                    if t:
+                        return t
+    except Exception:
+        pass
+    return ""
+
+
 def handle_update(bot: Dict[str, Any], upd: Dict[str, Any]) -> Dict[str, Any]:
     ev = event_from_update(upd)
     if not ev:
@@ -10313,7 +10809,12 @@ def handle_update(bot: Dict[str, Any], upd: Dict[str, Any]) -> Dict[str, Any]:
     except Exception:
         pass
     _mt = str(ev.get("media_type") or "")
-    if ev.get("text"):
+    _is_cb = str(ev.get("type") or "") == "callback"
+    _cb_data = str(ev.get("callback") or "") if _is_cb else ""
+    if _is_cb:
+        # 按钮点击：优先记录被点击按钮的文字，便于后台聊天窗按回调数据高亮对应按钮
+        label = "[按钮] " + (_callback_button_text(upd, _cb_data) or _cb_data)
+    elif ev.get("text"):
         label = ev["text"]
     elif _mt:
         label = "[" + _GROUP_MEDIA_LABELS.get(_mt, _mt) + "]"
@@ -10330,7 +10831,8 @@ def handle_update(bot: Dict[str, Any], upd: Dict[str, Any]) -> Dict[str, Any]:
             user_id=str(ev.get("user_id") or ""),
             user_name=str(ev.get("first_name") or ""),
             username=str(ev.get("username") or ""),
-            forward_from=str(ev.get("forward_from") or ""))
+            forward_from=str(ev.get("forward_from") or ""),
+            callback_data=_cb_data)
     # 黑名单用户：直接忽略，不执行任何流程
     if is_bot_blocked(bot["id"], ev.get("user_id") or ""):
         return {"ok": True, "matched": False, "blocked": True, "message": "黑名单用户已忽略"}
@@ -10438,7 +10940,7 @@ def handle_update(bot: Dict[str, Any], upd: Dict[str, Any]) -> Dict[str, Any]:
     for _ri, reply in enumerate(res.get("replies") or []):
         add_log(bot["id"], "out", reply, ev["chat_id"], "节点流输出",
                 chat_type=_out_chat_type, chat_title=_out_chat_title,
-                **_reply_log_media(_out_cards, _ri, reply))
+                **_reply_log_fields(_out_cards, _ri, reply))
     if res.get("error"):
         add_log(bot["id"], "err", res["error"], ev["chat_id"])
     with store_db.store_tx() as conn:
@@ -10490,7 +10992,7 @@ def handle_webhook(bot_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
         add_log(bot_id, "out", reply, ev["chat_id"], "Webhook 输出",
                 chat_type=str(body.get("chat_type") or ""),
                 chat_title=str(body.get("chat_title") or body.get("title") or ""),
-                **_reply_log_media(_out_cards, _ri, reply))
+                **_reply_log_fields(_out_cards, _ri, reply))
     if res.get("error"):
         add_log(bot_id, "err", res["error"], ev["chat_id"])
     return res
@@ -10502,6 +11004,18 @@ def handle_webhook(bot_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
 
 _WORKERS: Dict[str, Dict[str, Any]] = {}
 _WLOCK = threading.RLock()
+# 每个 Bot 的 getUpdates 调用互斥锁：避免重启轮询线程时新旧线程同时长轮询同一 Token，
+# 导致 Telegram 返回 HTTP 409「请求发生冲突」。
+_POLL_LOCKS: Dict[str, threading.Lock] = {}
+_POLL_LOCKS_GUARD = threading.Lock()
+
+
+def _poll_lock(bot_id: str) -> threading.Lock:
+    with _POLL_LOCKS_GUARD:
+        lk = _POLL_LOCKS.get(bot_id)
+        if lk is None:
+            lk = _POLL_LOCKS[bot_id] = threading.Lock()
+        return lk
 
 
 def _fingerprint(bot: Dict[str, Any]) -> str:
@@ -10519,20 +11033,26 @@ def _worker_loop(bot_id: str, stop_evt: threading.Event, fp: str) -> None:
         except Exception:
             pass
         try:
-            res = call_api(secret.decrypt(bot["token"]), "getUpdates",
-                           {"offset": int(bot.get("update_offset") or 0), "timeout": 10,
-                            "allowed_updates": ["message", "edited_message", "channel_post",
-                                                "edited_channel_post", "callback_query",
-                                                "chat_join_request", "chat_member",
-                                                "my_chat_member", "inline_query",
-                                                "chosen_inline_result", "poll_answer", "poll",
-                                                "message_reaction", "message_reaction_count",
-                                                "pre_checkout_query", "shipping_query",
-                                                "purchased_paid_media", "business_connection",
-                                                "business_message", "edited_business_message",
-                                                "deleted_business_messages", "chat_boost",
-                                                "removed_chat_boost"]},
-                           bot.get("api_base"), bot.get("proxy"), timeout=15)
+            # 同一 Bot 的 getUpdates 互斥：重启线程时旧请求未返回也不与新请求并发，避免 409 冲突
+            with _poll_lock(bot_id):
+                # 注意必须 include_token=True：sync_workers 的指纹是用密文 Token 算的，
+                # 默认的掩码 Token 会让这里永远不相等，导致轮询线程一启动就退出（假「已启用」）
+                if stop_evt.is_set() or _fingerprint(get_bot(bot_id, include_token=True) or {}) != fp:
+                    return
+                res = call_api(secret.decrypt(bot["token"]), "getUpdates",
+                               {"offset": int(bot.get("update_offset") or 0), "timeout": 10,
+                                "allowed_updates": ["message", "edited_message", "channel_post",
+                                                    "edited_channel_post", "callback_query",
+                                                    "chat_join_request", "chat_member",
+                                                    "my_chat_member", "inline_query",
+                                                    "chosen_inline_result", "poll_answer", "poll",
+                                                    "message_reaction", "message_reaction_count",
+                                                    "pre_checkout_query", "shipping_query",
+                                                    "purchased_paid_media", "business_connection",
+                                                    "business_message", "edited_business_message",
+                                                    "deleted_business_messages", "chat_boost",
+                                                    "removed_chat_boost"]},
+                               bot.get("api_base"), bot.get("proxy"), timeout=15)
             if not res.get("ok"):
                 err_streak += 1
                 err = str(res.get("error") or "连接异常，请检查网络或 Token 配置")
@@ -10597,6 +11117,18 @@ def sync_workers() -> Dict[str, Any]:
             th.start()
             schedule_auto_register_menus(bid)
         return {"running": len(_WORKERS)}
+
+
+def restart_worker(bot_id: str) -> Dict[str, Any]:
+    """强制重启指定 Bot 的轮询线程（清掉旧线程并重新同步），用于保存代理后手动重连。"""
+    with _WLOCK:
+        w = _WORKERS.pop(bot_id, None)
+        if w:
+            w["stop"].set()
+    with store_db.store_tx() as conn:
+        conn.execute("UPDATE tgbot_bots SET last_error='', fail_count=0 WHERE id=?", (bot_id,))
+    set_enabled(bot_id, True)
+    return worker_status()
 
 
 def start_all() -> None:

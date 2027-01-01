@@ -43,6 +43,8 @@ CREATE TABLE IF NOT EXISTS tgbot_logs (
     user_name  TEXT NOT NULL DEFAULT '',
     username   TEXT NOT NULL DEFAULT '',
     forward_from TEXT NOT NULL DEFAULT '',
+    buttons    TEXT NOT NULL DEFAULT '',
+    callback_data TEXT NOT NULL DEFAULT '',
     created_at REAL NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_tgbot_logs_bot_time ON tgbot_logs(bot_id, created_at DESC);
@@ -250,7 +252,7 @@ def ensure_bot_db(bot_id: str) -> bool:
             for col in ("media_type", "file_id", "thumb_file_id", "file_name",
                         "media_group_id", "message_id", "media_url",
                         "chat_type", "chat_title", "user_id", "user_name", "username",
-                        "forward_from"):
+                        "forward_from", "buttons", "callback_data"):
                 if col not in lcols:
                     conn.execute(
                         "ALTER TABLE tgbot_logs ADD COLUMN %s TEXT NOT NULL DEFAULT ''" % col)

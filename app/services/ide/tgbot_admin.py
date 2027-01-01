@@ -299,6 +299,7 @@ def build_schema(bot: Dict[str, Any]) -> Dict[str, Any]:
         "last_error": str(bot.get("last_error") or ""),
         "msg_count": _int(bot.get("msg_count"), 0),
         "avatar": "/api/tgbot/bots/%s/avatar" % bid,
+        "self_user_id": tb.bot_self_id(bot),
     }
     return {"ok": True, "bot": info, "modules": modules, "stats": stats,
             "cards": cards, "generated_at": time.time()}
@@ -437,6 +438,43 @@ def messages_payload(bot_id: str, args: Any) -> Dict[str, Any]:
             "limit": limit, "offset": offset}
 
 
+def _markup_buttons(raw: Any) -> List[List[Dict[str, Any]]]:
+    """把日志里存的 reply_markup JSON 解析为二维按钮数组（inline_keyboard / keyboard）。"""
+    if isinstance(raw, str):
+        s = raw.strip()
+        if not s:
+            return []
+        try:
+            raw = json.loads(s)
+        except Exception:
+            return []
+    if not isinstance(raw, dict):
+        return []
+    rows = raw.get("inline_keyboard")
+    if not isinstance(rows, list):
+        rows = raw.get("keyboard")
+    if not isinstance(rows, list):
+        return []
+    out: List[List[Dict[str, Any]]] = []
+    for row in rows:
+        if not isinstance(row, list):
+            continue
+        clean: List[Dict[str, Any]] = []
+        for b in row:
+            if not isinstance(b, dict):
+                continue
+            item: Dict[str, Any] = {}
+            for k in ("text", "callback_data", "url", "web_app", "switch_inline_query",
+                      "switch_inline_query_current_chat", "login_url"):
+                if k in b and b[k] not in (None, ""):
+                    item[k] = b[k]
+            if item:
+                clean.append(item)
+        if clean:
+            out.append(clean)
+    return out
+
+
 def _message_media_view(row: Dict[str, Any], bot_id: str) -> Dict[str, Any]:
     """给消息记录补充可预览的媒体地址（发出消息取 media_url，收到消息走受控 media 接口）。"""
     mt = str(row.get("media_type") or "").strip()
@@ -458,6 +496,9 @@ def _message_media_view(row: Dict[str, Any], bot_id: str) -> Dict[str, Any]:
         row["has_media"] = bool(row.get("media_src") or row.get("media_thumb_src"))
     else:
         row["has_media"] = False
+    # 真实按钮（内联键盘）与按钮回调数据：供后台聊天窗还原按钮并高亮被点击项
+    row["buttons"] = _markup_buttons(row.get("buttons"))
+    row["callback_data"] = str(row.get("callback_data") or "")
     return row
 
 
@@ -468,7 +509,7 @@ def message_detail(bot_id: str, args: Any) -> Dict[str, Any]:
         return {"ok": False, "error": "缺少消息记录标识"}
     cols = ("id, direction, chat_id, text, detail, created_at, media_type, file_id, "
             "thumb_file_id, file_name, media_group_id, media_url, message_id, chat_type, "
-            "chat_title, user_id, user_name, username, forward_from")
+            "chat_title, user_id, user_name, username, forward_from, buttons, callback_data")
     tb._ensure_bot_data(bot_id)
     conn = tb._bot_conn(bot_id)
     try:
@@ -532,7 +573,11 @@ def logs_payload(bot_id: str, args: Any) -> Dict[str, Any]:
     q = str(args.get("q") or "").strip()
     where = ["bot_id=?"]
     wargs: List[Any] = [bot_id]
-    if kind:
+    if kind == "real":
+        # 真实运行日志：真实收到的 Telegram 更新（in）与真实节点发送输出（out），
+        # 不含推演（test）与轮询报错 / 系统日志等噪声
+        where.append("direction IN ('in','out')")
+    elif kind:
         where.append("direction=?")
         wargs.append(kind)
     if q:
@@ -553,8 +598,11 @@ def logs_payload(bot_id: str, args: Any) -> Dict[str, Any]:
             "GROUP BY direction ORDER BY n DESC", (bot_id,)).fetchall()
     finally:
         conn.close()
+    kinds = [{"kind": str(r[0] or ""), "count": int(r[1] or 0)} for r in krows]
+    real_cnt = sum(int(k["count"]) for k in kinds if k["kind"] in ("in", "out"))
+    kinds.insert(0, {"kind": "real", "count": real_cnt})
     return {"ok": True, "items": [dict(r) for r in rows], "total": total,
-            "kinds": [{"kind": str(r[0] or ""), "count": int(r[1] or 0)} for r in krows],
+            "kinds": kinds,
             "limit": limit, "offset": offset}
 
 
@@ -567,12 +615,156 @@ def users_payload(bot_id: str, args: Any) -> Dict[str, Any]:
             "admins": tb.list_bot_admins(bot_id), "blocks": tb.list_bot_blocks(bot_id)}
 
 
+# ---------- 用户管理：单个用户的私聊对话（点击用户弹出的实时聊天框） ----------
+_UC_COLS = ("id, direction, chat_id, text, detail, created_at, media_type, file_id, "
+            "thumb_file_id, file_name, media_group_id, media_url, message_id, chat_type, "
+            "chat_title, user_id, user_name, username, forward_from, buttons, callback_data")
+# 私聊对话条件：Telegram 私聊的 chat_id 就是对方的用户 ID，群 / 频道 chat_id 为负数，
+# 所以按 chat_id = user_id 过滤即可，天然排除其它用户与该用户在群里的发言。
+_UC_WHERE = "bot_id=? AND chat_id=? AND direction IN ('in','out')"
+
+
+def user_chat(bot_id: str, args: Any) -> Dict[str, Any]:
+    """读取某个用户与 Bot 的私聊对话；传 since 时只返回该时间之后的新消息（供实时刷新）。"""
+    uid = str(args.get("user_id") or "").strip()
+    if not uid:
+        return {"ok": False, "error": "缺少用户 ID"}
+    tb._ensure_bot_data(bot_id)
+    conn = tb._bot_conn(bot_id)
+    try:
+        urow = conn.execute(
+            "SELECT user_id, first_name, username, chat_id, chat_type, msg_count, "
+            "last_action, last_text, first_seen, last_seen FROM tgbot_users "
+            "WHERE bot_id=? AND user_id=?", (bot_id, uid)).fetchone()
+        user = (dict(urow) if urow else
+                {"user_id": uid, "first_name": "", "username": "", "msg_count": 0})
+        since_raw = args.get("since")
+        if since_raw is not None and str(since_raw).strip() != "":
+            try:
+                since_ts = float(since_raw)
+            except (TypeError, ValueError):
+                since_ts = 0.0
+            rows = conn.execute(
+                "SELECT " + _UC_COLS + " FROM tgbot_logs WHERE " + _UC_WHERE +
+                " AND created_at > ? ORDER BY created_at ASC, id ASC LIMIT 80",
+                (bot_id, uid, since_ts)).fetchall()
+            items = [_message_media_view(dict(r), bot_id) for r in rows]
+            last = max([since_ts] + [float(x.get("created_at") or 0) for x in items])
+            return {"ok": True, "live": True, "user": user, "items": items, "latest_ts": last}
+        limit = max(1, min(_int(args.get("limit"), 100), 200))
+        rows = conn.execute(
+            "SELECT " + _UC_COLS + " FROM tgbot_logs WHERE " + _UC_WHERE +
+            " ORDER BY created_at DESC, id DESC LIMIT ?",
+            (bot_id, uid, limit)).fetchall()
+        items = [_message_media_view(dict(r), bot_id) for r in reversed(rows)]
+        total = int(conn.execute(
+            "SELECT COUNT(*) FROM tgbot_logs WHERE " + _UC_WHERE,
+            (bot_id, uid)).fetchone()[0] or 0)
+        latest = conn.execute(
+            "SELECT MAX(created_at) FROM tgbot_logs WHERE " + _UC_WHERE,
+            (bot_id, uid)).fetchone()[0]
+        return {"ok": True, "user": user, "items": items, "total": total,
+                "latest_ts": float(latest or 0)}
+    finally:
+        conn.close()
+
+
+def send_user_message(bot_id: str, data: Any) -> Dict[str, Any]:
+    """以 Bot 身份给指定用户私聊发送一条文本消息（后台手动发送）。
+
+    经 Telegram sendMessage 真实下发；成功后写入 tgbot_logs（direction=out，
+    detail=后台手动发送），私聊窗口与「消息记录」里都能立即看到。
+    """
+    data = data if isinstance(data, dict) else {}
+    uid = str(data.get("user_id") or "").strip()
+    text = str(data.get("text") or "").strip()
+    if not uid:
+        return {"ok": False, "error": "缺少用户 ID"}
+    if not re.fullmatch(r"\d+", uid):
+        return {"ok": False, "error": "用户 ID 必须是 Telegram 数字 ID"}
+    if not text:
+        return {"ok": False, "error": "请输入要发送的消息内容"}
+    if len(text) > 3900:
+        return {"ok": False, "error": "消息过长（最多 3900 字）"}
+    bot = tb.get_bot(bot_id, include_token=True)
+    if not bot:
+        return {"ok": False, "error": "Bot 不存在"}
+    self_id = tb.bot_self_id(bot)
+    if self_id and uid == self_id:
+        return {"ok": False, "error": "这是机器人自己，不能给自己发送私聊消息"}
+    token = str(bot.get("token") or "")
+    if not token:
+        return {"ok": False, "error": "该 Bot 未配置 Token，无法发送消息"}
+    api_base = str(bot.get("api_base") or "https://api.telegram.org")
+    proxy = str(bot.get("proxy") or "")
+    try:
+        res = tb.call_api(token, "sendMessage", {"chat_id": uid, "text": text},
+                          api_base, proxy, timeout=15)
+    except Exception as e:
+        return {"ok": False, "error": "发送失败：%s" % e}
+    if not res.get("ok"):
+        err = str(res.get("error") or "发送失败")
+        # 常见原因提示：用户没私聊过 Bot / 拉黑了 Bot / chat 不存在
+        low = err.lower()
+        if any(k in low for k in ("blocked", "can't initiate", "chat not found",
+                                  "user not found", "禁止", "找不到")):
+            err += "（仅能私聊已与 Bot 开始对话的用户）"
+        return {"ok": False, "error": err}
+    result = res.get("result") if isinstance(res.get("result"), dict) else {}
+    mid = _int(result.get("message_id"), 0)
+
+    first_name = username = ""
+    try:
+        conn = tb._bot_conn(bot_id)
+        try:
+            urow = conn.execute(
+                "SELECT first_name, username FROM tgbot_users WHERE bot_id=? AND user_id=?",
+                (bot_id, uid)).fetchone()
+        finally:
+            conn.close()
+        if urow:
+            first_name, username = str(urow["first_name"] or ""), str(urow["username"] or "")
+    except Exception:
+        pass
+
+    log_id = tb.add_log(bot_id, "out", text, uid, "后台手动发送",
+                        message_id=str(mid or ""), chat_type="private",
+                        user_id=uid, user_name=first_name, username=username)
+    item = None
+    if log_id:
+        try:
+            conn = tb._bot_conn(bot_id)
+            try:
+                row = conn.execute(
+                    "SELECT " + _UC_COLS + " FROM tgbot_logs WHERE bot_id=? AND id=?",
+                    (bot_id, log_id)).fetchone()
+            finally:
+                conn.close()
+            if row:
+                item = _message_media_view(dict(row), bot_id)
+        except Exception:
+            item = None
+    return {"ok": True, "message": "已发送给用户", "message_id": mid, "item": item}
+
+
 def settings_payload(bot: Dict[str, Any]) -> Dict[str, Any]:
-    """Bot 级全局设置模块：全局管理员与黑名单。"""
+    """Bot 级全局设置模块：连接 / 代理配置、全局管理员与黑名单。"""
     bid = str(bot.get("id") or "")
     return {"ok": True,
             "bot": {"id": bid, "name": str(bot.get("name") or ""),
-                    "has_token": bool(bot.get("has_token"))},
+                    "bot_type": str(bot.get("bot_type") or ""),
+                    "bot_type_name": str(bot.get("bot_type_name") or ""),
+                    "description": str(bot.get("description") or ""),
+                    "token": str(bot.get("token") or ""),
+                    "has_token": bool(bot.get("has_token")),
+                    "api_base": str(bot.get("api_base") or "https://api.telegram.org"),
+                    "proxy": str(bot.get("proxy") or ""),
+                    "enabled": bool(bot.get("enabled")),
+                    "status": str(bot.get("status") or ""),
+                    "last_error": str(bot.get("last_error") or ""),
+                    "fail_count": _int(bot.get("fail_count"), 0),
+                    "worker_running": bid in (tb.worker_status().get("ids") or []),
+                    "self_user_id": tb.bot_self_id(bot)},
             "admins": tb.list_bot_admins(bid),
             "blocks": tb.list_bot_blocks(bid)}
 

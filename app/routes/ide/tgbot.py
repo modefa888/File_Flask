@@ -30,6 +30,10 @@ GET    /api/tgbot/admin/<id>/records.csv     导出保存记录 CSV
 POST   /api/tgbot/admin/<id>/lotteries/draw  后台手动开奖
 GET    /api/tgbot/admin/<id>/groups/chats    机器人所在群组 / 频道列表（含身份与权限）
 POST   /api/tgbot/admin/<id>/groups/op       网页群管理操作（改名 / 简介 / 邀请 / 禁言 / 置顶 / 发消息 / 成员管理）
+GET    /api/tgbot/admin/<id>/users/chat      某个用户与 Bot 的私聊对话（?user_id=&since= 实时增量）
+POST   /api/tgbot/admin/<id>/users/message   以 Bot 身份向指定用户私聊发送消息
+POST   /api/tgbot/admin/<id>/settings/save   保存 Bot 连接设置（名称 / Token / API 地址 / 代理 / 描述 / 启用）
+POST   /api/tgbot/admin/<id>/settings/reconnect  重启该 Bot 的轮询线程（修改代理后立即重连）
 
 约定：成功 {"ok": true, ...}，失败 {"error": "..."} + 4xx/5xx。
 """
@@ -571,6 +575,68 @@ def api_tgbot_admin_message_detail(bot_id):
     if not tb.get_bot(bot_id):
         return _fail("Bot 不存在", 404)
     return jsonify(tba.message_detail(bot_id, request.args))
+
+
+@bp.route("/api/tgbot/admin/<bot_id>/users/chat", methods=["GET"])
+def api_tgbot_admin_user_chat(bot_id):
+    """某个用户与 Bot 的私聊对话（只含该用户私聊，?since= 返回增量）。"""
+    if not tb.get_bot(bot_id):
+        return _fail("Bot 不存在", 404)
+    try:
+        return jsonify(tba.user_chat(bot_id, request.args))
+    except Exception as e:
+        _log.warning("读取用户私聊对话失败（bot=%s）：%s", bot_id, e)
+        return _fail("读取用户对话失败，请稍后重试", 500)
+
+
+@bp.route("/api/tgbot/admin/<bot_id>/users/message", methods=["POST"])
+def api_tgbot_admin_user_message(bot_id):
+    """以 Bot 身份手动给指定用户发私聊消息。"""
+    if not tb.get_bot(bot_id):
+        return _fail("Bot 不存在", 404)
+    try:
+        return jsonify(tba.send_user_message(bot_id, _body()))
+    except Exception as e:
+        _log.warning("后台发送用户私聊消息失败（bot=%s）：%s", bot_id, e)
+        return _fail("发送消息失败，请稍后重试", 500)
+
+
+@bp.route("/api/tgbot/admin/<bot_id>/settings/save", methods=["POST"])
+def api_tgbot_admin_settings_save(bot_id):
+    """后台网页保存 Bot 连接设置（名称 / Token / API 地址 / 代理 / 描述 / 启用）。"""
+    if not tb.get_bot(bot_id):
+        return _fail("Bot 不存在", 404)
+    d = _body()
+    # 只透传 update_bot 支持的白名单字段，token 留空 / 掩码时由 update_bot 保留原值
+    fields = ("name", "description", "api_base", "proxy", "token", "avatar")
+    payload = {k: d[k] for k in fields if k in d}
+    try:
+        bot = tb.update_bot(bot_id, payload)
+        if not bot:
+            return _fail("Bot 不存在", 404)
+        if "enabled" in d:
+            bot = tb.set_enabled(bot_id, bool(d.get("enabled"))) or bot
+        tb.add_log(bot_id, "log", "后台网页保存 Bot 设置（API：%s，代理：%s，状态：%s）" % (
+            str(bot.get("api_base") or "默认"),
+            "已设置" if str(bot.get("proxy") or "").strip() else "未设置",
+            "启用" if bot.get("enabled") else "停用"), "", "Bot 设置")
+        return jsonify({"ok": True, "bot": tb.get_bot(bot_id), "workers": tb.worker_status()})
+    except Exception as e:
+        _log.warning("后台保存 Bot 设置失败（bot=%s）：%s", bot_id, e)
+        return _fail("保存设置失败，请稍后重试", 500)
+
+
+@bp.route("/api/tgbot/admin/<bot_id>/settings/reconnect", methods=["POST"])
+def api_tgbot_admin_settings_reconnect(bot_id):
+    """重启 Bot 轮询线程并清空旧的失败标记（保存代理 / Token 后立即重连）。"""
+    if not tb.get_bot(bot_id):
+        return _fail("Bot 不存在", 404)
+    try:
+        workers = tb.restart_worker(bot_id)
+        return jsonify({"ok": True, "bot": tb.get_bot(bot_id), "workers": workers})
+    except Exception as e:
+        _log.warning("重启 Bot 轮询失败（bot=%s）：%s", bot_id, e)
+        return _fail("重启轮询失败，请稍后重试", 500)
 
 
 @bp.route("/api/tgbot/admin/<bot_id>/lotteries/draw", methods=["POST"])

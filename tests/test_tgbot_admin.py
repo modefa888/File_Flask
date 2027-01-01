@@ -163,6 +163,193 @@ def test_message_detail_and_realtime_context():
     assert plain["item"]["has_media"] is False and "media_src" not in plain["item"]
 
 
+def test_user_private_chat_and_send_message(monkeypatch):
+    """用户管理：单用户私聊对话（仅私聊、排除群聊/他人/系统日志）+ 以 Bot 身份手动发消息。"""
+    from flask import Flask
+    import app.config as config
+    from app.routes.ide.tgbot import bp as tgbot_bp
+
+    bot = tb.create_bot({"name": "用户私聊测试", "bot_type": "flow", "token": "123456:ABCDEF",
+                         "graph": {"nodes": [], "edges": []}})
+    bid = bot["id"]
+    tb.record_bot_user(bid, {"user_id": "100", "first_name": "张三", "username": "zs",
+                             "chat_id": "100", "chat_type": "private"}, "/start", "开始")
+    rows = [
+        ("in", "你好", "100", "来自 Telegram getUpdates", 100.0),
+        ("out", "你好，我是机器人", "100", "节点流输出", 101.0),
+        ("in", "别人的私聊", "200", "来自 Telegram getUpdates", 102.0),
+        ("in", "群里发言", "-100999", "来自 Telegram getUpdates", 103.0),
+        ("log", "系统日志", "100", "节点流输出", 104.0),
+    ]
+    for direction, text, chat_id, detail, ts in rows:
+        tb.add_log(bid, direction, text, chat_id, detail)
+    with tb._bot_tx(bid) as conn:
+        for direction, text, chat_id, detail, ts in rows:
+            conn.execute("UPDATE tgbot_logs SET created_at=? WHERE bot_id=? AND text=? AND chat_id=?",
+                         (ts, bid, text, chat_id))
+
+    d = tba.user_chat(bid, {"user_id": "100"})
+    assert d["ok"] is True and "live" not in d
+    assert [x["text"] for x in d["items"]] == ["你好", "你好，我是机器人"]
+    assert all(x["chat_id"] == "100" for x in d["items"])
+    assert d["total"] == 2 and d["latest_ts"] == 101.0
+    assert d["user"]["first_name"] == "张三" and d["user"]["username"] == "zs"
+    # 未登记用户也能读取（资料字段缺省）
+    other = tba.user_chat(bid, {"user_id": "999"})
+    assert other["ok"] is True and other["items"] == [] and other["user"]["user_id"] == "999"
+    assert tba.user_chat(bid, {})["ok"] is False
+
+    live = tba.user_chat(bid, {"user_id": "100", "since": "100.0"})
+    assert live["ok"] is True and live["live"] is True
+    assert [x["text"] for x in live["items"]] == ["你好，我是机器人"]
+    assert live["latest_ts"] == 101.0
+    empty = tba.user_chat(bid, {"user_id": "100", "since": "101.0"})
+    assert empty["ok"] is True and empty["items"] == [] and empty["latest_ts"] == 101.0
+
+    # 发送校验
+    assert tba.send_user_message(bid, {"user_id": "100", "text": "  "})["ok"] is False
+    assert tba.send_user_message(bid, {"user_id": "abc", "text": "hi"})["ok"] is False
+    assert tba.send_user_message(bid, {"text": "hi"})["ok"] is False
+    assert tba.send_user_message(bid, {"user_id": "100", "text": "x" * 4000})["ok"] is False
+    no_tok = tb.create_bot({"name": "无 Token", "bot_type": "flow", "graph": {"nodes": [], "edges": []}})
+    nt = tba.send_user_message(no_tok["id"], {"user_id": "100", "text": "hi"})
+    assert nt["ok"] is False and "Token" in nt["error"]
+
+    calls = []
+
+    def fake_call_api(token, method, payload=None, api_base="", proxy="", timeout=0):
+        calls.append((method, dict(payload or {})))
+        return {"ok": True, "result": {"message_id": 777}}
+
+    monkeypatch.setattr(tb, "call_api", fake_call_api)
+    sent = tba.send_user_message(bid, {"user_id": "100", "text": "后台发消息"})
+    assert sent["ok"] is True and sent["message_id"] == 777
+    assert sent["item"]["text"] == "后台发消息" and sent["item"]["direction"] == "out"
+    assert sent["item"]["chat_id"] == "100"
+    assert calls == [("sendMessage", {"chat_id": "100", "text": "后台发消息"})]
+    after = tba.user_chat(bid, {"user_id": "100"})
+    assert [x["text"] for x in after["items"]][-1] == "后台发消息"
+    assert after["latest_ts"] > 101.0
+    assert after["total"] == 3
+    # 其它用户的私聊记录不受影响，群聊 / 系统日志不会混入
+    o200 = tba.user_chat(bid, {"user_id": "200"})
+    assert o200["total"] == 1 and o200["items"][0]["text"] == "别人的私聊"
+
+    # Telegram 返回失败：透传错误并提示仅能私聊已开始对话的用户，不写日志
+    monkeypatch.setattr(tb, "call_api",
+                        lambda *a, **kw: {"ok": False, "error": "Forbidden: bot was blocked by the user"})
+    bad = tba.send_user_message(bid, {"user_id": "100", "text": "发不出去"})
+    assert bad["ok"] is False and "blocked" in bad["error"] and "仅能私聊" in bad["error"]
+    assert tba.user_chat(bid, {"user_id": "100"})["total"] == 3
+
+    # 路由层
+    app = Flask(__name__, template_folder=config.TEMPLATE_FOLDER,
+                static_folder=config.STATIC_FOLDER)
+    app.config["TESTING"] = True
+    app.register_blueprint(tgbot_bp)
+    client = app.test_client()
+    rc = client.get("/api/tgbot/admin/%s/users/chat?user_id=100" % bid)
+    rcd = rc.get_json()
+    assert rc.status_code == 200 and rcd["ok"] is True and rcd["total"] == 3
+    assert client.get("/api/tgbot/admin/%s/users/chat" % bid).get_json()["ok"] is False
+    assert client.get("/api/tgbot/admin/not-exist/users/chat?user_id=100").status_code == 404
+    monkeypatch.setattr(tb, "call_api", fake_call_api)
+    rm = client.post("/api/tgbot/admin/%s/users/message" % bid,
+                     json={"user_id": "100", "text": "路由发送"})
+    rmd = rm.get_json()
+    assert rm.status_code == 200 and rmd["ok"] is True and rmd["item"]["text"] == "路由发送"
+    assert client.post("/api/tgbot/admin/%s/users/message" % bid, json={}).get_json()["ok"] is False
+    assert client.post("/api/tgbot/admin/not-exist/users/message", json={}).status_code == 404
+
+    html_src = open("app/templates/tgbot/admin.html", encoding="utf-8").read()
+    for marker in ("function openUserChat", 'data-act="user-chat"', "/users/chat",
+                   "/users/message", "function ucSend", "uc-input-wrap",
+                   "function closeUserChat"):
+        assert marker in html_src, marker
+
+
+def test_admin_settings_payload_and_save(monkeypatch):
+    """Bot 设置：返回连接/代理字段并可保存（名称 / Token / API / 代理 / 描述 / 启用）。"""
+    from flask import Flask
+    import app.config as config
+    from app.routes.ide.tgbot import bp as tgbot_bp
+
+    bot = tb.create_bot({"name": "设置测试", "bot_type": "flow",
+                         "graph": {"nodes": [], "edges": []}})
+    bid = bot["id"]
+    d = tba.settings_payload(tb.get_bot(bid))
+    assert d["ok"] is True and d["bot"]["name"] == "设置测试"
+    assert d["bot"]["api_base"] == "https://api.telegram.org"
+    assert d["bot"]["proxy"] == "" and d["bot"]["has_token"] is False
+    assert "last_error" in d["bot"] and "worker_running" in d["bot"]
+
+    app = Flask(__name__, template_folder=config.TEMPLATE_FOLDER,
+                static_folder=config.STATIC_FOLDER)
+    app.config["TESTING"] = True
+    app.register_blueprint(tgbot_bp)
+    client = app.test_client()
+    assert client.post("/api/tgbot/admin/not-exist/settings/save", json={}).status_code == 404
+
+    r = client.post("/api/tgbot/admin/%s/settings/save" % bid, json={
+        "name": "新名称", "description": "测试说明",
+        "api_base": "https://api.example.com", "proxy": "http://127.0.0.1:7890",
+        "token": "", "enabled": False})
+    rd = r.get_json()
+    assert r.status_code == 200 and rd["ok"] is True
+    assert rd["bot"]["name"] == "新名称" and rd["bot"]["description"] == "测试说明"
+    assert rd["bot"]["api_base"] == "https://api.example.com"
+    assert rd["bot"]["proxy"] == "http://127.0.0.1:7890"
+    assert rd["bot"]["enabled"] is False
+    assert tb.get_bot(bid)["proxy"] == "http://127.0.0.1:7890"
+
+    # 保存 Token（不暴露明文）与留空不修改 Token
+    r2 = client.post("/api/tgbot/admin/%s/settings/save" % bid, json={
+        "token": "9266811778:AAFAKE", "enabled": False}).get_json()
+    assert r2["ok"] is True and r2["bot"]["has_token"] is True
+    assert "9266811778:AAFAKE" not in json.dumps(r2, ensure_ascii=False)
+    assert tba.settings_payload(tb.get_bot(bid))["bot"]["self_user_id"] == "9266811778"
+    r3 = client.post("/api/tgbot/admin/%s/settings/save" % bid, json={
+        "token": "", "proxy": "socks5://127.0.0.1:1080", "enabled": False}).get_json()
+    assert r3["ok"] is True and r3["bot"]["has_token"] is True
+    assert r3["bot"]["proxy"] == "socks5://127.0.0.1:1080"
+    assert tba.settings_payload(tb.get_bot(bid))["bot"]["self_user_id"] == "9266811778"
+
+    # 重启轮询：清掉旧的失败标记（避免测试里真正连 Telegram）
+    monkeypatch.setattr(tb, "call_api", lambda *a, **kw: {"ok": True, "result": []})
+    rec = client.post("/api/tgbot/admin/%s/settings/reconnect" % bid, json={})
+    assert rec.status_code == 200 and rec.get_json()["ok"] is True
+    assert rec.get_json()["bot"]["last_error"] == ""
+    assert client.post("/api/tgbot/admin/not-exist/settings/reconnect", json={}).status_code == 404
+    tb.stop_all()
+
+    html_src = open("app/templates/tgbot/admin.html", encoding="utf-8").read()
+    for marker in ("settings-grid", "setProxy", "setApiBase", "setToken", "setEnabled",
+                   'data-act="settings-save"', 'data-act="settings-verify"', "/settings/save",
+                   "setVerifyResult", "verify-res testing", "测试中…",
+                   "settings-status", "settings-reconnect", "/settings/reconnect",
+                   "getUpdates 轮询异常", "重启轮询"):
+        assert marker in html_src, marker
+
+
+def test_bot_self_user_has_no_private_chat():
+    """机器人自己（Token 里的数字 ID）在用户列表里不显示私聊按钮，也不允许以 Bot 身份给自己发消息。"""
+    bot = tb.create_bot({"name": "自身识别测试", "bot_type": "flow",
+                         "token": "9266811778:AAFAKE",
+                         "graph": {"nodes": [], "edges": []}})
+    bid = bot["id"]
+    assert tb.bot_self_id(tb.get_bot(bid, include_token=True)) == "9266811778"
+    assert tb.bot_self_id(tb.get_bot(bid)) == "9266811778"
+    schema = tba.build_schema(tb.get_bot(bid))
+    assert schema["bot"]["self_user_id"] == "9266811778"
+
+    bad = tba.send_user_message(bid, {"user_id": "9266811778", "text": "发给自己"})
+    assert bad["ok"] is False and "机器人自己" in bad["error"]
+
+    html_src = open("app/templates/tgbot/admin.html", encoding="utf-8").read()
+    for marker in ("selfUid", "isSelf", "机器人自己", "schema.bot.self_user_id"):
+        assert marker in html_src, marker
+
+
 def test_lottery_payload_and_admin_draw():
     bot = tb.create_bot({"name": "抽奖测试", "bot_type": "flow",
                          "graph": {"nodes": [_node("l1", "action.lottery")], "edges": []}})
@@ -1243,11 +1430,11 @@ def test_new_action_nodes_cards_and_dry_run(tmp_path):
         "action.quiz", "action.dice", "action.pre_checkout", "action.forum_topic",
         "action.purge_messages", "action.invite_link", "action.leave_chat",
         "action.media_stats", "action.data_stats", "action.translate",
-        "action.input", "action.group_members",
+        "action.translate", "action.input", "action.group_members", "action.code",
     ]
     for t in new_types:
         assert t in acts, t
-    assert len(acts) == 59
+    assert len(acts) == 60
 
     # 准备媒体统计目录
     (tmp_path / "a.jpg").write_bytes(b"x" * 10)
@@ -3303,6 +3490,72 @@ def test_handle_update_logs_in_out_media(monkeypatch):
     assert outs[0]["media_url"] == "https://x/a.jpg"
     assert outs[0]["media_src"] == "https://x/a.jpg"
     assert outs[0]["chat_type"] == "supergroup" and outs[0]["chat_title"] == "测试群"
+
+
+def test_callback_buttons_logged_for_realtime_highlight(monkeypatch):
+    """发出的内联按钮写入日志，回调点击记录按钮文字与回调数据，后台聊天窗可还原按钮并高亮。"""
+    bot = tb.create_bot({"name": "按钮日志测试", "bot_type": "flow",
+                         "graph": {"nodes": [], "edges": []}})
+    bid = bot["id"]
+    tb.update_bot(bid, {"token": "123456:BTNLOG"})
+    monkeypatch.setattr(tb, "call_api", lambda *a, **kw: {"ok": True, "result": {}})
+    picker_kb = {"inline_keyboard": [
+        [{"text": "livekks", "callback_data": "gm_sel:5422465638"}],
+        [{"text": "彩票", "callback_data": "gm_sel:-1003956017542"}],
+    ]}
+    panel_kb = {"inline_keyboard": [[
+        {"text": "ℹ️ 群信息", "callback_data": "gm_info:-1003956017542"},
+        {"text": "📢 发布公告", "callback_data": "gm_announce:-1003956017542"},
+    ]]}
+    monkeypatch.setattr(tb, "run_graph", lambda b, e: {
+        "ok": True, "matched": True, "steps": [], "menus": [],
+        "replies": ["选择要管理的群组 / 频道", "群管理面板"],
+        "cards": [{"text": "选择要管理的群组 / 频道", "kind": "text", "markup": picker_kb},
+                  {"text": "群管理面板", "kind": "text", "markup": panel_kb}]})
+    msg_upd = {"update_id": 9101, "message": {
+        "message_id": 88, "chat": {"id": 100, "type": "private"},
+        "from": {"id": 100, "first_name": "张三", "username": "zs"},
+        "text": "/group"}}
+    tb.handle_update(tb.get_bot(bid, include_token=True), msg_upd)
+    d = tba.user_chat(bid, {"user_id": "100"})
+    outs = [x for x in d["items"] if x["direction"] == "out"]
+    assert len(outs) == 2
+    assert outs[0]["buttons"][0][0]["text"] == "livekks"
+    assert outs[0]["buttons"][0][0]["callback_data"] == "gm_sel:5422465638"
+    assert outs[0]["buttons"][1][0]["text"] == "彩票"
+    assert outs[1]["buttons"][0][1]["callback_data"] == "gm_announce:-1003956017542"
+    # 没有任何按钮的消息返回空按钮列表
+    tb.add_log(bid, "out", "普通回复", "100", "节点流输出")
+    plain = [x for x in tba.user_chat(bid, {"user_id": "100"})["items"]
+             if x["text"] == "普通回复"][0]
+    assert plain["buttons"] == [] and plain["callback_data"] == ""
+
+    # 用户点击按钮（callback_query）：日志记录按钮文字与回调数据，不再重复整段菜单文字
+    monkeypatch.setattr(tb, "run_graph", lambda b, e: {
+        "ok": True, "matched": False, "steps": [], "menus": [], "replies": [], "cards": []})
+    cb_upd = {"update_id": 9102, "callback_query": {
+        "id": "cb1", "from": {"id": 100, "first_name": "张三", "username": "zs"},
+        "data": "gm_sel:5422465638",
+        "message": {"message_id": 88, "chat": {"id": 100, "type": "private"},
+                    "text": "选择要管理的群组 / 频道", "reply_markup": picker_kb}}}
+    tb.handle_update(tb.get_bot(bid, include_token=True), cb_upd)
+    d2 = tba.user_chat(bid, {"user_id": "100"})
+    cbs = [x for x in d2["items"] if x["direction"] == "in" and x["callback_data"]]
+    assert len(cbs) == 1
+    assert cbs[0]["text"] == "[按钮] livekks"
+    assert cbs[0]["callback_data"] == "gm_sel:5422465638"
+    # 消息详情接口同样返回按钮与回调数据
+    mid = outs[0]["id"]
+    detail = tba.message_detail(bid, {"id": mid})
+    assert detail["ok"] is True
+    assert detail["item"]["buttons"][0][0]["callback_data"] == "gm_sel:5422465638"
+
+    html_src = open("app/templates/tgbot/admin.html", encoding="utf-8").read()
+    for marker in ("function msgButtonsHtml", "function msgMarkClicks", "function msgApplyClicks",
+                   "msg-kb-btn.active", "msgMarkClicks(st.items)", "msgApplyClicks(list, st.items)",
+                   "function tgRichHtml", "tgRichHtml(cap)", ".msg-sim-caption pre",
+                   "msg-sim-chat.tg-chat", "msg-sim-chat tg-chat", ".tg-chat .msg-kb-btn.active"):
+        assert marker in html_src, marker
 
 
 def test_multi_canvas_crud_and_run():

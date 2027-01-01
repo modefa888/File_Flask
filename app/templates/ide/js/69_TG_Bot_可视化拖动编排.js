@@ -1275,6 +1275,7 @@ const TGB_CAT_TREE = {
     ["content", "媒体库管理", "bi-collection-play"],
     ["data", "数据与存储", "bi-database"],
     ["ai", "AI 与集成", "bi-stars"],
+    ["code", "代码与扩展", "bi-code-slash"],
     ["other", "其他", "bi-grid"],
   ],
 };
@@ -1348,6 +1349,7 @@ const TGB_CAT_TYPE_SUB = {
   "action.ai": "action:ai", "action.http": "action:ai",
   "action.json": "action:ai", "action.template": "action:ai",
   "action.translate": "action:ai",
+  "action.code": "action:code",
 };
 function tgbNodeCat(n) {
   const hit = String(TGB_CAT_TYPE_SUB[n.type] || "").split(":");
@@ -3584,8 +3586,13 @@ function tgbNfBubble(textHtml, kbHtml, extraCls) {
 }
 function tgbNfSummaryHtml(spec, n, markVar) {
   const p = n.params || {};
+  const richList = TGB_RICH_FIELDS[n.type] || [];
   const fields = (spec.fields || []).map(function (f) {
-    const raw = p[f.key] == null ? (f.value || "") : p[f.key];
+    let raw = p[f.key] == null ? (f.value || "") : p[f.key];
+    if (richList.indexOf(f.key) >= 0) {
+      const pm = String(p.parse_mode || "").trim();
+      raw = p[f.key + (TGB_FMT_SUFS[pm] || "")] || p[f.key] || (f.value || "");
+    }
     const val = tgbNfRenderText(raw);
     const markup = String(raw == null ? "" : raw).replace(/\{\{\s*([\w.]+)\s*\}\}/g, function (m, k) {
       const v = tgbNfSampleVal(k);
@@ -4244,6 +4251,20 @@ const TGB_FMT_TOOLS = {
 function tgbMsgMode(mode) {
   return TGB_FMT_MODES.find(function (m) { return m.v === (mode || ""); }) || TGB_FMT_MODES[0];
 }
+/* 模板消息字段复用四格式编辑模块：节点类型 → 使用该编辑器的字段 key 列表
+   （内容按格式分键保存：<base>、<base>_html、<base>_md、<base>_md2；格式存 parse_mode） */
+const TGB_RICH_FIELDS = {
+  "action.chat_info": ["template"],
+  "action.group_settings": ["admins_template"],
+  "action.group_members": ["template"],
+  "action.query_messages": ["template"],
+  "action.query_logs": ["template"],
+  "action.invite_link": ["template"],
+  "action.media_stats": ["template"],
+  "action.data_stats": ["template"],
+  "action.user_manage": ["tpl_home", "tpl_list"],
+};
+const TGB_FMT_SUFS = { "": "", "HTML": "_html", "Markdown": "_md", "MarkdownV2": "_md2" };
 /* ---------- 格式互转：以「安全 HTML」为中间表示，在纯文本/HTML/Markdown/MarkdownV2 间转换 ---------- */
 function tgbMsgProtectVars(s) {
   const vars = [];
@@ -4443,7 +4464,9 @@ function tgbMsgEditorToolsHtml(mode) {
       (t.label ? "<span>" + tgbEsc(t.label) + "</span>" : "") + "</button>";
   }).join("");
 }
-function tgbMsgEditorHtml(n) {
+function tgbMsgEditorHtml(n, base, opts) {
+  base = base || "text";
+  opts = opts || {};
   const p = n.params || {};
   const mode = (p.parse_mode || "").trim();
   const m = tgbMsgMode(mode);
@@ -4453,22 +4476,82 @@ function tgbMsgEditorHtml(n) {
       tgbEsc(x.label) + "</button>";
   }).join("");
   const panes = TGB_FMT_MODES.map(function (x) {
-    const val = Object.prototype.hasOwnProperty.call(p, x.k) ? p[x.k]
-      : ((x.v === mode && x.v) ? (p.text || "") : "");
+    const k = base + TGB_FMT_SUFS[x.v];
+    const val = Object.prototype.hasOwnProperty.call(p, k) ? p[k]
+      : ((x.v === mode && x.v) ? (p[base] || "") : "");
     return '<div class="tgb-me-pane' + (x.v === mode ? " active" : "") +
-      '" data-fmt="' + tgbEsc(x.v) + '"><textarea data-k="' + tgbEsc(x.k) +
-      '" rows="5" placeholder="' + tgbEsc(x.ph) + '">' + tgbEsc(val) + "</textarea></div>";
+      '" data-fmt="' + tgbEsc(x.v) + '"><textarea data-k="' + tgbEsc(k) +
+      '" rows="' + (opts.rows || 5) + '" placeholder="' + tgbEsc(x.ph) + '">' + tgbEsc(val) + "</textarea></div>";
   }).join("");
-  return '<div class="tgb-field tgb-msg-ed"><label>消息内容<span class="tgb-me-lbl-tip">切换格式自动转换内容 · 上方标签与工具栏快捷编辑</span></label>' +
+  const label = opts.label || "消息内容";
+  return '<div class="tgb-field tgb-msg-ed" data-me-base="' + tgbEsc(base) + '"><label>' + tgbEsc(label) +
+    '<span class="tgb-me-lbl-tip">切换格式自动转换内容 · 上方标签与工具栏快捷编辑</span></label>' +
     '<div class="tgb-me-tabs">' + tabs + "</div>" +
     '<div class="tgb-me-tools">' + tgbMsgEditorToolsHtml(mode) + "</div>" +
     '<div class="tgb-me-panes">' + panes + "</div>" +
     '<div class="tgb-me-tip"><i class="bi bi-info-circle"></i> ' + tgbEsc(m.tip) + "</div>" +
-    '<input type="hidden" data-k="parse_mode" value="' + tgbEsc(mode) + '"></div>';
+    '<input type="hidden" class="tgb-me-mode" data-k="parse_mode" value="' + tgbEsc(mode) + '"></div>';
+}
+/* ---------- 万能代码卡片：CodeMirror 代码编辑器（Python 语法高亮） ----------
+   原始 textarea 保留为表单值载体（data-k 收集 / 双向同步都走它），
+   CodeMirror 只做显示与编辑，变化时回写 textarea 并派发 input 事件。 */
+function tgbCodeEditorInit(scope) {
+  if (!scope || !window.CodeMirror) return;
+  scope.querySelectorAll("textarea.tgb-code-ta").forEach(function (ta) {
+    if (ta._tgbCm) return;
+    const host = document.createElement("div");
+    host.className = "tgb-code-cm";
+    ta.parentNode.insertBefore(host, ta.nextSibling);
+    ta.style.display = "none";
+    const cm = CodeMirror(host, {
+      value: ta.value || "",
+      mode: "python",
+      theme: (typeof ideCmTheme === "function") ? ideCmTheme() : "material-darker",
+      lineNumbers: true,
+      lineWrapping: true,
+      matchBrackets: true,
+      autoCloseBrackets: true,
+      indentUnit: 4,
+      tabSize: 4,
+      indentWithTabs: false,
+      extraKeys: {
+        Tab: function (c) {
+          if (c.somethingSelected()) c.indentSelection("add");
+          else c.replaceSelection("    ", "end");
+        },
+        "Shift-Tab": function (c) { c.indentSelection("subtract"); }
+      }
+    });
+    ta._tgbCm = cm;
+    cm.on("change", function () {
+      const v = cm.getValue();
+      if (ta.value !== v) {
+        ta.value = v;
+        ta.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
+    ta.addEventListener("input", function () {
+      if (cm.getValue() !== ta.value) cm.setValue(ta.value);
+    });
+    if (typeof ensureMode === "function") {
+      ensureMode("py").then(function (m) {
+        if (m && ta._tgbCm === cm) cm.setOption("mode", m);
+      }).catch(function () {});
+    }
+    cm.setSize("100%", null);
+    setTimeout(function () { try { cm.refresh(); } catch (_) {} }, 0);
+  });
+}
+function tgbCodeEditorSync(scope) {
+  if (!scope) return;
+  scope.querySelectorAll("textarea.tgb-code-ta").forEach(function (ta) {
+    const cm = ta._tgbCm;
+    if (cm && cm.getValue() !== ta.value) cm.setValue(ta.value);
+  });
 }
 function tgbMsgEditorApplyMode(root) {
   if (!root) return;
-  const hid = root.querySelector('input[data-k="parse_mode"]');
+  const hid = root.querySelector("input.tgb-me-mode");
   const mode = (hid ? hid.value : "").trim();
   root.querySelectorAll(".tgb-me-tab").forEach(function (b) {
     b.classList.toggle("active", b.dataset.fmt === mode);
@@ -4481,14 +4564,15 @@ function tgbMsgEditorApplyMode(root) {
   const tip = root.querySelector(".tgb-me-tip");
   if (tip) tip.innerHTML = '<i class="bi bi-info-circle"></i> ' + tgbEsc(tgbMsgMode(mode).tip);
 }
-function tgbMsgEditorSetMode(root, mode) {
-  const hid = root && root.querySelector('input[data-k="parse_mode"]');
+function tgbMsgEditorSetMode(ed, mode) {
+  if (!ed) return;
+  const hid = ed.querySelector("input.tgb-me-mode");
   if (!hid) return;
   const old = (hid.value || "").trim();
   // 切换标签时把当前格式内容自动转换成目标格式，写入目标输入框
-  const fromPane = root.querySelector(".tgb-me-pane.active");
+  const fromPane = ed.querySelector(".tgb-me-pane.active");
   const fromTa = fromPane && fromPane.querySelector("textarea");
-  const toTa = root.querySelector('.tgb-me-pane[data-fmt="' + mode + '"] textarea');
+  const toTa = ed.querySelector('.tgb-me-pane[data-fmt="' + mode + '"] textarea');
   if (fromTa && toTa && old !== mode) {
     const converted = tgbMsgConvertFormat(fromTa.value, old, mode);
     if (toTa.value !== converted) {
@@ -4500,11 +4584,28 @@ function tgbMsgEditorSetMode(root, mode) {
   hid.value = mode;
   hid.dispatchEvent(new Event("input", { bubbles: true }));
   hid.dispatchEvent(new Event("change", { bubbles: true }));
-  tgbMsgEditorApplyMode(root);
-  const peer = tgbFloatPeer(root);
-  if (peer) tgbMsgEditorApplyMode(peer);
+  tgbMsgEditorApplyMode(ed);
+  // 同一表单（右栏 / 悬浮框）与对侧表单里共享 parse_mode 的编辑器同步切换
+  const formRoot = ed.closest("#tgbNodeFloat,#tgbInspector") || ed.parentElement;
+  const syncOthers = function (scope, skip) {
+    if (!scope) return;
+    scope.querySelectorAll(".tgb-msg-ed").forEach(function (other) {
+      if (other === skip) { tgbMsgEditorApplyMode(other); return; }
+      const oh = other.querySelector("input.tgb-me-mode");
+      if (oh && oh.value !== mode) {
+        oh.value = mode;
+        oh.dispatchEvent(new Event("input", { bubbles: true }));
+        oh.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+      tgbMsgEditorApplyMode(other);
+    });
+  };
+  syncOthers(formRoot, ed);
+  const peer = tgbFloatPeer(formRoot);
+  syncOthers(peer, null);
 }
 function tgbMsgEditorTool(root, btn) {
+  if (!root) return;
   const pane = root.querySelector(".tgb-me-pane.active");
   const ta = pane && pane.querySelector("textarea");
   if (!ta) return;
@@ -4849,14 +4950,19 @@ function tgbNodeFormHtml(n, scope) {
   const p = n.params || {};
   const F = function (id) { return tgbFid(id, scope); };
   const isRichMsg = n.type === "action.reply";
+  const richBases = TGB_RICH_FIELDS[n.type] || null;
   const fields = (spec.fields || []).map(function (f) {
     if (isRichMsg && (f.key === "text" || f.key === "parse_mode")) {
       return f.key === "text" ? tgbMsgEditorHtml(n) : "";
     }
+    if (richBases && (f.key === "parse_mode" || richBases.indexOf(f.key) >= 0)) {
+      return richBases.indexOf(f.key) >= 0 ? tgbMsgEditorHtml(n, f.key, { label: f.label }) : "";
+    }
     const val = tgbEsc(p[f.key] == null ? (f.value || "") : p[f.key]);
     let ctl;
     if (f.type === "textarea") {
-      ctl = '<textarea data-k="' + tgbEsc(f.key) + '" placeholder="' + tgbEsc(f.placeholder || "") +
+      const taCls = (n.type === "action.code" && f.key === "code") ? ' class="tgb-code-ta"' : "";
+      ctl = '<textarea' + taCls + ' data-k="' + tgbEsc(f.key) + '" placeholder="' + tgbEsc(f.placeholder || "") +
         '" rows="' + (f.rows || 3) + '">' + val + "</textarea>";
     } else if (f.type === "select") {
       const isDb = f.options_key === "db_conns";
@@ -5204,6 +5310,7 @@ function tgbRenderInspector() {
     tgbNodeFormHtml(n, "side") +
     '<button class="tgb-btn danger" id="tgbDelNode" style="margin-top:6px"><i class="bi bi-trash"></i> 删除该节点</button>';
   tgbMsgEditorApplyMode(box);
+  tgbCodeEditorInit(box);
   tgbKbPreviewRefresh();
   tgbBindFormExtras(box, n, "side");
   tgbFloatSyncOnRender();
@@ -5470,6 +5577,23 @@ function tgbCSearchStep(delta) {
   if (i < 0) i = res.length - 1;
   if (i >= res.length) i = 0;
   tgbCSearchFocus(i);
+}
+
+/* 模拟窗口消息 → 画布定位：选中来源节点、居中显示并短暂高亮（供气泡右上角编辑图标调用） */
+function tgbSimLocateNode(nid) {
+  if (!nid) return;
+  const n = (tgbGraph().nodes || []).find(function (x) { return x && x.id === nid; });
+  if (!n) { toast("未找到来源节点（可能已被删除）", "err"); return; }
+  TGB.selectedId = n.id; TGB.selectedIds = [n.id]; TGB.selectedEdge = "";
+  tgbRenderCanvas();
+  tgbRenderInspector();
+  tgbCSearchCenter(n);
+  const nbox = $("tgbNodes");
+  const el = nbox ? nbox.querySelector('.tgb-node[data-id="' + nid + '"]') : null;
+  if (el) {
+    el.classList.add("srch-hit");
+    setTimeout(function () { el.classList.remove("srch-hit"); }, 1800);
+  }
 }
 
 function tgbBindWorkbench() {
@@ -5802,6 +5926,8 @@ function tgbFloatSyncInto(root) {
     if (dst.tagName === "SELECT") dst.dispatchEvent(new Event("change", { bubbles: true }));
     else delete dst.dataset.syncing;
   });
+  tgbCodeEditorSync(root);
+  tgbCodeEditorSync(peer);
   tgbMsgEditorApplyMode(peer);
   tgbNfPreviewRefresh();
 }
@@ -5844,6 +5970,7 @@ function tgbFloatOpen() {
     '<div class="tgb-nf-foot"><span class="tgb-nf-desc">按 Esc 关闭 · 拖拽右下角可调整窗口大小</span>' +
       '<button class="tgb-btn primary" id="tgbNfDone"><i class="bi bi-check-lg"></i> 完成</button></div>';
   tgbMsgEditorApplyMode(el);
+  tgbCodeEditorInit(el);
   el.style.display = "flex";
   if (tgbFloatPos) {
     el.style.left = Math.max(0, Math.min(tgbFloatPos.left, window.innerWidth - 120)) + "px";
@@ -5984,9 +6111,9 @@ function tgbBindNodeForm(root) {
     const kbvOpen = e.target.closest("[data-kbv-open]");
     if (kbvOpen) { tgbKbVizOpen(root, kbvOpen); return; }
     const tabBtn = e.target.closest(".tgb-me-tab");
-    if (tabBtn) { tgbMsgEditorSetMode(root, tabBtn.dataset.fmt); return; }
+    if (tabBtn) { tgbMsgEditorSetMode(tabBtn.closest(".tgb-msg-ed"), tabBtn.dataset.fmt); return; }
     const toolBtn = e.target.closest(".tgb-me-tool");
-    if (toolBtn) { tgbMsgEditorTool(root, toolBtn); return; }
+    if (toolBtn) { tgbMsgEditorTool(toolBtn.closest(".tgb-msg-ed"), toolBtn); return; }
     const el = e.target;
     if (el && (el.tagName === "TEXTAREA" || el.tagName === "INPUT") &&
         (el.dataset.k != null || el.dataset.nodeLabel != null)) {
@@ -6879,8 +7006,13 @@ function tgbSimChipsArrows() {
   if (r) r.classList.toggle("show", max > 2 && chips.scrollLeft < max - 2);
 }
 /* 消息文本：把 /命令（可带 @bot）高亮成 Telegram 蓝色可点击命令链接 */
-function tgbSimFmtText(txt) {
+function tgbSimFmtText(txt, pm) {
   const s = String(txt == null ? "" : txt);
+  // 节点显式指定解析模式（HTML / Markdown / MarkdownV2）时按该模式富文本渲染
+  const M = String(pm || "").trim();
+  if (M === "HTML" || M === "Markdown" || M === "MarkdownV2") {
+    return '<span class="tgb-nfp-stage tgb-sim-rich">' + tgbNfFmtRich(s, M) + "</span>";
+  }
   // 含 Telegram HTML 核心标签时按富文本渲染，与真实 Bot（parse_mode=HTML）效果一致
   if (/<(?:b|strong|i|em|u|ins|s|strike|del|code|pre|a|blockquote|tg-spoiler|tg-emoji)\b/i.test(s) ||
       /<span\s+class=["']tg-spoiler["']>/i.test(s)) {
@@ -7150,12 +7282,17 @@ function tgbSimRender() {
     const hasText = showText && !!txt;
     const check = isUser ? '<i class="bi bi-check2-all"></i>' : "";
     const tm = '<span class="tgb-sim-tm">' + tgbEsc(m.time || "") + check + "</span>";
+    // 悬停 Bot 消息时右上角显示「定位节点」编辑图标，点击跳到画布对应卡片
+    const editBtn = (!isUser && m.nodeId)
+      ? '<button type="button" class="tgb-sim-edit" data-sim="editnode" data-nid="' +
+        tgbEsc(m.nodeId) + '" title="在画布中定位此消息的编辑卡片"><i class="bi bi-pencil-square"></i></button>'
+      : "";
     const content = (poll || lottery || media || "") +
       (hasText
-        ? '<div class="tgb-sim-tx">' + tgbSimFmtText(txt) + tm + "</div>"
+        ? '<div class="tgb-sim-tx">' + tgbSimFmtText(txt, m.parseMode) + tm + "</div>"
         : '<div class="tgb-sim-tm-alone">' + tm + "</div>");
     return '<div class="tgb-sim-row ' + (isUser ? "me" : "bot") + '" data-si="' + idx + '">' +
-      '<div class="tgb-sim-msg">' +
+      '<div class="tgb-sim-msg">' + editBtn +
       '<div class="tgb-sim-bub">' + content + "</div>" +
       kb +
       "</div></div>";
@@ -7167,6 +7304,13 @@ function tgbSimRender() {
     box.dataset.richBound = "1";
     // 富文本卡片交互（剧透揭开 / 可展开引用 / 日期时间切换）、原生投票点选与抽奖重抽
     box.addEventListener("mousedown", function (e) {
+      const eb = e.target.closest('[data-sim="editnode"]');
+      if (eb) {
+        e.preventDefault();
+        e.stopPropagation();
+        tgbSimLocateNode(eb.getAttribute("data-nid") || "");
+        return;
+      }
       const sj = e.target.closest('[data-sim-lot="simjoin"]');
       if (sj) {
         e.preventDefault();
@@ -7271,7 +7415,8 @@ function tgbSimSend(text, opts) {
       const id = setTimeout(function () {
         tgbSimPush({ who: "bot", text: card.text || "", kind: card.kind || "text",
           media: card.media, mediaItems: card.media_items, markup: card.markup,
-          poll: card.poll, lottery: card.lottery });
+          poll: card.poll, lottery: card.lottery, parseMode: card.parse_mode || "",
+          nodeId: card.node_id || (card.lottery && card.lottery.node_id) || "" });
       }, 320 + i * 480);
       TGB.simTimers.push(id);
     });

@@ -1045,6 +1045,23 @@ html.theme-light .tgb-sim-resize:hover, html.theme-light .tgb-sim-resize.tgb-sim
   border: 6px solid transparent; border-right: 0; border-left-color: #2b5278;
 }
 .tgb-sim-row.me .tgb-sim-bub { background: #2b5278; color: #ffffff; border-bottom-right-radius: 4px; }
+/* 悬停 Bot 消息右上角的「定位编辑卡片」图标：点击在画布上选中并居中来源节点 */
+.tgb-sim-edit {
+  position: absolute; top: -9px; right: -9px; z-index: 3;
+  width: 20px; height: 20px; border-radius: 50%;
+  border: 1px solid rgba(108, 184, 242, .4);
+  background: #182533; color: #6cb8f2;
+  font-size: 11px; line-height: 1;
+  display: inline-flex; align-items: center; justify-content: center;
+  cursor: pointer; opacity: 0; visibility: hidden; pointer-events: none;
+  transition: opacity .12s ease, transform .12s ease, background .12s, color .12s;
+}
+.tgb-sim-row.bot:hover .tgb-sim-edit {
+  opacity: 1; visibility: visible; pointer-events: auto;
+}
+.tgb-sim-edit:hover {
+  background: #3390ec; color: #ffffff; border-color: #3390ec; transform: scale(1.12);
+}
 .tgb-sim-tx { display: inline; }
 /* Telegram 蓝色可点击命令链接（如 /start、/help） */
 .tgb-sim-cmd {
@@ -1296,6 +1313,11 @@ html.theme-light .tgb-sim-row.bot .tgb-sim-bub { background: #ffffff; color: #1f
 html.theme-light .tgb-sim-row.bot .tgb-sim-bub::after { border-right-color: #ffffff; }
 html.theme-light .tgb-sim-row.me .tgb-sim-bub { background: #effdde; color: #1f2328; }
 html.theme-light .tgb-sim-row.me .tgb-sim-bub::after { border-left-color: #effdde; }
+html.theme-light .tgb-sim-edit {
+  background: #ffffff; color: #0969da; border-color: rgba(9, 105, 218, .35);
+  box-shadow: 0 1px 3px rgba(31, 35, 40, .18);
+}
+html.theme-light .tgb-sim-edit:hover { background: #0969da; color: #ffffff; border-color: #0969da; }
 html.theme-light .tgb-sim-cmd { color: #1f8fd6; }
 html.theme-light .tgb-sim-cmd:hover { background: rgba(31, 143, 214, .12); color: #0b7fd4; }
 html.theme-light .tgb-sim-tm { color: #a1abb5; }
@@ -2494,3 +2516,14 @@ html.theme-light .tgb-sim-lot-camp .tgb-sim-lot-ft .tgb-sim-lot-btn:hover { back
 .tgb-sim-lot-setup { min-width: 236px; }
 .tgb-sim-lot-setup .tgb-sim-lot-hd > i { color: #f9a8d4; }
 html.theme-light .tgb-sim-lot-setup .tgb-sim-lot-hd > i { color: #be185d; }
+
+/* 万能代码卡片：等宽代码编辑框 */
+.tgb-code-ta { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace !important;
+  font-size: 12px !important; line-height: 1.55 !important; tab-size: 4; white-space: pre; }
+
+/* 万能代码卡片：CodeMirror 代码编辑器容器（高亮配色沿用 IDE 代码主题） */
+.tgb-code-cm { border: 1px solid #3a4552; border-radius: 7px; overflow: hidden; }
+.tgb-code-cm:focus-within { border-color: #3390ec; box-shadow: 0 0 0 2px rgba(51, 144, 236, .18); }
+.tgb-code-cm .CodeMirror { height: 232px; font-size: 12px; line-height: 1.55;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+html.theme-light .tgb-code-cm { border-color: #d0d7de; }

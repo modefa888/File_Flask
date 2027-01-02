@@ -43,7 +43,7 @@ _LOTTERY_PUBLISH_KEYS = (
     "admin_only_setup",
 )
 _MEDIA_TYPES = ("action.media_nav", "action.video_manage")
-_DB_TYPES = ("action.db_query", "action.save_db")
+_DB_TYPES = ("action.db_query", "action.save_db", "action.create_table")
 _GROUP_TYPES = ("action.group_settings", "action.member_manage", "action.channel_manage",
                 "action.chat_info", "action.user_manage", "trigger.newmember",
                 "trigger.join_request", "trigger.left_member", "trigger.channel_post",

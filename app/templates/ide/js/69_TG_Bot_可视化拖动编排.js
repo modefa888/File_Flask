@@ -71,6 +71,9 @@ const TGB = {
   flow: { nodes: {}, edges: {}, timers: [] },  // 测试执行路径高亮 + 连线传输特效
   varHint: null,           // 输入框 {{ 模板变量自动提示状态
   nfActiveVar: "",         // 实时预览中当前点选高亮的模板变量名
+  saveSqlOpen: false,      // 保存类节点表单里「绑定参数」是否展开
+  botTables: [],           // 当前 Bot 独立库数据表（含自定义表列结构），保存节点选表用
+  botTablesBot: "",        // botTables 对应的 Bot id
   nfReal: {},              // 实时效果内置变量真实值缓存：${botId}|${type}|${var} -> {available,value,hint,at}
   nfRealPending: {},       // 正在请求中的变量 key
   nfRealNow: {},           // 当前渲染节点可用的真实值：var -> string
@@ -81,6 +84,7 @@ const TGB = {
   aiChatOpen: false,       // AI 改画布对话侧板是否打开
   aiChatPerm: "full",      // AI 权限：full 全部权限(可改画布) / readonly 只读(仅问答建议，不改画布)
   aiChatMsgs: [],          // AI 对话记录 [{role:'user'|'assistant', content, imgs?, kind:''|'err'|'loading'}]
+  aiChatSid: "",           // 当前 AI 会话 id（localStorage 按 Bot 持久化，见 tgbAiHist*）
   aiChatImgs: [],          // 待发送图片 [{src:dataURL, name}]
   aiChatBusy: false,       // AI 修改请求进行中
   simPlayers: [],          // 当前模拟窗口里的 Plyr 播放器实例（重绘前销毁）
@@ -508,7 +512,7 @@ function tgbWizard() {
     '<button class="m-ok" id="tgbWizOk" style="display:none">创建并进入编排</button></div></div>';
   ov.classList.add("show");
   const openedAt = Date.now();
-  const close = function () { clearAiAuto(); ov.classList.remove("show"); ov.innerHTML = ""; };
+  const close = function () { clearAiAuto(); ov.classList.remove("show"); ov.innerHTML = ""; tgbClickThroughGuard(350); };
   const clearAiDraft = function () {
     if (!aiDraft && !aiBusy) return;
     clearAiAuto();
@@ -754,7 +758,8 @@ function tgbWizard() {
   });
   $("tgbWizCancel").onclick = close;
   $("tgbWizOk").onclick = function () { doCreate(false); };
-  ov.onmousedown = function (e) { if (Date.now() - openedAt > 320 && e.target === ov) close(); };
+  ov.onmousedown = function (e) { if (e.target === ov) e.preventDefault(); };
+  ov.onclick = function (e) { if (Date.now() - openedAt > 320 && e.target === ov) { e.stopPropagation(); close(); } };
   ov.onkeydown = function (e) { if (Date.now() - openedAt > 320 && e.key === "Escape") close(); };
   setTimeout(function () { const i = $("tgbWizAiDesc"); if (i) i.focus(); }, 0);
 }
@@ -808,7 +813,7 @@ function tgbExportModal(bot) {
     "</div></div>";
   ov.classList.add("show");
   const openedAt = Date.now();
-  const close = function () { ov.classList.remove("show"); ov.innerHTML = ""; };
+  const close = function () { ov.classList.remove("show"); ov.innerHTML = ""; tgbClickThroughGuard(350); };
   $("tgbExpCancel").onclick = close;
   const partsOf = function () {
     const p = [];
@@ -831,7 +836,8 @@ function tgbExportModal(bot) {
     tgbDownload("/api/tgbot/bots/" + encodeURIComponent(bot.id) + "/export_py",
       { include_token: inc }, "tgbot-standalone.zip");
   };
-  ov.onmousedown = function (e) { if (Date.now() - openedAt > 320 && e.target === ov) close(); };
+  ov.onmousedown = function (e) { if (e.target === ov) e.preventDefault(); };
+  ov.onclick = function (e) { if (Date.now() - openedAt > 320 && e.target === ov) { e.stopPropagation(); close(); } };
   ov.onkeydown = function (e) { if (Date.now() - openedAt > 320 && e.key === "Escape") close(); };
 }
 
@@ -961,9 +967,12 @@ function tgbBuildApp() {
     '<div class="tgb-aichat" id="tgbAiChatPanel" style="display:none">' +
     '<div class="tgb-ai-hd" id="tgbAiChatHd" title="按住拖动移动面板"><i class="bi bi-stars"></i><span class="tgb-ai-hd-t">AI 改画布</span>' +
     '<span class="tgb-ai-hd-sub">对话式新增 / 修改当前画布节点</span>' +
-    '<button class="tgb-ai-ico" id="tgbAiChatClear" title="清空对话记录"><i class="bi bi-eraser"></i></button>' +
+    '<button class="tgb-ai-ico" id="tgbAiChatNew" title="新建对话（当前对话自动保存到历史）"><i class="bi bi-plus-lg"></i></button>' +
+    '<button class="tgb-ai-ico" id="tgbAiChatHistBtn" title="历史对话"><i class="bi bi-clock-history"></i></button>' +
+    '<button class="tgb-ai-ico" id="tgbAiChatClear" title="清空当前对话记录"><i class="bi bi-eraser"></i></button>' +
     '<button class="tgb-ai-ico" id="tgbAiChatClose" title="关闭"><i class="bi bi-x-lg"></i></button>' +
     "</div>" +
+    '<div class="tgb-ai-hist scroll-thin" id="tgbAiChatHistPop" style="display:none"></div>' +
     '<div class="tgb-ai-curbot" id="tgbAiChatBotBar"><i class="bi bi-robot"></i>' +
     '<span class="tgb-ai-curbot-label">当前机器人</span>' +
     '<strong class="tgb-ai-curbot-name" id="tgbAiChatBotName">-</strong></div>' +
@@ -1531,6 +1540,7 @@ function tgbSelectBot(id, keepUndo) {
       canvases: [{ id: "main", name: "主画布", graph: _empty }], canvasId: "main", graph: _empty };
   }
   TGB.dirty = false;
+  tgbAiHistLoadForBot(id || "");   // 切 Bot 时载入该 Bot 自己的 AI 对话记录
   if (keepUndo) { TGB.undoBase = tgbGraphSnap(); TGB.undoMergeKey = ""; tgbSyncUndoButtons(); }
   else tgbUndoReset();
   tgbRenderSide();
@@ -1543,6 +1553,8 @@ function tgbSelectBot(id, keepUndo) {
   if (id && TGB.bottomTab === "db") tgbLoadDb(id);
   if (id && TGB.bottomTab === "vars") tgbLoadVars(id);
   else tgbVarsPrefetch(id || "");
+  if (id) tgbLoadBotTables(id);
+  else { TGB.botTables = []; TGB.botTablesBot = ""; }
   tgbRefreshMsgBadge();
 }
 
@@ -1669,7 +1681,7 @@ const TGB_CAT_TYPE_SUB = {
   "action.save_message": "action:data", "action.save_custom": "action:data",
   "action.save_db": "action:data", "action.query_messages": "action:data",
   "action.query_logs": "action:data", "action.db_query": "action:data",
-  "action.data_stats": "action:data",
+  "action.data_stats": "action:data", "action.create_table": "action:data",
   "action.log": "action:data",
   "action.ai": "action:ai", "action.http": "action:ai",
   "action.json": "action:ai", "action.template": "action:ai",
@@ -2490,7 +2502,7 @@ function tgbCanvasNewDialog() {
     '<button class="m-ok" id="tgbCvOk">创建画布</button></div></div>';
   ov.classList.add("show");
   const openedAt = Date.now();
-  const close = function () { ov.classList.remove("show"); ov.innerHTML = ""; };
+  const close = function () { ov.classList.remove("show"); ov.innerHTML = ""; tgbClickThroughGuard(350); };
   ov.querySelectorAll(".tgb-wiz-card").forEach(function (c) {
     c.onclick = function () {
       ov.querySelectorAll(".tgb-wiz-card").forEach(function (x) { x.classList.remove("sel"); });
@@ -2513,7 +2525,8 @@ function tgbCanvasNewDialog() {
     tgbMarkDirty();
     toast("已新建画布「" + nm + "」，保存 Bot 后生效", "ok");
   };
-  ov.onmousedown = function (e) { if (Date.now() - openedAt > 320 && e.target === ov) close(); };
+  ov.onmousedown = function (e) { if (e.target === ov) e.preventDefault(); };
+  ov.onclick = function (e) { if (Date.now() - openedAt > 320 && e.target === ov) { e.stopPropagation(); close(); } };
   ov.onkeydown = function (e) { if (Date.now() - openedAt > 320 && e.key === "Escape") close(); };
   setTimeout(function () { const i = $("tgbCvName"); if (i) { i.focus(); i.select(); } }, 0);
 }
@@ -3976,6 +3989,462 @@ function tgbNfSummaryHtml(spec, n, markVar) {
     '" style="color:' + tgbEsc(spec.color) + '"></i> 节点参数预览</div>' +
     '<div class="tgb-nfp-kvs">' + (fields || '<div class="tgb-nfp-empty">无参数</div>') + "</div></div>";
 }
+/* ---------- 数据库查询：实时效果按所选渲染模式把消息模板渲染成 Telegram 气泡 ---------- */
+/* 规范化 parse_mode（兼容大小写不一致的历史数据） */
+function tgbNfModeNorm(mode) {
+  const m = String(mode == null ? "" : mode).trim().toLowerCase();
+  if (m === "html") return "HTML";
+  if (m === "markdownv2") return "MarkdownV2";
+  if (m === "markdown") return "Markdown";
+  return "";
+}
+/* 按 parse_mode 取模板字段（与后端 _tpl_by_mode 一致：优先模式后缀键，空则回退 base 键） */
+function tgbNfTplByMode(p, base) {
+  const mode = tgbNfModeNorm(p.parse_mode);
+  const hit = p[base + (TGB_FMT_SUFS[mode] || "")];
+  return String((hit != null && hit !== "") ? hit : (p[base] == null ? "" : p[base]));
+}
+/* 数据库查询预览数据：有「运行测试」的真实结果用真实结果，否则按 SQL 列名造两行示例数据 */
+function tgbNfDbqData(n, p) {
+  const tr = TGB.nfTestResult;
+  if (tr && !tr.error && tr.nodeId === n.id && tr.res && Array.isArray(tr.res.rows)) {
+    return { cols: (tr.res.columns || []).map(String), rows: tr.res.rows || [], real: true };
+  }
+  const cols = tgbSqlSelectCols(String(p.sql == null ? "" : p.sql));
+  const list = cols.length ? cols : ["content", "cnt"];
+  const numRe = /(^|_)(cnt|count|num|total|votes?|score|amount|price|qty)(_|$)/i;
+  const rows = [1, 2].map(function (idx) {
+    return list.map(function (c) { return numRe.test(c) ? String(4 - idx) : ("示例" + idx); });
+  });
+  return { cols: list, rows: rows, real: false };
+}
+/* 展开数据库查询模板：{{#rows}} 逐行块（块内 {{i}} / {{row.列名}}）与 {{count}} {{columns}} {{header}} {{list}}，规则与后端 expand_db_rows_tpl 一致 */
+function tgbNfDbqExpand(tpl, cols, rows, mode) {
+  const html = tgbNfModeNorm(mode) === "HTML";
+  const list = (cols || []).map(String);
+  const header = list.join(" | ");
+  const vals = function (row) {
+    if (Array.isArray(row)) return row;
+    if (row && typeof row === "object") return list.map(function (c) { return row[c]; });
+    return [row];
+  };
+  const plain = function (row) {
+    return vals(row).map(function (v) { return v == null ? "" : String(v); }).join(" | ").slice(0, 300);
+  };
+  const cell = function (row, key) {
+    const vs = vals(row);
+    let v = "";
+    const idx = list.indexOf(key);
+    if (idx >= 0 && idx < vs.length) v = vs[idx];
+    else if (/^\d+$/.test(key) && Number(key) < vs.length) v = vs[Number(key)];
+    v = v == null ? "" : String(v);
+    return html ? v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") : v;
+  };
+  const out = String(tpl == null ? "" : tpl).replace(/\{\{#\s*rows\s*\}\}([\s\S]*?)\{\{\/\s*rows\s*\}\}/g, function (_, body) {
+    if (!rows.length) return "";
+    return rows.map(function (row, idx) {
+      return body
+        .replace(/\{\{\s*row\.([^}]+?)\s*\}\}/g, function (_, k) { return cell(row, k.trim()); })
+        .replace(/\{\{\s*i\s*\}\}/g, String(idx + 1));
+    }).join("\n");
+  });
+  const all = { count: String(rows.length), columns: header, header: header, list: rows.map(plain).join("\n") };
+  return out.replace(/\{\{\s*([\w.]+)\s*\}\}/g, function (m, k) {
+    if (Object.prototype.hasOwnProperty.call(all, k)) return all[k];
+    if (k === "i" || k.indexOf("row.") === 0) return ""; // 块外无行上下文，真实发送时为空
+    return m;
+  });
+}
+/* 数据库查询实时效果：纯文本 / HTML / Markdown / MarkdownV2 四种渲染都走 tgbNfFmtRich，与真实发送效果一致 */
+function tgbNfDbqPreviewHtml(n, p, active) {
+  const mode = tgbNfModeNorm(p.parse_mode);
+  const tpl = tgbNfTplByMode(p, "template");
+  const data = tgbNfDbqData(n, p);
+  let html, tip;
+  if (!tpl.trim()) {
+    // 模板留空 = 后端默认版式：🗄 + 查询返回 N 行 / 表头 / 每行一条（纯文本）
+    const lines = ["查询返回 " + data.rows.length + " 行"];
+    const header = data.cols.join(" | ");
+    if (header) lines.push(header);
+    data.rows.forEach(function (row) {
+      const vs = Array.isArray(row) ? row : (row && typeof row === "object" ? data.cols.map(function (c) { return row[c]; }) : [row]);
+      lines.push(vs.map(function (v) { return v == null ? "" : String(v); }).join(" | ").slice(0, 300));
+    });
+    html = tgbNfFmtRich("🗄 " + lines.join("\n"), "", active, true);
+    tip = "未填写消息模板 · 按默认版式发送（纯文本）";
+  } else {
+    let raw = tgbNfDbqExpand(tpl, data.cols, data.rows, mode);
+    if (!String(raw).trim()) raw = "查询没有返回数据";
+    html = tgbNfFmtRich(raw, mode, active);
+    tip = (data.real ? "按「运行测试」的真实查询结果渲染" : "示例数据预览 · 点「运行测试」用真实结果渲染") +
+      " · 渲染模式：" + (mode || "纯文本");
+  }
+  return '<div class="tgb-nfp-dbq">' +
+    tgbNfBubble(html || '<span class="tgb-nfp-ph">（消息内容为空）</span>', "") +
+    '<div class="tgb-nfp-dbq-tip"><i class="bi bi-info-circle"></i> ' + tgbEsc(tip) + "</div></div>";
+}
+/* ---------- 保存类节点：展示内置写入 tgbot_saved 的 INSERT SQL 与绑定参数（与后端 add_saved 落库字段一致） ---------- */
+const TGB_SAVED_COLS = ["id", "bot_id", "bot_name", "kind", "tag", "chat_id",
+  "first_name", "username", "content", "extra", "target", "created_at"];
+function tgbNfCopySql(text) {
+  const txt = String(text == null ? "" : text);
+  if (!txt) return;
+  const done = function () { toast("已复制 SQL 语句", "ok"); };
+  const fail = function () { toast("复制失败，请手动选中复制", "err"); };
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(txt).then(done).catch(function () {
+        if (tgbPhCopyFallback(txt)) done(); else fail();
+      });
+    } else if (tgbPhCopyFallback(txt)) done(); else fail();
+  } catch (e) { fail(); }
+}
+/* 与后端 _parse_kv 一致：JSON 对象或每行 键=值 */
+function tgbNfParseKv(raw) {
+  const s = String(raw == null ? "" : raw).trim();
+  const out = {};
+  if (!s) return out;
+  if (s.charAt(0) === "{") {
+    try {
+      const o = JSON.parse(s);
+      if (o && typeof o === "object" && !Array.isArray(o)) {
+        Object.keys(o).forEach(function (k) {
+          const kk = String(k).trim();
+          if (kk) out[kk] = o[k] == null ? "" : String(o[k]);
+        });
+      }
+    } catch (e) { /* 非法 JSON：后端按空映射处理 */ }
+    return out;
+  }
+  s.split("\n").forEach(function (line) {
+    line = line.trim();
+    if (!line || line.charAt(0) === "#") return;
+    const i = line.indexOf("=");
+    if (i <= 0) return;
+    const k = line.slice(0, i).trim();
+    if (k) out[k] = line.slice(i + 1).trim();
+  });
+  return out;
+}
+/* 后端 add_saved 实际执行的参数化 INSERT（列顺序一致） */
+function tgbNfSavedSqlText() {
+  return "INSERT INTO tgbot_saved\n  (id, bot_id, bot_name, kind, tag, chat_id,\n   first_name, username, content, extra, target, created_at)\nVALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+}
+function tgbNfSqlHighlight(sql, table) {
+  let h = tgbEsc(sql)
+    .replace(/\b(INSERT INTO|VALUES)\b/g, '<span class="tgb-sq-act">$1</span>')
+    .replace(/\?/g, '<span class="tgb-sq-ph">?</span>');
+  const et = tgbEsc(String(table || ""));
+  if (et) {
+    const idx = h.indexOf(et);
+    if (idx >= 0) {
+      h = h.slice(0, idx) + '<span class="tgb-sq-tbl">' + et + "</span>" + h.slice(idx + et.length);
+    }
+  }
+  return h;
+}
+/* 高亮当前点选的 {{变量}}：在渲染值里首次出现该变量示例值的位置加标记 */
+function tgbNfVarHi(rendered, raw, active) {
+  const h = tgbEsc(String(rendered == null ? "" : rendered));
+  if (!active) return h;
+  const rawStr = String(raw == null ? "" : raw);
+  const re = /\{\{\s*([\w.]+)\s*\}\}/g;
+  let hit = false, m;
+  while ((m = re.exec(rawStr)) !== null) { if (m[1] === active) { hit = true; break; } }
+  if (!hit) return h;
+  const sv = tgbNfSampleVal(active);
+  const svEsc = tgbEsc(sv == null ? "" : String(sv));
+  if (!svEsc) return h;
+  const idx = h.indexOf(svEsc);
+  if (idx < 0) return h;
+  return h.slice(0, idx) + '<span class="tgb-nfp-var-on" title="' + tgbEsc("{{" + active + "}}") + '">' +
+    svEsc + "</span>" + h.slice(idx + svEsc.length);
+}
+/* 自定义表列名自动匹配（与后端 _auto_field_value 规则对齐的预览实现） */
+const TGB_NF_COL_ALIAS = {
+  content: "text", message: "text", msg: "text", body: "text", message_text: "text",
+  user_text: "text", user_message: "text", msg_content: "text", message_body: "text",
+  reply: "text", description: "text",
+  user_id: "chat_id", sender_id: "chat_id", from_id: "chat_id", cid: "chat_id",
+  chat: "chat_id", peer_id: "chat_id", tg_id: "chat_id", group_id: "chat_id",
+  user_name: "first_name", nickname: "first_name", nick: "first_name", sender: "first_name",
+  from_name: "first_name", from_user: "first_name", full_name: "first_name",
+  real_name: "first_name", display_name: "first_name",
+  uname: "username", tg_username: "username", account: "username",
+  cmd: "command", callback_data: "callback", arguments: "args", new_members: "member_names",
+  media_kind: "media_type", media_id: "file_id", filename: "file_name", media_url: "file_id",
+  url: "file_id", response: "http_response", resp: "http_response",
+  api_response: "http_response", bot: "bot_name", botname: "bot_name",
+  msg_id: "message_id", update_id: "message_id"
+};
+const TGB_NF_COL_ALIAS_ZH = {
+  "内容": "text", "消息": "text", "消息内容": "text", "正文": "text", "文本": "text",
+  "留言": "text", "回复内容": "text", "描述": "text",
+  "聊天id": "chat_id", "会话id": "chat_id", "群id": "chat_id", "用户id": "chat_id",
+  "发送者id": "chat_id", "会话": "chat_id", "聊天号": "chat_id", "聊天编号": "chat_id",
+  "昵称": "first_name", "姓名": "first_name", "名字": "first_name", "用户昵称": "first_name",
+  "发送人": "first_name", "用户姓名": "first_name",
+  "用户名": "username", "tg用户名": "username", "账号": "username", "用户账号": "username",
+  "命令": "command", "指令": "command", "参数": "args", "回调": "callback",
+  "回调数据": "callback", "按钮值": "callback", "媒体类型": "media_type",
+  "文件类型": "media_type", "文件": "file_name", "文件名": "file_name", "文件id": "file_id",
+  "说明": "caption", "标题": "caption", "标签": "tag", "备注": "tag", "分类": "tag",
+  "机器人": "bot_name", "机器人名称": "bot_name", "bot名称": "bot_name", "消息id": "message_id",
+  "时间": "__time__", "创建时间": "__time__", "记录时间": "__time__", "添加时间": "__time__",
+  "更新时间": "__time__", "时间戳": "__time__", "日期": "__date__", "创建日期": "__date__",
+  "统计日期": "__date__"
+};
+const TGB_NF_TIME_COLS = { created_at: 1, created_time: 1, create_time: 1, created: 1, time: 1,
+  timestamp: 1, ts: 1, add_time: 1, insert_time: 1, updated_at: 1, update_time: 1, update_at: 1,
+  modify_time: 1, modified_at: 1, ctime: 1, mtime: 1, createdon: 1, insert_at: 1, save_time: 1 };
+const TGB_NF_DATE_COLS = { date: 1, created_date: 1, day: 1, stat_date: 1, dt: 1,
+  created_day: 1, insert_date: 1 };
+function tgbNfMatchColValue(col, mapCtx) {
+  const nm = String((col && col.name) || "").trim();
+  const key = nm.toLowerCase().replace(/[^a-z0-9_]/g, "_");
+  const raw = nm.replace(/[\s\-_]+/g, "").toLowerCase();
+  const dtype = String((col && col.type) || "").toLowerCase();
+  const df = String((col && col.default) || "");
+  if (df && df !== "None") return null;
+  if (col && col.pk && /int|serial/.test(dtype)) return null;
+  const has = function (k) { return Object.prototype.hasOwnProperty.call(mapCtx, k); };
+  if (has(key) && key !== "vars" && key !== "update") {
+    return String(mapCtx[key] == null ? "" : mapCtx[key]);
+  }
+  const src = TGB_NF_COL_ALIAS[key] || TGB_NF_COL_ALIAS_ZH[raw] || "";
+  const stamp = function () { return String(Math.floor(Date.now() / 1000)); };
+  if (src === "__time__" || src === "__date__") {
+    if (src === "__date__" || TGB_NF_DATE_COLS[key]) return tgbNfTimeFmt(Date.now() / 1000, "%Y-%m-%d");
+    if (/int|serial|real|num/.test(dtype)) return stamp();
+    return tgbNfTimeFmt(Date.now() / 1000, "%Y-%m-%d %H:%M:%S");
+  }
+  if (src && has(src) && String(mapCtx[src] == null ? "" : mapCtx[src]) !== "") {
+    return String(mapCtx[src]);
+  }
+  if (TGB_NF_TIME_COLS[key]) {
+    if (/int|serial|real|num/.test(dtype)) return stamp();
+    return tgbNfTimeFmt(Date.now() / 1000, "%Y-%m-%d %H:%M:%S");
+  }
+  if (TGB_NF_DATE_COLS[key]) return tgbNfTimeFmt(Date.now() / 1000, "%Y-%m-%d");
+  return null;
+}
+/* 保存节点写入内容（tag / content / 附加字段 / 目标表），内置表与自定义表预览共用 */
+function tgbNfSavedSpec(n, p) {
+  const t = n.type;
+  const ctx = function (k) {
+    const v = tgbNfSampleVal(k);
+    return v == null ? "" : String(v);
+  };
+  let kind = "custom", tagRaw = "", contentRaw = "", extraRaw = "", extraKv = {}, metaOn = false, table = "";
+  if (t === "action.save_message") {
+    kind = "user_message";
+    table = String(p.table == null ? "" : p.table).trim() || "tgbot_saved";
+    tagRaw = String(p.tag == null ? "" : p.tag);
+    contentRaw = String(p.content == null ? "" : p.content);
+    if (String(p.include_meta == null ? "1" : p.include_meta) !== "0") {
+      metaOn = true;
+      ["command", "args", "callback", "media_type", "file_id", "file_name", "caption", "member_names"]
+        .forEach(function (k) { const v = ctx(k); if (v) extraKv[k] = v; });
+    }
+  } else if (t === "action.save_custom") {
+    kind = "custom";
+    table = String(p.table == null ? "" : p.table).trim() || "tgbot_saved";
+    tagRaw = String(p.tag == null ? "" : p.tag);
+    contentRaw = String(p.content == null ? "" : p.content);
+    extraRaw = String(p.extra == null ? "" : p.extra);
+    extraKv = tgbNfParseKv(tgbNfRenderText(extraRaw));
+  } else {
+    kind = "database";
+    table = tgbNfRenderText(String(p.table == null ? "" : p.table)).trim() || "tgbot_saved";
+    tagRaw = String(p.tag == null ? "" : p.tag);
+    contentRaw = tgbNfTplByMode(p, "template");
+    extraRaw = String(p.override != null ? p.override : (p.columns || ""));
+    extraKv = tgbNfParseKv(tgbNfRenderText(extraRaw));
+  }
+  const tag = tgbNfRenderText(tagRaw) ||
+    (t === "action.save_message" ? "用户消息" : t === "action.save_db" ? "数据库写入" : "自定义信息");
+  let content = tgbNfRenderText(contentRaw);
+  if (t === "action.save_message" && !content) content = ctx("text");
+  if (t === "action.save_db" && !content) content = ctx("text") || ctx("caption");
+  const extraVal = Object.keys(extraKv).length ? JSON.stringify(extraKv) : "";
+  return { t: t, table: table, kind: kind, tagRaw: tagRaw, tag: tag, contentRaw: contentRaw,
+           content: content, extraRaw: extraRaw, extraKv: extraKv, extraVal: extraVal, metaOn: metaOn };
+}
+/* 收集保存节点各列的实际写入值：tgbot_saved 固定 12 列；自定义表按真实列结构自动匹配（表不存在返回 null） */
+function tgbNfSavedBind(n, p) {
+  const sp = tgbNfSavedSpec(n, p);
+  const d = TGB.draft || {};
+  const ctx = function (k) {
+    const v = tgbNfSampleVal(k);
+    return v == null ? "" : String(v);
+  };
+  const now = Math.floor(Date.now() / 1000);
+  if (sp.table === "tgbot_saved") {
+    let extraVal = sp.extraVal, extraNote = "";
+    if (sp.t === "action.save_message") {
+      extraNote = sp.metaOn
+        ? "随消息附带（command / args / callback / media_type / file_id / file_name / caption / member_names 中的非空项）"
+        : "已关闭「附带消息元信息」，留空";
+    } else if (sp.t === "action.save_custom") {
+      if (sp.extraRaw.trim()) extraNote = "来自「附加字段」，解析后以 JSON 存入 extra";
+    } else {
+      const fields = ["chat_id", "first_name", "username", "content", "tag", "bot_id", "created_at"]
+        .concat(Object.keys(sp.extraKv));
+      extraVal = JSON.stringify({ table: sp.table, fields: fields, auto: true });
+      extraNote = "记录目标表名与命中的字段";
+    }
+    return [
+      { col: "id", val: "自动生成 12 位随机 ID", auto: true },
+      { col: "bot_id", val: String(d.id || "当前 Bot ID"), auto: true },
+      { col: "bot_name", val: String(d.name || ctx("bot_name")) },
+      { col: "kind", val: sp.kind, auto: true },
+      { col: "tag", val: sp.tag, raw: sp.tagRaw },
+      { col: "chat_id", val: ctx("chat_id") },
+      { col: "first_name", val: ctx("first_name") },
+      { col: "username", val: ctx("username") },
+      { col: "content", val: sp.content, raw: sp.contentRaw },
+      { col: "extra", val: extraVal, raw: sp.extraRaw, note: extraNote },
+      { col: "target", val: sp.t === "action.save_db" ? ("builtin/" + sp.table) : "", auto: true },
+      { col: "created_at", val: String(now), note: "运行时的 Unix 时间戳" }
+    ];
+  }
+  const info = tgbBotTableInfo(sp.table);
+  if (!info) return null;
+  const varsMap = {};
+  (TGB.customVars || []).forEach(function (r) {
+    if (r && r.name) varsMap[r.name] = String(r.value == null ? "" : r.value);
+  });
+  const mapCtx = {
+    text: sp.content, content: sp.content, tag: sp.tag, kind: sp.kind,
+    chat_id: ctx("chat_id"), first_name: ctx("first_name"), username: ctx("username"),
+    command: ctx("command"), args: ctx("args"), callback: ctx("callback"),
+    media_type: ctx("media_type"), file_id: ctx("file_id"), file_name: ctx("file_name"),
+    caption: ctx("caption"), member_names: ctx("member_names"), message_id: ctx("message_id"),
+    bot_id: String(d.id || ""), bot_name: String(d.name || ctx("bot_name")),
+    vars: varsMap
+  };
+  Object.keys(sp.extraKv || {}).forEach(function (k) {
+    const kk = String(k || "").trim();
+    if (kk) mapCtx[kk] = String(sp.extraKv[k] == null ? "" : sp.extraKv[k]);
+  });
+  return (info.columns || []).filter(function (c) {
+    // 自增整型主键（如 id INTEGER PRIMARY KEY AUTOINCREMENT）：插入时自动生成，不参与字段映射
+    const dtype = String(c.type || "").toLowerCase();
+    return !(c.pk && /int|serial/.test(dtype));
+  }).map(function (c) {
+    const nm = String(c.name || "");
+    let v = tgbNfMatchColValue(c, mapCtx);
+    if (nm === "extra" && sp.extraVal) v = sp.extraVal;
+    if (Object.prototype.hasOwnProperty.call(sp.extraKv, nm)) {
+      v = String(sp.extraKv[nm] == null ? "" : sp.extraKv[nm]);
+    }
+    if (v == null || v === "") {
+      return { col: nm, val: "", skip: true, raw: "", note: "未匹配到值：入库时使用该列默认值 / NULL" };
+    }
+    let raw = "";
+    if (v === sp.content) raw = sp.contentRaw;
+    else if (v === sp.tag) raw = sp.tagRaw;
+    else if (v === sp.extraVal) raw = sp.extraRaw;
+    return { col: nm, val: v, raw: raw };
+  });
+}
+/* 「写入 SQL」卡片：节点表单（compact）+ 实时效果共用；按目标表区分内置 tgbot_saved 与自定义固定字段表 */
+function tgbNfSavedCardHtml(n, p, opts) {
+  opts = opts || {};
+  const active = opts.active || "";
+  const compact = !!opts.compact;
+  // 外部数据库目标：运行时按目标表列动态匹配，给出说明而非固定内置表 SQL
+  if (n.type === "action.save_db" && String(p.conn || "").trim()) {
+    const conns = (TGB.meta && TGB.meta.db_conns) || [];
+    const connId = String(p.conn).trim();
+    const c = conns.filter(function (x) { return String(x.id) === connId; })[0];
+    const table = tgbNfRenderText(String(p.table == null ? "" : p.table)).trim() || "tgbot_saved";
+    const sql = "INSERT INTO " + ((c ? c.name : connId) + "." + table) + "\n  (<自动匹配的列>)\nVALUES (?, ?, …)";
+    return '<div class="tgb-sq-wrap">' +
+      '<div class="tgb-sq-hd"><span class="tgb-sq-title">' +
+      '<i class="bi bi-database-up"></i> 外部数据库写入 SQL（运行时生成）</span></div>' +
+      '<pre class="tgb-sq-code">' + tgbNfSqlHighlight(sql) + "</pre>" +
+      '<div class="tgb-sq-tip"><i class="bi bi-info-circle"></i> 目标连接「' + tgbEsc(c ? c.name : connId) +
+      (c && c.kind ? " · " + tgbEsc(c.kind) : "") +
+      '」：运行时按目标表实际列名自动匹配字段并参数化 INSERT；可在表单点「查看自动匹配字段」预览列映射，「额外 / 覆盖字段」优先生效。</div></div>';
+  }
+  const sp = tgbNfSavedSpec(n, p);
+  const isCustom = sp.table !== "tgbot_saved";
+  const rows = tgbNfSavedBind(n, p);
+  const missing = isCustom && !rows;
+  let sql = "";
+  if (!isCustom) {
+    sql = tgbNfSavedSqlText();
+  } else if (missing) {
+    sql = "INSERT INTO " + sp.table + "\n  (<表的字段>)\nVALUES (?, …)";
+  } else {
+    const useCols = rows.filter(function (r) { return !r.skip; });
+    const colNames = useCols.map(function (r) { return r.col; });
+    if (colNames.length) {
+      sql = "INSERT INTO " + sp.table + "\n  (" + colNames.join(", ") + ")\nVALUES (" +
+        colNames.map(function () { return "?"; }).join(", ") + ")";
+    } else {
+      sql = "INSERT INTO " + sp.table + "\n  -- 暂无可自动匹配的字段：请让字段名与变量同名（content / tag / chat_id / created_at 等）";
+    }
+  }
+  const matched = rows ? rows.filter(function (r) { return !r.skip; }).length : 0;
+  const binds = !rows ? "" : rows.map(function (r) {
+    const rawVal = String(r.val == null ? "" : r.val);
+    const vh = r.skip ? "<i>未匹配 · 用默认值</i>"
+      : (rawVal === "" ? "<i>（空）</i>" : tgbNfVarHi(rawVal, r.raw, active));
+    return '<div class="tgb-sq-bind' + (r.skip ? " is-skip" : "") + '"><span class="k">' + tgbEsc(r.col) + "</span>" +
+      '<span class="v' + (r.auto ? " is-auto" : "") + '"' + (r.note ? ' title="' + tgbEsc(r.note) + '"' : "") +
+      ">" + vh + "</span></div>";
+  }).join("");
+  const showBinds = !compact || !!TGB.saveSqlOpen;
+  const title = isCustom ? ("自定义数据表 SQL · " + tgbEsc(sp.table)) : "内置写入 SQL · tgbot_saved";
+  const bindLbl = isCustom
+    ? (matched + " / " + (rows ? rows.length : 0) + " 列自动匹配（按字段名）")
+    : (rows ? rows.length + " 列" : "");
+  let body = "";
+  if (missing) {
+    body = '<div class="tgb-sq-tip"><i class="bi bi-exclamation-triangle"></i> 数据表「' + tgbEsc(sp.table) +
+      '」不存在：请先在底部「数据库管理」或下方按钮新建该表，或在「目标数据表」中改选已有表。</div>';
+  } else {
+    body = (showBinds
+      ? (compact ? "" : '<div class="tgb-sq-bind-hd">' +
+          (isCustom ? "字段映射（" + bindLbl + "）"
+            : "绑定参数（" + bindLbl + " · 示例/真实值，运行时按真实消息与变量替换）") + "</div>") +
+        '<div class="tgb-sq-binds">' + binds + "</div>"
+      : '<div class="tgb-sq-bind-hd">' + (isCustom ? "字段映射：" : "绑定参数：") + bindLbl +
+        "（点右上角「参数」展开）</div>") +
+      '<div class="tgb-sq-tip"><i class="bi bi-info-circle"></i> ' +
+      (isCustom
+        ? "参数化写入本 Bot 独立库的自定义表 " + tgbEsc(sp.table) +
+          "：按列名自动匹配（如 <code>content</code> / <code>tag</code> / <code>uid</code> / <code>created_at</code>）；匹配不到的列使用默认值 / NULL；写入记录可在「数据库管理」查看。"
+        : "参数化执行（? 占位，不拼接字符串），写入内置表 tgbot_saved；保存内容 = <code>content</code> 列，附加字段解析后存入 <code>extra</code> 列。") +
+      "</div>";
+  }
+  return '<div class="tgb-sq-wrap">' +
+    '<div class="tgb-sq-hd"><span class="tgb-sq-title"><i class="bi ' +
+      (isCustom ? "bi-table" : "bi-database-fill-down") + '"></i> ' + title + "</span>" +
+    '<button type="button" class="tgb-sq-copy" title="复制 SQL 语句"><i class="bi bi-clipboard"></i> 复制</button>' +
+    (compact && !missing && rows
+      ? '<button type="button" class="tgb-sq-more" title="展开 / 收起字段映射">' +
+        (showBinds ? "收起参数" : "参数 " + rows.length + " 列") + "</button>"
+      : "") +
+    "</div>" +
+    '<pre class="tgb-sq-code" data-sql="' + tgbEsc(sql) + '">' + tgbNfSqlHighlight(sql, isCustom ? sp.table : "tgbot_saved") + "</pre>" +
+    body + "</div>";
+}
+/* 保存类节点实时效果：展示内置写入 SQL 与绑定参数 */
+function tgbNfSavePreviewHtml(n, p, active) {
+  return '<div class="tgb-nfp-save">' + tgbNfSavedCardHtml(n, p, { active: active }) + "</div>";
+}
+/* 刷新节点表单里的「内置写入 SQL」只读区块（侧栏属性面板与悬浮框共用） */
+function tgbSaveSqlRefresh() {
+  const boxes = document.querySelectorAll("[data-save-sql]");
+  if (!boxes.length) return;
+  const n = tgbGraph().nodes.find(function (x) { return x.id === TGB.selectedId; });
+  const ok = n && (n.type === "action.save_message" || n.type === "action.save_custom" || n.type === "action.save_db");
+  const html = ok ? tgbNfSavedCardHtml(n, n.params || {}, { compact: true, active: TGB.nfActiveVar || "" }) : "";
+  for (let i = 0; i < boxes.length; i++) boxes[i].innerHTML = html;
+}
 /* 按 Telegram 的 strftime 子集格式化时间戳（%Y %m %d %H %M %S 等） */
 function tgbNfTimeFmt(unix, fmt) {
   const n = Number(unix);
@@ -3997,13 +4466,14 @@ function tgbNfTimeFmt(unix, fmt) {
     return map[m] !== undefined ? String(map[m]) : m;
   });
 }
-/* 按 parse_mode 在实时效果里渲染贴近真实 Telegram 客户端的富文本（白名单，安全转义） */
-function tgbNfFmtRich(raw, mode, active) {
+/* 按 parse_mode 在实时效果里渲染贴近真实 Telegram 客户端的富文本（白名单，安全转义）；支持纯文本 / HTML / Markdown / MarkdownV2
+   keepVars=true 时跳过高亮/替换 {{变量}}（用于渲染测试结果等已渲染文本，原样显示字面量） */
+function tgbNfFmtRich(raw, mode, active, keepVars) {
   const src = String(raw == null ? "" : raw);
   const M = (mode || "").trim();
   const vars = [];
   // 1) 保护 {{变量}}，高亮当前点选变量
-  let s = src.replace(/\{\{\s*([\w.]+)\s*\}\}/g, function (m, k) {
+  let s = keepVars ? src : src.replace(/\{\{\s*([\w.]+)\s*\}\}/g, function (m, k) {
     const v = tgbNfSampleVal(k);
     const txt = v == null ? m : String(v);
     const html = (active && k === active)
@@ -4038,6 +4508,13 @@ function tgbNfFmtRich(raw, mode, active) {
         (lang ? '<span class="tgb-nfp-pre-lang">' + tgbEsc(lang) + "</span>" : "") +
         "<code>" + code + "</code></pre>");
       return "\u0003" + (blocks.length - 1) + "\u0004";
+    });
+  }
+  // HTML 模式：先保护合法字符实体（&amp; &lt; 等，来自变量自动转义或模板原文），避免被 tgbEsc 二次转义
+  const ents = [];
+  if (M === "HTML") {
+    s = s.replace(/&(?:amp|lt|gt|quot|#\d+|#x[0-9a-fA-F]+);/g, function (m) {
+      ents.push(m); return "\u000E" + (ents.length - 1) + "\u000F";
     });
   }
   s = tgbEsc(s).replace(/\r?\n/g, "<br>");
@@ -4089,6 +4566,7 @@ function tgbNfFmtRich(raw, mode, active) {
       if (/^&lt;\/a&gt;$/i.test(t)) return "</a>";
       return t;
     });
+    s = s.replace(/\u000E(\d+)\u000F/g, function (_, i) { return ents[Number(i)] || ""; });
   } else if (M === "Markdown" || M === "MarkdownV2") {
     s = restore(s);
     // 已生成的 HTML 片段（含 target="_blank" 等属性）先保护，避免被后续格式正则误伤
@@ -4384,13 +4862,17 @@ function tgbNfPreviewHtml(n) {
   if (t === "action.reply" || t === "action.keyboard" || t === "action.edit_message") {
     const rawKey = t === "action.keyboard" ? (p.buttons || "") : (p.keyboard || "");
     const text = t === "action.reply"
-      ? tgbNfFmtRich(tgbNfActiveText(p), (p.parse_mode || "").trim(), active)
+      ? tgbNfFmtRich(tgbNfActiveText(p), tgbNfModeNorm(p.parse_mode), active)
       : tgbNfRenderMarkup(p.text || "", active);
     const kb = tgbNfKbHtml(rawKey, p.layout, active);
     body = tgbNfBubble(text || '<span class="tgb-nfp-ph">（消息内容为空）</span>', kb);
     if (t === "action.edit_message") {
       body = '<div class="tgb-nfp-note"><i class="bi bi-pencil-square"></i> 编辑已有消息（不新发）</div>' + body;
     }
+  } else if (t === "action.db_query") {
+    body = tgbNfDbqPreviewHtml(n, p, active);
+  } else if (t === "action.save_message" || t === "action.save_custom" || t === "action.save_db") {
+    body = tgbNfSavePreviewHtml(n, p, active);
   } else if (t === "action.setmenu") {
     const lines = String(p.commands || "").replace(/\r/g, "").split("\n").map(function (x) { return x.trim(); }).filter(Boolean);
     body = '<div class="tgb-nfp-card"><div class="tgb-nfp-card-hd"><i class="bi bi-list-task" style="color:' + cls +
@@ -4499,13 +4981,65 @@ function tgbNfPreviewHtml(n) {
   } else if (t === "action.chataction") {
     body = '<div class="tgb-nfp-typing"><i class="bi bi-three-dots"></i> 对方正在输入 · ' +
       tgbEsc(p.action || "typing") + "</div>";
+  } else if (t === "action.create_table") {
+    const ctTbl = tgbNfRenderMarkup(p.table || "", active);
+    const ctCols = tgbCtParseColumns(p.columns).filter(function (c) { return c.name; });
+    const ctAuto = String(p.auto_id == null ? "是" : p.auto_id) !== "否";
+    body = '<div class="tgb-nfp-card"><div class="tgb-nfp-card-hd"><i class="bi bi-table" style="color:' + cls +
+      '"></i> 创建数据表 · ' + (ctTbl || '<span class="tgb-nfp-ph">（未填写表名）</span>') + "</div>" +
+      '<div class="tgb-nfp-kvs">' +
+      (ctAuto ? '<div class="tgb-nfp-kv"><span class="k">主键</span><span class="v">自动添加自增 <code>id</code></span></div>' : "") +
+      (ctCols.length ? ctCols.map(function (c) {
+        const flags = [c.type || "TEXT"];
+        if (c.pk) flags.push("主键");
+        if (c.notnull) flags.push("非空");
+        return '<div class="tgb-nfp-kv"><span class="k">' + tgbEsc(c.name) + '</span><span class="v">' +
+          tgbEsc(flags.join(" · ")) + "</span></div>";
+      }).join("") : '<div class="tgb-nfp-empty">未配置字段定义</div>') +
+      "</div></div>";
   } else {
     body = tgbNfSummaryHtml(spec, n, active);
   }
+  const test = (TGB.nfTestResult && TGB.nfTestResult.nodeId === n.id) ? tgbNfTestResultHtml(TGB.nfTestResult) : "";
   return tgbNfVarBarHtml(active) +
     '<div class="tgb-nfp-chat-hd"><div class="tgb-nfp-av">' + tgbSimAvatarHtml(d) + "</div>" +
     '<div class="tgb-nfp-chat-nm"><b>' + tgbEsc(d.name || "Telegram Bot") + "</b><span>bot · 在线</span></div></div>" +
-    '<div class="tgb-nfp-stage">' + body + "</div>";
+    '<div class="tgb-nfp-stage">' + body + "</div>" + test;
+}
+/* 运行测试结果（真实执行 SQL / 模板渲染），挂在实时效果面板底部 */
+function tgbNfTestResultHtml(tr) {
+  if (tr.error) {
+    return '<div class="tgb-nfp-test"><div class="tgb-nfp-test-hd is-err">' +
+      '<i class="bi bi-x-octagon-fill"></i> 运行测试失败</div>' +
+      '<div class="tgb-nfp-test-err">' + tgbEsc(tr.error) + "</div></div>";
+  }
+  const r = tr.res || {};
+  const cols = r.columns || [];
+  const rows = r.rows || [];
+  let tbl = "";
+  if (cols.length && rows.length) {
+    tbl = '<div class="tgb-nfp-test-tblwrap"><table class="tgb-nfp-test-tbl"><thead><tr>' +
+      cols.map(function (c) { return "<th>" + tgbEsc(c) + "</th>"; }).join("") + "</tr></thead><tbody>" +
+      rows.map(function (row) {
+        return "<tr>" + (row || []).map(function (c) { return "<td>" + tgbEsc(c) + "</td>"; }).join("") + "</tr>";
+      }).join("") + "</tbody></table></div>";
+  } else if (!rows.length) {
+    tbl = '<div class="tgb-nfp-test-empty">查询没有返回数据</div>';
+  }
+  let rend = "";
+  if (r.rendered) {
+    const pm = tgbNfModeNorm(r.parse_mode);
+    // 按所选渲染模式（纯文本 / HTML / Markdown / MarkdownV2）渲染成真实发送效果，源码折叠保留备查
+    const rich = tgbNfFmtRich(r.rendered, pm, "", true);
+    rend = '<div class="tgb-nfp-test-lbl">模板渲染结果（' + tgbEsc(pm || "纯文本") + "，将按此内容发送）</div>" +
+      '<div class="tgb-nfp-test-bub">' + tgbNfBubble(rich, "") + "</div>" +
+      '<details class="tgb-nfp-test-src"><summary>查看渲染源码</summary>' +
+      '<pre class="tgb-nfp-test-rend">' + tgbEsc(r.rendered) + "</pre></details>";
+  }
+  return '<div class="tgb-nfp-test"><div class="tgb-nfp-test-hd">' +
+    '<i class="bi bi-check-circle-fill"></i> 运行测试成功' +
+    '<span class="tgb-nfp-test-meta">' + tgbEsc(String(r.row_count != null ? r.row_count : rows.length)) +
+    " 行 · " + tgbEsc(String(r.elapsed_ms || 0)) + " ms</span></div>" + tbl + rend + "</div>";
 }
 const TGB_NF_REAL_TTL = 15000;
 /* 为实时效果准备内置变量真实值：命中缓存直接用，缺失/过期则异步向服务端取（最近消息、Bot 配置、卡片真实数据） */
@@ -4519,6 +5053,8 @@ function tgbNfRealPrepare(n) {
   const common = (TGB.meta && TGB.meta.variables) || [];
   tgbNfVarsInNode(n).forEach(function (k) {
     if (k.indexOf("vars.") === 0) return;  // 自定义变量本地直接取真实值
+    // 数据库查询模板的查询结果变量由 SQL 行数据渲染，不向服务端取通用变量值
+    if (n.type === "action.db_query" && /^(count|columns|header|list|i|row\.|rows)(\.|$)/.test(k)) return;
     const type = common.indexOf(k) >= 0 ? "" : ((n && n.type) || "");
     const key = botId + "|" + type + "|" + k;
     const c = TGB.nfReal[key];
@@ -4538,6 +5074,7 @@ function tgbNfRealPrepare(n) {
         hint: String((d && d.hint) || ""),
         at: Date.now(),
       };
+      tgbSaveSqlRefresh();
       if (TGB.floatOpen && TGB.floatNodeId === n.id) tgbNfPreviewRefresh();
     }).catch(function () {
       delete TGB.nfRealPending[key];
@@ -4548,14 +5085,55 @@ function tgbNfRealClear() {
   TGB.nfReal = {};
   TGB.nfRealPending = {};
   TGB.nfRealNow = {};
+  TGB.nfTestResult = null;
+}
+/* 运行测试：把当前节点参数真实执行一遍（目前支持数据库查询），结果显示在实时效果面板底部 */
+function tgbNfTestRun() {
+  const n = tgbGraph().nodes.find(function (x) { return x.id === (TGB.floatNodeId || TGB.selectedId); });
+  if (!n) return;
+  if (n.type !== "action.db_query") { toast("运行测试目前支持数据库查询节点", "err"); return; }
+  const bid = (TGB.draft && TGB.draft.id) || (($("tgbBotSelect") || {}).value || "");
+  if (!bid) { toast("请先保存 Bot 后再运行测试", "err"); return; }
+  const btn = $("tgbNfTestRun");
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = '<i class="bi bi-hourglass-split"></i> 运行中…';
+  }
+  tgbApi("/api/tgbot/bots/" + encodeURIComponent(bid) + "/node_test",
+    { type: n.type, node_id: n.id, params: n.params || {} }, "POST").then(function (res) {
+    const b2 = $("tgbNfTestRun");
+    if (b2) {
+      b2.disabled = false;
+      b2.innerHTML = '<i class="bi bi-play-circle"></i> 运行测试';
+    }
+    if (!TGB.floatOpen) return;
+    if (!res || !res.ok) {
+      TGB.nfTestResult = { nodeId: n.id, error: (res && res.error) || "运行失败" };
+    } else {
+      TGB.nfTestResult = { nodeId: n.id, res: res };
+    }
+    tgbNfPreviewRefresh();
+    // 结果在面板底部，滚动到可见
+    const box = $("tgbNfPreview");
+    if (box) box.scrollTop = box.scrollHeight;
+  });
 }
 function tgbNfPreviewRefresh() {
+  tgbSaveSqlRefresh();
   const el = $("tgbNfPreview");
   if (!el || !TGB.floatOpen) return;
   if (el.dataset.bound !== "1") {
     el.dataset.bound = "1";
     // 用 mousedown + preventDefault：避免编辑框失焦触发 change 重绘预览、把点击目标节点替换掉
     el.addEventListener("mousedown", function (e) {
+      const sqlCp = e.target.closest(".tgb-sq-copy");
+      if (sqlCp) {
+        e.preventDefault();
+        const wrap0 = sqlCp.closest(".tgb-sq-wrap");
+        const pre0 = wrap0 && wrap0.querySelector(".tgb-sq-code");
+        if (pre0) tgbNfCopySql(pre0.dataset.sql || pre0.textContent || "");
+        return;
+      }
       const sp = e.target.closest(".tgb-nfp-spoiler");
       if (sp) { e.preventDefault(); sp.classList.toggle("is-open"); return; }
       const fold = e.target.closest(".tgb-nfp-quote-fold");
@@ -5386,17 +5964,25 @@ function tgbNodeFormHtml(n, scope) {
     }
     const val = tgbEsc(p[f.key] == null ? (f.value || "") : p[f.key]);
     let ctl;
-    if (f.type === "textarea") {
+    if (n.type === "action.create_table" && f.key === "columns") {
+      ctl = tgbCtColsFieldHtml(n, f);
+    } else if (f.type === "textarea") {
       const taCls = (n.type === "action.code" && f.key === "code") ? ' class="tgb-code-ta"' : "";
       ctl = '<textarea' + taCls + ' data-k="' + tgbEsc(f.key) + '" placeholder="' + tgbEsc(f.placeholder || "") +
         '" rows="' + (f.rows || 3) + '">' + val + "</textarea>";
     } else if (f.type === "select") {
       const isDb = f.options_key === "db_conns";
+      if (f.options_key === "bot_tables") {
+        // 目标数据表：内置 tgbot_saved + 本 Bot 独立库的自定义表（创建后自动出现在这里）
+        const curTbl = String(p[f.key] == null || p[f.key] === "" ? (f.value || "tgbot_saved") : p[f.key]);
+        ctl = '<select data-k="' + tgbEsc(f.key) + '" data-bot-tables="1">' +
+          tgbBotTableOptionsHtml(curTbl) + "</select>";
+      } else {
       const dbList = (TGB.meta && TGB.meta.db_conns) || [];
       const opts = isDb ? [""].concat(dbList.map(function (c) { return String(c.id); })) : (f.options || []);
       const optLabel = function (o) {
         if (isDb) {
-          if (!o) return "内置保存表（tgbot_saved）";
+          if (!o) return "内置 Bot 独立库（tgbot_saved / 自定义表）";
           const c = dbList.find(function (x) { return String(x.id) === String(o); });
           return c ? (c.name + " · " + c.kind) : String(o);
         }
@@ -5407,9 +5993,13 @@ function tgbNodeFormHtml(n, scope) {
         return '<option value="' + tgbEsc(o) + '"' + (String(p[f.key] || f.value || "") === String(o) ? " selected" : "") +
           ">" + tgbEsc(optLabel(o)) + "</option>";
       }).join("") + "</select>";
+      }
     } else {
+      const dlId = f.datalist === "bot_tables" ? tgbEsc(F("tgbBotTablesDl")) : "";
       ctl = '<input type="' + (f.type === "number" ? "number" : f.type === "password" ? "password" : "text") +
-        '" data-k="' + tgbEsc(f.key) + '" value="' + val + '" placeholder="' + tgbEsc(f.placeholder || "") + '">';
+        '" data-k="' + tgbEsc(f.key) + '"' + (dlId ? ' list="' + dlId + '"' : "") +
+        ' value="' + val + '" placeholder="' + tgbEsc(f.placeholder || "") + '">' +
+        (dlId ? '<datalist id="' + dlId + '" data-bot-tables-dl="1">' + tgbBotTableDatalistHtml() + "</datalist>" : "");
     }
     const vizBtn = (f.key === "keyboard" || f.key === "buttons")
       ? '<button type="button" class="tgb-kbv-open" data-kbv-open="1" title="可视化选择 / 设置按钮">' +
@@ -5443,6 +6033,17 @@ function tgbNodeFormHtml(n, scope) {
       '<button class="tgb-btn" id="' + F("tgbDbPreview") + '"><i class="bi bi-table"></i> 查看自动匹配字段</button>' +
       '<div id="' + F("tgbDbPreviewOut") + '" style="margin-top:6px"></div></div>'
     : "";
+  const saveTblTip = (n.type === "action.save_message" || n.type === "action.save_custom" || n.type === "action.save_db")
+    ? '<div class="tgb-field"><label>自定义数据表（固定字段）</label>' +
+      '<div class="tgb-ins-desc" style="margin:0 0 6px">在本 Bot 独立库创建自己的表（如 <code>wish_records</code>，字段 <code>content</code>、<code>uid</code>、<code>created_at</code> …），把「目标数据表 / 目标表名」选成它即可直接写入，不再只限 <code>tgbot_saved</code>。</div>' +
+      '<div class="tgb-ins-desc" style="margin:0 0 6px">按字段名自动匹配取值：<code>content</code> / <code>text</code>（保存内容）、<code>tag</code>、<code>chat_id</code>、<code>first_name</code>、<code>username</code>、<code>created_at</code>（当前时间）、<code>bot_id</code>、<code>extra</code>，以及「附加字段」里的同名键（如 <code>uid</code>、<code>user</code>）。</div>' +
+      '<button type="button" class="tgb-btn" id="' + F("tgbNewTable") + '"><i class="bi bi-plus-square"></i> 新建数据表</button></div>'
+    : "";
+  const saveSqlTip = (n.type === "action.save_message" || n.type === "action.save_custom" || n.type === "action.save_db")
+    ? '<div class="tgb-field"><label>内置写入 SQL（只读）</label>' +
+      '<div class="tgb-save-sql" data-save-sql="1">' +
+      tgbNfSavedCardHtml(n, n.params || {}, { compact: true, active: TGB.nfActiveVar || "" }) + "</div></div>"
+    : "";
   const setMenuTip = n.type === "action.setmenu"
     ? '<div class="tgb-field"><label>底部命令菜单（无需连线自动创建）</label>' +
       '<div class="tgb-ins-desc" style="margin:0 0 6px">每行一条：<code>/命令,说明,作用范围,是否管理员</code>（如 <code>/ban,封禁用户,仅群聊,是</code>；也兼容旧写法 <code>/命令 说明</code>；可按 <code>{{变量}}</code> 动态生成）。<b>作用范围</b>（所有聊天/仅私聊/仅群聊/仅群管理员）与<b>是否管理员</b>（是/否）会实际校验命令权限。<b>无需连线</b>：保存或启用 Bot 时会自动扫描本卡片创建菜单，模拟窗口左下也会自动生成蓝色「菜单」按钮直接点选测试；未连接 Telegram（无 Token）时本地菜单照常可用，配置 Token 后会自动同步为真实底部菜单。下方按钮可立即手动注册（setMyCommands）。</div>' +
@@ -5460,7 +6061,7 @@ function tgbNodeFormHtml(n, scope) {
     : "";
   return '<div class="tgb-node-form" data-scope="' + tgbEsc(scope) + '">' +
     '<div class="tgb-field"><label>节点标题</label><input data-node-label="1" value="' +
-      tgbEsc(n.label || spec.name) + '"></div>' + fields + cbTip + kbPrev + hookTip + saveDbTip + setMenuTip + lotteryTip +
+      tgbEsc(n.label || spec.name) + '"></div>' + fields + cbTip + kbPrev + hookTip + saveDbTip + saveSqlTip + saveTblTip + setMenuTip + lotteryTip +
     "</div>";
 }
 
@@ -5510,8 +6111,10 @@ function tgbBindFormExtras(root, n, scope) {
       const table = (tblEl && tblEl.value) || "tgbot_saved";
       const override = (ovEl && ovEl.value) || "";
       if (out) out.innerHTML = '<span style="color:#838e9c">正在读取目标表字段…</span>';
+      const bid = TGB.currentId || (TGB.draft && TGB.draft.id) || "";
       tgbApi("/api/tgbot/db_columns?conn=" + encodeURIComponent(conn) +
-             "&table=" + encodeURIComponent(table)).then(function (r) {
+             "&table=" + encodeURIComponent(table) +
+             "&bot_id=" + encodeURIComponent(bid)).then(function (r) {
         if (!out) return;
         if (!r || !r.ok) {
           out.innerHTML = '<span style="color:#fb7185">' +
@@ -5536,6 +6139,31 @@ function tgbBindFormExtras(root, n, scope) {
         out.innerHTML = html;
       }).catch(function (e) {
         if (out) out.innerHTML = '<span style="color:#fb7185">' + tgbEsc(tgbErr(e, "读取失败")) + "</span>";
+      });
+    };
+  }
+  if (n.type === "action.save_custom" || n.type === "action.save_message" || n.type === "action.save_db") {
+    const ntBtn = F("tgbNewTable");
+    if (ntBtn) ntBtn.onclick = function () {
+      tgbTableCreateModal(function (newTbl) {
+        // 新建成功后自动把当前节点的目标表切换为这张新表
+        const cur = tgbGraph().nodes.find(function (x) { return x.id === TGB.selectedId; });
+        if (!cur) return;
+        cur.params = cur.params || {};
+        cur.params.table = newTbl;
+        const peerRoot = root.id === "tgbNodeFloat" ? $("tgbInspector") : $("tgbNodeFloat");
+        [root, peerRoot].forEach(function (r0) {
+          if (!r0) return;
+          const sel = r0.querySelector('select[data-k="table"]');
+          const inp = r0.querySelector('input[data-k="table"]');
+          const el = sel || inp;
+          if (!el) return;
+          if (sel) sel.innerHTML = tgbBotTableOptionsHtml(newTbl);
+          el.value = newTbl;
+        });
+        tgbMarkDirty("table:" + cur.id);
+        tgbRenderCanvas();
+        tgbRefreshBotTableControls();
       });
     };
   }
@@ -5742,6 +6370,7 @@ function tgbRenderInspector() {
   tgbCodeEditorInit(box);
   tgbKbPreviewRefresh();
   tgbBindFormExtras(box, n, "side");
+  tgbSaveSqlRefresh();
   tgbFloatSyncOnRender();
 }
 
@@ -5860,6 +6489,69 @@ function tgbVarHintShowVar(el, tok) {
   tgbNfActiveVarSet(tok.name);
   tgbVarPopupRender(TGB.varHint);
 }
+/* 数据库查询节点：模板编辑器的专属变量提示（{{row.列名}} 等按实际 SQL 解析） */
+const TGB_DBQ_TABLE_COLS = {
+  "tgbot_saved": ["id", "kind", "tag", "chat_id", "first_name", "username", "content", "extra", "target", "created_at"],
+  "tgbot_logs": ["id", "direction", "chat_id", "text", "detail", "chat_type", "chat_title", "user_id", "user_name", "username", "media_type", "file_name", "message_id", "created_at"],
+  "tgbot_users": ["id", "user_id", "first_name", "username", "chat_id", "chat_type", "msg_count", "last_action", "last_text", "first_seen", "last_seen"],
+};
+function tgbSqlSelectCols(sql) {
+  const s = String(sql || "").replace(/--[^\n]*|\/\*[\s\S]*?\*\//g, " ");
+  const m = s.match(/\bselect\b([\s\S]*?)\bfrom\b/i);
+  const cols = [];
+  const push = function (c) {
+    if (c && c.length <= 40 && cols.indexOf(c) < 0) cols.push(c);
+  };
+  if (m) {
+    let depth = 0, cur = "", parts = [];
+    for (let i = 0; i < m[1].length; i++) {
+      const ch = m[1][i];
+      if (ch === "(") depth++;
+      else if (ch === ")") depth = Math.max(0, depth - 1);
+      if (ch === "," && depth === 0) { parts.push(cur); cur = ""; continue; }
+      cur += ch;
+    }
+    parts.push(cur);
+    parts.forEach(function (p) {
+      p = p.trim().replace(/,+$/, "");
+      if (!p || p === "*") return;
+      const mm = p.match(/\bAS\s+["'`]?([\w]+)["'`]?\s*$/i) || p.match(/["'`]?([\w]+)["'`]?\s*$/);
+      if (mm) push(mm[1]);
+    });
+  }
+  if (!cols.length) {
+    // SELECT * 或解析失败：从 FROM 表名给内置表真实列名兜底
+    const tm = s.match(/\bfrom\s+["'`]?([\w]+)["'`]?/i);
+    const known = tm && TGB_DBQ_TABLE_COLS[tm[1].toLowerCase()];
+    if (known) known.forEach(push);
+  }
+  return cols.slice(0, 12);
+}
+function tgbDbqVarItems(el) {
+  if (!el || !el.dataset || typeof el.dataset.k !== "string") return null;
+  const k = el.dataset.k;
+  if (k !== "template" && k.indexOf("template_") !== 0) return null;
+  const nid = TGB.floatNodeId || TGB.selectedId;
+  const n = tgbGraph().nodes.find(function (x) { return x.id === nid; });
+  if (!n || n.type !== "action.db_query") return null;
+  const cols = tgbSqlSelectCols((n.params || {}).sql);
+  const out = [
+    { v: "count", desc: "查询返回行数", custom: false, note: "" },
+    { v: "columns", desc: "列名（| 分隔）", custom: false, note: "" },
+    { v: "header", desc: "表头行", custom: false, note: "" },
+    { v: "list", desc: "整块列表（每行一条）", custom: false, note: "" },
+    { v: "#rows", desc: "逐行块开始，块尾配 {{/rows}}", custom: false, note: "" },
+    { v: "i", desc: "行号（{{#rows}} 块内）", custom: false, note: "" },
+  ];
+  if (cols.length) {
+    cols.forEach(function (c) {
+      out.push({ v: "row." + c, desc: "本行「" + c + "」列的值", custom: false, note: "" });
+    });
+  } else {
+    out.push({ v: "row.<列名>", desc: "本行某列的值（列名以实际查询为准）", custom: false, note: "" });
+  }
+  return out;
+}
 function tgbVarHintCheck(el) {
   if (!el || (el.tagName !== "TEXTAREA" && el.tagName !== "INPUT")) { tgbVarHintClose(); return; }
   if (el.dataset.k == null && el.dataset.nodeLabel == null) { tgbVarHintClose(); return; }
@@ -5869,7 +6561,8 @@ function tgbVarHintCheck(el) {
   const m = before.match(/\{\{([^{}\n]*)$/);
   if (!m) { tgbVarHintClose(); return; }
   const kw = (m[1] || "").trim().toLowerCase();
-  const items = tgbVarHintItems().filter(function (it) {
+  const pool = tgbDbqVarItems(el) || [];
+  const items = tgbVarHintItems().concat(pool).filter(function (it) {
     if (!kw) return true;
     return (it.v + " " + it.desc + " " + (it.note || "")).toLowerCase().indexOf(kw) >= 0;
   });
@@ -5896,6 +6589,172 @@ function tgbVarHintAccept(idx) {
   el.dispatchEvent(new Event("input", { bubbles: true }));
   el.dispatchEvent(new Event("change", { bubbles: true }));
   if (h.mode === "replace") tgbNfActiveVarSet(v);
+}
+
+/* ---------------- 数据库查询：SQL 关键字提示（弹层只存在于节点编辑悬浮框内） ---------------- */
+const TGB_SQL_KWS = [
+  { w: "SELECT", d: "查询列" }, { w: "FROM", d: "数据表" }, { w: "WHERE", d: "过滤条件" },
+  { w: "GROUP BY", d: "分组统计" }, { w: "ORDER BY", d: "排序" }, { w: "LIMIT", d: "限制行数" },
+  { w: "HAVING", d: "分组后过滤" }, { w: "AS", d: "起别名" }, { w: "DISTINCT", d: "去重" },
+  { w: "AND", d: "并且" }, { w: "OR", d: "或者" }, { w: "NOT", d: "取反" },
+  { w: "LIKE", d: "模糊匹配 % _" }, { w: "IN", d: "在列表中" }, { w: "BETWEEN", d: "区间判断" },
+  { w: "IS NULL", d: "为空判断" }, { w: "IS NOT NULL", d: "非空判断" },
+  { w: "JOIN", d: "连接查询" }, { w: "LEFT JOIN", d: "左连接" }, { w: "INNER JOIN", d: "内连接" },
+  { w: "ON", d: "连接条件" }, { w: "UNION", d: "合并结果去重" }, { w: "UNION ALL", d: "合并不去重" },
+  { w: "WITH", d: "CTE 公共表表达式" }, { w: "CASE WHEN", d: "条件表达式" }, { w: "EXISTS", d: "存在判断" },
+  { w: "DESC", d: "降序" }, { w: "ASC", d: "升序" }, { w: "PRAGMA", d: "表结构 / 设置" },
+];
+const TGB_SQL_FNS = [
+  { w: "COUNT(…)", ins: "COUNT()", back: 1, d: "计数" },
+  { w: "SUM(…)", ins: "SUM()", back: 1, d: "求和" },
+  { w: "AVG(…)", ins: "AVG()", back: 1, d: "平均" },
+  { w: "MIN(…)", ins: "MIN()", back: 1, d: "最小值" },
+  { w: "MAX(…)", ins: "MAX()", back: 1, d: "最大值" },
+  { w: "LENGTH(…)", ins: "LENGTH()", back: 1, d: "字符串长度" },
+  { w: "UPPER(…)", ins: "UPPER()", back: 1, d: "转大写" },
+  { w: "LOWER(…)", ins: "LOWER()", back: 1, d: "转小写" },
+  { w: "SUBSTR(…)", ins: "SUBSTR()", back: 1, d: "截取子串" },
+  { w: "REPLACE(…)", ins: "REPLACE()", back: 1, d: "替换" },
+  { w: "COALESCE(…)", ins: "COALESCE()", back: 1, d: "取第一个非空" },
+  { w: "IFNULL(…)", ins: "IFNULL()", back: 1, d: "空值默认" },
+  { w: "ROUND(…)", ins: "ROUND()", back: 1, d: "四舍五入" },
+  { w: "ABS(…)", ins: "ABS()", back: 1, d: "绝对值" },
+  { w: "DATE(…)", ins: "DATE()", back: 1, d: "日期部分" },
+  { w: "STRFTIME(…)", ins: "STRFTIME()", back: 1, d: "时间格式化" },
+];
+/* Bot 独立 sqlite 库内置表（只读查询常用） */
+const TGB_SQL_TABLES = [
+  { w: "tgbot_saved", d: "收藏 / 心愿 / 自定义保存" },
+  { w: "tgbot_logs", d: "运行日志" },
+  { w: "tgbot_users", d: "用户" },
+  { w: "tgbot_admins", d: "管理员" },
+  { w: "tgbot_bot_chats", d: "群 / 会话" },
+  { w: "tgbot_blocks", d: "黑名单" },
+  { w: "tgbot_input_pending", d: "等待输入会话" },
+  { w: "tgbot_lottery_sessions", d: "抽奖活动" },
+  { w: "tgbot_lottery_setup", d: "抽奖配置" },
+];
+function tgbSqlHintItems() {
+  return TGB_SQL_KWS.concat(TGB_SQL_FNS).concat(TGB_SQL_TABLES);
+}
+function tgbSqlHintPop() {
+  const root = $("tgbNodeFloat");
+  if (!root) return null;
+  let p = root.querySelector("#tgbSqlKwPop");
+  if (!p) {
+    p = document.createElement("div");
+    p.id = "tgbSqlKwPop";
+    p.className = "tgb-sql-kw";
+    p.style.display = "none";
+    root.appendChild(p);
+    p.addEventListener("mousedown", function (e) { e.preventDefault(); });
+    p.addEventListener("click", function (e) {
+      const it = e.target.closest && e.target.closest(".tgb-sql-kw-item");
+      if (it) tgbSqlHintAccept(Number(it.dataset.i));
+    });
+  }
+  return p;
+}
+function tgbSqlHintHide() {
+  TGB.sqlHint = null;
+  const p = $("tgbNodeFloat") && $("tgbNodeFloat").querySelector("#tgbSqlKwPop");
+  if (p) p.style.display = "none";
+}
+/* 光标在 textarea 里的坐标（镜像测量），返回相对悬浮框的位置 */
+function tgbSqlCaretXY(ta) {
+  const cs = getComputedStyle(ta);
+  const div = document.createElement("div");
+  const props = ["fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing",
+    "paddingTop", "paddingLeft", "paddingRight", "paddingBottom",
+    "borderTopWidth", "borderLeftWidth", "boxSizing", "width"];
+  props.forEach(function (k) { div.style[k] = cs[k]; });
+  div.style.position = "absolute";
+  div.style.visibility = "hidden";
+  div.style.left = "-9999px";
+  div.style.top = "0";
+  div.style.whiteSpace = "pre-wrap";
+  div.style.overflowWrap = "break-word";
+  div.textContent = ta.value.substring(0, ta.selectionStart || 0);
+  const span = document.createElement("span");
+  span.textContent = "\u200b";
+  div.appendChild(span);
+  document.body.appendChild(div);
+  const out = { x: span.offsetLeft, y: span.offsetTop, lh: parseFloat(cs.lineHeight) || (parseFloat(cs.fontSize) * 1.4) };
+  document.body.removeChild(div);
+  return out;
+}
+/* 光标前的英文单词（SQL 提示匹配用）；光标在 {{ 模板变量里时返回 null（交给变量提示） */
+function tgbSqlWordAt(ta) {
+  const pos = typeof ta.selectionStart === "number" ? ta.selectionStart : -1;
+  if (pos < 0) return null;
+  const before = ta.value.slice(0, pos);
+  if (/\{\{[^{}\n]*$/.test(before)) return null;   // 正在写 {{变量}}，不抢提示
+  const m = before.match(/[A-Za-z_][A-Za-z0-9_]*$/);
+  if (!m) return null;
+  return { start: pos - m[0].length, end: pos, word: m[0] };
+}
+function tgbSqlHintCheck(el) {
+  if (!el || el.tagName !== "TEXTAREA" || el.dataset.k !== "sql") { tgbSqlHintHide(); return; }
+  if (!el.closest || !el.closest("#tgbNodeFloat")) { tgbSqlHintHide(); return; }
+  if (TGB.sqlHint && TGB.sqlHint.el && !TGB.sqlHint.el.isConnected) tgbSqlHintHide();
+  const tok = tgbSqlWordAt(el);
+  if (!tok) { tgbSqlHintHide(); return; }
+  // 刚接受过补全且光标没动：不再弹出（避免输入 GROUP BY 后又对 "BY" 重新提示）
+  if (TGB.sqlHint && TGB.sqlHint.el === el && TGB.sqlHint.pos === tok.end &&
+      TGB.sqlHint.word === tok.word) return;   // 光标与词未变，保留现有弹层（含导航高亮）
+  if (TGB._sqlHintDone && TGB._sqlHintDone.el === el && TGB._sqlHintDone.pos === tok.end) {
+    tgbSqlHintHide(); return;
+  }
+  const lw = tok.word.toLowerCase();
+  const items = tgbSqlHintItems().filter(function (it) {
+    const first = String(it.w).split(" ")[0].replace("(…)", "").toLowerCase();
+    return first.indexOf(lw) === 0 || String(it.w).replace("(…)", "").toLowerCase().indexOf(lw) === 0;
+  });
+  // 唯一候选且词已完整（输入的就是它本身）→ 不弹
+  if (!items.length ||
+      (items.length === 1 && items[0].w.toLowerCase() === lw)) { tgbSqlHintHide(); return; }
+  if (items.length > 12) items.length = 12;
+  TGB.sqlHint = { el: el, start: tok.start, end: tok.end, pos: tok.end, word: tok.word, items: items, active: 0 };
+  tgbSqlHintRender(TGB.sqlHint);
+}
+function tgbSqlHintRender(h) {
+  const p = tgbSqlHintPop();
+  if (!p) return;
+  p.innerHTML = '<div class="tgb-sql-kw-hd"><i class="bi bi-database"></i> SQL 关键字 · 匹配「' +
+    tgbEsc(h.word) + '」<span class="tip">↑↓ 选择 · Enter / Tab 补全 · Esc 关闭</span></div>' +
+    h.items.map(function (it, i) {
+      return '<div class="tgb-sql-kw-item' + (i === h.active ? " active" : "") + '" data-i="' + i + '">' +
+        '<span class="w">' + tgbEsc(it.w) + "</span>" +
+        '<span class="d">' + tgbEsc(it.d) + "</span></div>";
+    }).join("");
+  p.style.display = "block";
+  const ta = h.el;
+  const c = tgbSqlCaretXY(ta);
+  let left = ta.offsetLeft + c.x - ta.scrollLeft;
+  let top = ta.offsetTop + c.y + c.lh - ta.scrollTop + 4;
+  const maxL = ta.offsetLeft + ta.offsetWidth - p.offsetWidth - 6;
+  if (left > maxL) left = Math.max(ta.offsetLeft, maxL);
+  const maxT = ta.offsetLeft + ta.offsetHeight;   // 悬浮框底部留白
+  const bottomRoom = ta.offsetTop + ta.offsetHeight - top;
+  if (bottomRoom < Math.min(p.offsetHeight + 8, 90) && ta.offsetTop < top) {
+    top = ta.offsetTop + c.y - ta.scrollTop - p.offsetHeight - 4;   // 放不下 → 翻到光标上方
+  }
+  p.style.left = Math.max(ta.offsetLeft, left) + "px";
+  p.style.top = Math.max(0, top) + "px";
+}
+function tgbSqlHintAccept(idx) {
+  const h = TGB.sqlHint;
+  const item = h && h.items[idx];
+  if (!item || !h.el || !h.el.isConnected) { tgbSqlHintHide(); return; }
+  const el = h.el;
+  const ins = item.ins || item.w;
+  el.value = el.value.slice(0, h.start) + ins + el.value.slice(h.end);
+  const caret = h.start + ins.length - (item.back || 0);
+  try { el.setSelectionRange(caret, caret); } catch (_) {}
+  TGB._sqlHintDone = { el: el, pos: caret };
+  tgbSqlHintHide();
+  el.focus();
+  el.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
 /* ---------------- 画布交互绑定 ---------------- */
@@ -6091,6 +6950,46 @@ function tgbBindWorkbench() {
     tgbAiChatRenderImgs();
     tgbAiChatRender();
   });
+  on("tgbAiChatNew", "click", tgbAiHistNew);
+  on("tgbAiChatHistBtn", "click", function () {
+    const pop = $("tgbAiChatHistPop");
+    if (!pop) return;
+    if (pop.style.display === "none" || !pop.style.display) {
+      tgbAiHistRenderPop();
+      pop.style.display = "";
+    } else {
+      pop.style.display = "none";
+    }
+  });
+  // 历史弹层内部点击：加载 / 删除会话
+  const histPop = $("tgbAiChatHistPop");
+  if (histPop && histPop.dataset.histBound !== "1") {
+    histPop.dataset.histBound = "1";
+    histPop.addEventListener("click", function (e) {
+      const del = e.target.closest && e.target.closest("[data-del]");
+      if (del) {
+        e.stopPropagation();
+        const sid = del.dataset.del;
+        if (sid === TGB.aiChatSid && TGB.aiChatMsgs.length && !confirm("删除当前正在进行的这条对话？")) return;
+        tgbAiHistDel(sid);
+        return;
+      }
+      const it = e.target.closest && e.target.closest(".tgb-ai-hist-item");
+      if (it) {
+        tgbAiHistOpen(it.dataset.sid);
+        histPop.style.display = "none";
+      }
+    });
+  }
+  // 点弹层外部自动收起
+  if (!TGB._aiHistOutBound) {
+    TGB._aiHistOutBound = true;
+    document.addEventListener("click", function (e) {
+      if (e.target.closest && e.target.closest("#tgbAiChatHistPop, #tgbAiChatHistBtn")) return;
+      const pop = $("tgbAiChatHistPop");
+      if (pop && pop.style.display !== "none") pop.style.display = "none";
+    }, true);
+  }
   on("tgbAiChatSend", "click", tgbAiChatSend);
   on("tgbAiChatPermRo", "click", function () { tgbAiChatSetPerm("readonly"); });
   on("tgbAiChatPermFull", "click", function () { tgbAiChatSetPerm("full"); });
@@ -6436,6 +7335,7 @@ function tgbFloatPeer(root) {
 function tgbFloatSyncInto(root) {
   const peer = tgbFloatPeer(root);
   if (!peer || peer.style.display === "none" || !peer.getClientRects().length) return;
+  let ctDirty = false;
   root.querySelectorAll("[data-node-label], [data-k]").forEach(function (src) {
     let dst = src.dataset.nodeLabel != null
       ? peer.querySelector("[data-node-label]")
@@ -6445,7 +7345,9 @@ function tgbFloatSyncInto(root) {
     dst.value = src.value;
     if (dst.tagName === "SELECT") dst.dispatchEvent(new Event("change", { bubbles: true }));
     else delete dst.dataset.syncing;
+    if (src.dataset.k === "columns") ctDirty = true;
   });
+  if (ctDirty) tgbCtSyncPeer(peer);
   tgbCodeEditorSync(root);
   tgbCodeEditorSync(peer);
   tgbMsgEditorApplyMode(peer);
@@ -6493,6 +7395,9 @@ function tgbFloatOpen() {
       "</div>" +
     "</div>" +
     '<div class="tgb-nf-foot"><span class="tgb-nf-desc">按 Esc 关闭 · 拖拽右下角可调整窗口大小</span>' +
+      (n.type === "action.db_query"
+        ? '<button class="tgb-btn" id="tgbNfTestRun"><i class="bi bi-play-circle"></i> 运行测试</button>'
+        : "") +
       '<button class="tgb-btn primary" id="tgbNfDone"><i class="bi bi-check-lg"></i> 完成</button></div>';
   tgbMsgEditorApplyMode(el);
   tgbCodeEditorInit(el);
@@ -6522,6 +7427,7 @@ function tgbFloatClose() {
   TGB.floatNodeId = "";
   TGB.nfActiveVar = "";
   tgbVarHintClose();
+  tgbSqlHintHide();
   tgbKbVizClose();
 }
 function tgbFloatSyncOnRender() {
@@ -6574,27 +7480,66 @@ function tgbBindNodeForm(root) {
     tgbFloatSyncInto(root);
     if (k === (tgbNodeSpec(n.type).fields[0] || {}).key && !isChange) tgbRenderCanvas();
     if (k === "keyboard" || k === "buttons" || k === "layout") tgbKbPreviewRefresh();
+    // 改了 SQL / 最多行数后旧测试结果已过期，实时效果回到示例数据
+    if (n.type === "action.db_query" && (k === "sql" || k === "limit")) TGB.nfTestResult = null;
     if (k === "callback" || k === "mode") tgbCbGuideRefreshAll();
     tgbNfPreviewRefresh();
   };
+  root.addEventListener("mousedown", function (e) {
+    const sqlCp = e.target.closest(".tgb-sq-copy");
+    if (!sqlCp) return;
+    e.preventDefault();
+    const wrap0 = sqlCp.closest(".tgb-sq-wrap");
+    const pre0 = wrap0 && wrap0.querySelector(".tgb-sq-code");
+    if (pre0) tgbNfCopySql(pre0.dataset.sql || pre0.textContent || "");
+  });
   root.addEventListener("input", function (e) {
     if (e.target.dataset.syncing) return;
+    if (e.target.closest && e.target.closest("[data-ct-cols]")) { tgbCtApply(root, false); return; }
     applyField(e.target, false);
     tgbVarHintCheck(e.target);
+    tgbSqlHintCheck(e.target);
   });
   root.addEventListener("keyup", function (e) {
     if (e.key === "Escape") {
+      // keydown 已消耗过这次 Esc（关闭弹层）→ 同一次按键的 keyup 直接忽略，
+      // 否则会把弹层状态丢失后误判为「无弹层」而关掉整个悬浮框
+      if (Date.now() - (TGB._nfEscAt || 0) < 250) return;
       if (TGB.kbViz) { tgbKbVizClose(); return; }
       if (TGB.floatOpen && root.id === "tgbNodeFloat" && !TGB.varHint) { tgbFloatClose(); return; }
       tgbVarHintClose(); return;
     }
     if (["ArrowDown", "ArrowUp", "Enter", "Tab"].indexOf(e.key) >= 0 && TGB.varHint) return;
     tgbVarHintCheck(e.target);
+    if (!TGB.varHint) tgbSqlHintCheck(e.target);
   });
   root.addEventListener("keydown", function (e) {
+    const sh = TGB.sqlHint;
+    if (sh && sh.el === e.target) {
+      if (e.key === "Escape") {
+        e.preventDefault(); TGB._nfEscAt = Date.now(); tgbSqlHintHide(); return;
+      }
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        const d = e.key === "ArrowDown" ? 1 : -1;
+        sh.active = (sh.active + d + sh.items.length) % sh.items.length;
+        const pop = sh.el.closest("#tgbNodeFloat") &&
+          sh.el.closest("#tgbNodeFloat").querySelector("#tgbSqlKwPop");
+        if (pop) pop.querySelectorAll(".tgb-sql-kw-item").forEach(function (it, i) {
+          it.classList.toggle("active", i === sh.active);
+        });
+        return;
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        TGB._nfEscAt = 0;
+        tgbSqlHintAccept(sh.active);
+        return;
+      }
+    }
     const h = TGB.varHint;
     if (!h || h.el !== e.target) return;
-    if (e.key === "Escape") { e.preventDefault(); tgbVarHintClose(); }
+    if (e.key === "Escape") { e.preventDefault(); TGB._nfEscAt = Date.now(); tgbVarHintClose(); }
     else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       const d = e.key === "ArrowDown" ? 1 : -1;
@@ -6610,6 +7555,7 @@ function tgbBindNodeForm(root) {
     }
   });
   root.addEventListener("scroll", function () {
+    if (TGB.sqlHint) tgbSqlHintCheck(TGB.sqlHint.el);
     if (!TGB.varHint) return;
     if (TGB.varHint.mode === "replace") tgbVarPopupRender(TGB.varHint);
     else tgbVarHintCheck(TGB.varHint.el);
@@ -6618,12 +7564,41 @@ function tgbBindNodeForm(root) {
     if (e.target.dataset.syncing) { delete e.target.dataset.syncing; return; }
     // 连线自定义数据由独立监听处理，避免失焦 change 重绘画布吞掉下一次点击
     if (e.target.id === "tgbEdgeData") return;
+    if (e.target.closest && e.target.closest("[data-ct-cols]")) { tgbCtApply(root, true); return; }
     applyField(e.target, true);
     tgbRenderCanvas(); tgbMarkDirty();
   });
   root.addEventListener("click", function (e) {
+    const ctAdd = e.target.closest("[data-ct-add]");
+    if (ctAdd) {
+      const box = ctAdd.closest("[data-ct-cols]");
+      const rowsBox = box && box.querySelector("[data-ct-rows]");
+      if (rowsBox) {
+        const tmp = document.createElement("div");
+        tmp.innerHTML = tgbTblColRowHtml("", "TEXT", false, false);
+        const row = tmp.firstChild;
+        rowsBox.appendChild(row);
+        tgbCtApply(root, true);
+        const ins = row.querySelector(".tgb-tbl-c-nm");
+        if (ins) ins.focus();
+      }
+      return;
+    }
+    const ctDel = e.target.closest("[data-ct-cols] .tgb-tbl-c-del");
+    if (ctDel) {
+      const row = ctDel.closest(".tgb-tbl-col");
+      if (row && row.parentNode) row.parentNode.removeChild(row);
+      tgbCtApply(root, true);
+      return;
+    }
+    if (e.target.closest(".tgb-sq-more")) {
+      TGB.saveSqlOpen = !TGB.saveSqlOpen;
+      tgbNfPreviewRefresh();
+      return;
+    }
     if (e.target.closest("#tgbExpandEdit")) { tgbFloatOpen(); return; }
     if (e.target.closest("#tgbNfClose") || e.target.closest("#tgbNfDone")) { tgbFloatClose(); return; }
+    if (e.target.closest("#tgbNfTestRun")) { tgbNfTestRun(); return; }
     if (e.target.closest("#tgbNfpToggle")) {
       const pv = $("tgbNodeFloat") && $("tgbNodeFloat").querySelector(".tgb-nf-preview");
       if (pv) {
@@ -6647,6 +7622,8 @@ function tgbBindNodeForm(root) {
       const tok = pos >= 0 ? tgbVarTokenAt(el, pos) : null;
       if (tok) { tgbVarHintShowVar(el, tok); return; }
     }
+    if (el && el.tagName === "TEXTAREA" && el.dataset.k === "sql") tgbSqlHintCheck(el);
+    else if (!e.target.closest("#tgbSqlKwPop")) tgbSqlHintHide();
     tgbNfActiveVarSet("");
     tgbVarHintCheck(el);
   });
@@ -8891,6 +9868,350 @@ function tgbLoadUsers(id) {
   });
 }
 
+/* ---------------- Bot 独立库自定义数据表：表清单 / 表单选项 / 新建弹窗 ---------------- */
+function tgbBotTableNames() {
+  const out = ["tgbot_saved"];
+  (TGB.botTables || []).forEach(function (t) {
+    const n = String((t && t.name) || "");
+    if (n && out.indexOf(n) < 0 && !/^(tgbot_|sqlite_)/i.test(n)) out.push(n);
+  });
+  return out;
+}
+function tgbBotTableInfo(name) {
+  const n = String(name || "");
+  return (TGB.botTables || []).filter(function (t) { return t && t.name === n; })[0] || null;
+}
+function tgbBotTableOptionsHtml(cur) {
+  const list = tgbBotTableNames();
+  const c = String(cur == null || cur === "" ? "tgbot_saved" : cur);
+  const rowsOf = {};
+  (TGB.botTables || []).forEach(function (t) { if (t && t.name) rowsOf[t.name] = t.rows; });
+  let html = list.map(function (n) {
+    const label = n === "tgbot_saved"
+      ? "tgbot_saved（内置保存记录表）"
+      : n + (rowsOf[n] != null ? "（" + rowsOf[n] + " 行）" : "");
+    return '<option value="' + tgbEsc(n) + '"' + (n === c ? " selected" : "") + ">" + tgbEsc(label) + "</option>";
+  }).join("");
+  if (c && list.indexOf(c) < 0) {
+    html += '<option value="' + tgbEsc(c) + '" selected>' + tgbEsc(c) + "（表不存在，请新建）</option>";
+  }
+  return html;
+}
+function tgbBotTableDatalistHtml() {
+  return tgbBotTableNames().map(function (n) {
+    return '<option value="' + tgbEsc(n) + '"></option>';
+  }).join("");
+}
+function tgbLoadBotTables(botId, cb) {
+  const bid = String(botId || "");
+  if (!bid) {
+    TGB.botTables = []; TGB.botTablesBot = "";
+    if (cb) cb([]);
+    return Promise.resolve([]);
+  }
+  return tgbApi("/api/tgbot/botdb/tables?bot_id=" + encodeURIComponent(bid)).then(function (d) {
+    const curBot = TGB.currentId || (TGB.draft && TGB.draft.id) || "";
+    if (curBot && curBot !== bid) return TGB.botTables || [];
+    TGB.botTables = (d && d.ok && Array.isArray(d.tables)) ? d.tables : [];
+    TGB.botTablesBot = bid;
+    tgbRefreshBotTableControls();
+    if (cb) cb(TGB.botTables);
+    return TGB.botTables;
+  }).catch(function () {
+    if (cb) cb(TGB.botTables || []);
+    return TGB.botTables || [];
+  });
+}
+/* 刷新表单里的「目标数据表」下拉 / 数据表候选（新建数据表、删表、切 Bot 后调用，不重建整个表单） */
+function tgbRefreshBotTableControls() {
+  [$("tgbInspector"), $("tgbNodeFloat")].forEach(function (root) {
+    if (!root) return;
+    root.querySelectorAll('select[data-k="table"][data-bot-tables="1"]').forEach(function (sel) {
+      const cur = sel.value;
+      sel.innerHTML = tgbBotTableOptionsHtml(cur);
+      if (cur) sel.value = cur;
+    });
+    root.querySelectorAll("datalist[data-bot-tables-dl]").forEach(function (dl) {
+      dl.innerHTML = tgbBotTableDatalistHtml();
+    });
+  });
+  tgbNfPreviewRefresh();
+}
+function tgbTblColRowHtml(name, type, pk, notnull) {
+  const types = [["TEXT", "文本 TEXT"], ["INTEGER", "整数 INTEGER"], ["REAL", "小数 REAL"],
+    ["BLOB", "二进制 BLOB"], ["NUMERIC", "数值 NUMERIC"]];
+  const tp = String(type || "TEXT").toUpperCase();
+  return '<div class="tgb-tbl-col">' +
+    '<input class="tgb-tbl-c-nm" type="text" placeholder="字段名，如 content" value="' + tgbEsc(name || "") + '">' +
+    '<select class="tgb-tbl-c-tp">' + types.map(function (x) {
+      return '<option value="' + x[0] + '"' + (x[0] === tp ? " selected" : "") + ">" + x[1] + "</option>";
+    }).join("") + "</select>" +
+    '<label class="tgb-tbl-ck" title="主键"><input type="checkbox" class="tgb-tbl-c-pk"' + (pk ? " checked" : "") + "></label>" +
+    '<label class="tgb-tbl-ck" title="非空"><input type="checkbox" class="tgb-tbl-c-nn"' + (notnull ? " checked" : "") + "></label>" +
+    '<button type="button" class="tgb-tbl-c-del" title="移除字段"><i class="bi bi-x-lg"></i></button>' +
+    "</div>";
+}
+/* 创建数据表卡片：字段定义解析（兼容 JSON 数组 / 对象与旧版每行「字段名 类型」文本） */
+function tgbCtParseColumns(raw) {
+  if (Array.isArray(raw)) {
+    return raw.filter(function (x) { return x && typeof x === "object"; }).map(function (x) {
+      return { name: String(x.name || ""), type: String(x.type || "TEXT").toUpperCase(),
+               pk: !!x.pk, notnull: !!(x.notnull || x.not_null) };
+    });
+  }
+  const s = String(raw == null ? "" : raw).trim();
+  if (!s) return [];
+  if (s.charAt(0) === "[" || s.charAt(0) === "{") {
+    try {
+      const o = JSON.parse(s);
+      if (Array.isArray(o)) return tgbCtParseColumns(o);
+      if (o && typeof o === "object") {
+        return Object.keys(o).map(function (k) {
+          const v = o[k];
+          if (v && typeof v === "object") {
+            return { name: String(k), type: String(v.type || "TEXT").toUpperCase(),
+                     pk: !!v.pk, notnull: !!(v.notnull || v.not_null) };
+          }
+          return { name: String(k), type: String(v || "TEXT").toUpperCase(), pk: false, notnull: false };
+        });
+      }
+    } catch (_) {}
+  }
+  const out = [];
+  s.replace(/\r/g, "").split("\n").forEach(function (line) {
+    line = line.trim();
+    if (!line || line.charAt(0) === "#") return;
+    const parts = line.split(/[\s,，:：]+/).filter(Boolean);
+    if (!parts.length) return;
+    let tp = "TEXT", pk = false, notnull = false;
+    parts.slice(1).forEach(function (tok) {
+      const up = tok.toUpperCase();
+      if (/^(TEXT|INTEGER|REAL|BLOB|NUMERIC)$/.test(up)) tp = up;
+      else if (/^(PK|PRIMARY|PRIMARYKEY|主键)$/.test(up)) pk = true;
+      else if (/^(NOTNULL|NOT|NULL|NN|非空)$/.test(up)) notnull = true;
+      else if (/^(INT|BIGINT|SMALLINT|TINYINT)/.test(up)) tp = "INTEGER";
+      else if (/^(FLOAT|DOUBLE|DECIMAL|REAL|NUM)/.test(up)) tp = "REAL";
+      else if (/^(BOOL|BIT)/.test(up)) tp = "INTEGER";
+      else if (/^(BLOB|BINARY)/.test(up)) tp = "BLOB";
+      else if (/^(VARCHAR|CHAR|TEXT|STR|DATE|TIME|JSON)/.test(up)) tp = "TEXT";
+    });
+    out.push({ name: parts[0], type: tp, pk: pk, notnull: notnull });
+  });
+  return out;
+}
+/* 从表单表格中读取字段行并序列化为 JSON 字符串 */
+function tgbCtSerialize(root) {
+  const rows = [];
+  root.querySelectorAll("[data-ct-cols] [data-ct-rows] .tgb-tbl-col").forEach(function (r) {
+    const nm = String((r.querySelector(".tgb-tbl-c-nm") || {}).value || "").trim();
+    rows.push({
+      name: nm,
+      type: String((r.querySelector(".tgb-tbl-c-tp") || {}).value || "TEXT"),
+      pk: !!((r.querySelector(".tgb-tbl-c-pk") || {}).checked),
+      notnull: !!((r.querySelector(".tgb-tbl-c-nn") || {}).checked)
+    });
+  });
+  return JSON.stringify(rows);
+}
+/* 把表格里的改动写回隐藏的 data-k="columns" 字段，复用节点表单的统一同步逻辑 */
+function tgbCtApply(root, markDirty) {
+  const hidden = root.querySelector('input[data-k="columns"]');
+  if (!hidden) return;
+  const next = tgbCtSerialize(root);
+  if (hidden.value !== next) {
+    hidden.value = next;
+    hidden.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  if (markDirty) { tgbRenderCanvas(); tgbMarkDirty(); }
+}
+/* 悬浮框 / 侧栏属性面板双向同步时，按对方隐藏字段的 JSON 重建表格行 */
+function tgbCtSyncPeer(peer) {
+  if (!peer) return;
+  peer.querySelectorAll("[data-ct-cols]").forEach(function (box) {
+    const field = box.closest(".tgb-field") || peer;
+    const hidden = field.querySelector('input[data-k="columns"]');
+    const rowsBox = box.querySelector("[data-ct-rows]");
+    if (!hidden || !rowsBox) return;
+    let cols = tgbCtParseColumns(hidden.value);
+    if (!cols.length) cols = [{ name: "", type: "TEXT", pk: false, notnull: false }];
+    rowsBox.innerHTML = cols.map(function (c) {
+      return tgbTblColRowHtml(c.name, c.type, c.pk, c.notnull);
+    }).join("");
+  });
+}
+/* 创建数据表卡片的「字段定义」表格控件（隐藏 input 作为 data-k 值载体） */
+function tgbCtColsFieldHtml(n, f) {
+  const p = n.params || {};
+  const raw = p[f.key] == null || p[f.key] === "" ? (f.value || "") : p[f.key];
+  let cols = tgbCtParseColumns(raw);
+  if (!cols.length) cols = [{ name: "", type: "TEXT", pk: false, notnull: false }];
+  return '<input type="hidden" data-k="' + tgbEsc(f.key) + '" value="' +
+    tgbEsc(JSON.stringify(cols)) + '">' +
+    '<div class="tgb-ct-cols" data-ct-cols="1">' +
+      '<div class="tgb-tbl-cols-hd"><span>字段名</span><span>类型</span><span>主键</span><span>非空</span><span></span></div>' +
+      '<div class="tgb-tbl-cols" data-ct-rows="1">' + cols.map(function (c) {
+        return tgbTblColRowHtml(c.name, c.type, c.pk, c.notnull);
+      }).join("") + "</div>" +
+      '<button type="button" class="tgb-btn" data-ct-add="1"><i class="bi bi-plus-lg"></i> 添加字段</button>' +
+    "</div>";
+}
+/* 弹窗打开期间：给 body 下其余顶层容器加 inert，禁止点击 / 聚焦 / 键盘操作后面的界面；返回恢复函数 */
+function tgbOverlayInert(ov) {
+  const list = [];
+  const body = document.body;
+  if (!body) return function () {};
+  const kids = body.children;
+  for (let i = 0; i < kids.length; i++) {
+    const el = kids[i];
+    if (el === ov || !el.tagName) continue;
+    /* 自定义下拉菜单是全局挂 body 的懒加载浮层（首次打开后常驻），弹窗内还要用它，不能 inert */
+    if (el.id === "cselectMenu") continue;
+    const tag = el.tagName;
+    if (tag === "SCRIPT" || tag === "STYLE" || tag === "LINK" || tag === "TEMPLATE") continue;
+    if (el.hasAttribute("inert")) continue;
+    el.setAttribute("inert", "");
+    list.push(el);
+  }
+  return function () {
+    for (let i = 0; i < list.length; i++) {
+      try { list[i].removeAttribute("inert"); } catch (e) { /* 节点可能已移除 */ }
+    }
+  };
+}
+/* 弹窗关闭后短暂铺一层透明拦截层：吃掉紧随其后的点击 / 滚轮，
+   避免「遮罩上按下 → 弹窗关闭 → 鼠标松开落在后面按钮上」的点击穿透 */
+function tgbClickThroughGuard(ms) {
+  const old = document.getElementById("tgbClickGuard");
+  if (old && old.parentNode) old.parentNode.removeChild(old);
+  const g = document.createElement("div");
+  g.id = "tgbClickGuard";
+  g.className = "tgb-click-guard";
+  const eat = function (e) { e.preventDefault(); e.stopPropagation(); };
+  g.addEventListener("mousedown", eat, true);
+  g.addEventListener("mouseup", eat, true);
+  g.addEventListener("click", eat, true);
+  g.addEventListener("dblclick", eat, true);
+  g.addEventListener("touchstart", eat, true);
+  g.addEventListener("touchend", eat, true);
+  g.addEventListener("wheel", eat, { capture: true, passive: false });
+  (document.body || document.documentElement).appendChild(g);
+  setTimeout(function () {
+    if (g.parentNode) g.parentNode.removeChild(g);
+  }, ms || 350);
+}
+/* 新建数据表弹窗：在 Bot 独立库创建固定字段表（数据库管理页与保存类节点表单共用） */
+function tgbTableCreateModal(onDone) {
+  const old = $("tgbTblModal");
+  if (old) {
+    if (typeof old._tgbClose === "function") old._tgbClose();
+    else if (old.parentNode) old.parentNode.removeChild(old);
+  }
+  const staleGuard = document.getElementById("tgbClickGuard");
+  if (staleGuard && staleGuard.parentNode) staleGuard.parentNode.removeChild(staleGuard);
+  const openedAt = Date.now();
+  const bid = TGB.currentId || (TGB.draft && TGB.draft.id) || "";
+  if (!bid) { toast("请先选择 / 保存一个 Bot", "err"); return; }
+  const ov = document.createElement("div");
+  ov.id = "tgbTblModal";
+  ov.className = "tgb-tbl-ov";
+  ov.innerHTML =
+    '<div class="tgb-tbl-dlg">' +
+      '<div class="tgb-tbl-hd"><i class="bi bi-table"></i> 新建数据表' +
+        '<span class="tgb-tbl-sub">本 Bot 独立数据库 · 固定字段</span>' +
+        '<button type="button" class="tgb-tbl-x" id="tgbTblX" title="关闭"><i class="bi bi-x-lg"></i></button></div>' +
+      '<div class="tgb-tbl-body">' +
+        '<div class="tgb-tbl-name-row"><label for="tgbTblName">表名</label>' +
+          '<input id="tgbTblName" type="text" placeholder="如 wish_records（字母 / 数字 / 下划线 / 中文，不能以 tgbot_ 开头）"></div>' +
+        '<label class="tgb-tbl-auto"><input type="checkbox" id="tgbTblAutoId" checked> 自动添加自增主键 <code>id</code>（INTEGER PRIMARY KEY AUTOINCREMENT）</label>' +
+        '<div class="tgb-tbl-cols-hd"><span>字段名</span><span>类型</span><span>主键</span><span>非空</span><span></span></div>' +
+        '<div class="tgb-tbl-cols" id="tgbTblCols">' + tgbTblColRowHtml("", "TEXT", false, false) + "</div>" +
+        '<button type="button" class="tgb-btn" id="tgbTblAddCol"><i class="bi bi-plus-lg"></i> 添加字段</button>' +
+        '<div class="tgb-tbl-tip">保存类节点按字段名自动匹配取值：<code>content</code> / <code>text</code>（保存内容）、<code>tag</code>、<code>chat_id</code>、<code>first_name</code>、<code>username</code>、<code>created_at</code>（当前时间）、<code>bot_id</code>、<code>extra</code>，以及「附加字段」里的同名键（如 <code>uid</code>、<code>user</code>）。</div>' +
+        '<div class="tgb-tbl-err" id="tgbTblErr" style="display:none"></div>' +
+      "</div>" +
+      '<div class="tgb-tbl-ft"><button type="button" class="tgb-btn" id="tgbTblCancel">取消</button>' +
+        '<button type="button" class="tgb-btn primary" id="tgbTblOk"><i class="bi bi-check-lg"></i> 创建表</button></div>' +
+    "</div>";
+  (document.body || document.documentElement).appendChild(ov);
+  let restoreInert = tgbOverlayInert(ov);
+  const close = function () {
+    if (!ov.parentNode) return;
+    ov.parentNode.removeChild(ov);
+    document.removeEventListener("keydown", onKey, true);
+    ov._tgbClose = null;
+    if (restoreInert) { restoreInert(); restoreInert = null; }
+    tgbClickThroughGuard(350);
+  };
+  ov._tgbClose = close;
+  const onKey = function (e) { if (e.key === "Escape") { e.preventDefault(); close(); } };
+  document.addEventListener("keydown", onKey, true);
+  const colsBox = ov.querySelector("#tgbTblCols");
+  const errEl = ov.querySelector("#tgbTblErr");
+  const showErr = function (msg) { errEl.style.display = "block"; errEl.textContent = msg; };
+  ov.querySelector("#tgbTblAddCol").onclick = function () {
+    const tmp = document.createElement("div");
+    tmp.innerHTML = tgbTblColRowHtml("", "TEXT", false, false);
+    colsBox.appendChild(tmp.firstChild);
+    const ins = colsBox.querySelectorAll(".tgb-tbl-c-nm");
+    if (ins.length) ins[ins.length - 1].focus();
+  };
+  colsBox.addEventListener("click", function (e) {
+    const del = e.target.closest(".tgb-tbl-c-del");
+    if (del) {
+      const row = del.closest(".tgb-tbl-col");
+      if (row) row.parentNode.removeChild(row);
+    }
+  });
+  ov.querySelector("#tgbTblX").onclick = close;
+  ov.querySelector("#tgbTblCancel").onclick = close;
+  /* 遮罩空白处：按下时只阻止默认（防焦点/选择抢走），松开产生 click 后再关闭，
+     不在 mousedown 就移除遮罩，否则后续 mouseup / click 会穿透落到后面的按钮上 */
+  ov.addEventListener("mousedown", function (e) { if (e.target === ov) e.preventDefault(); });
+  ov.addEventListener("click", function (e) {
+    if (e.target !== ov) return;
+    e.stopPropagation();
+    if (Date.now() - openedAt > 120) close();
+  });
+  ov.onclick = null;
+  ov.querySelector("#tgbTblOk").onclick = function () {
+    const nameEl = ov.querySelector("#tgbTblName");
+    const name = String((nameEl && nameEl.value) || "").trim();
+    if (!name) { showErr("请填写表名"); if (nameEl) nameEl.focus(); return; }
+    const cols = [];
+    colsBox.querySelectorAll(".tgb-tbl-col").forEach(function (r) {
+      const nmEl = r.querySelector(".tgb-tbl-c-nm");
+      const nm = String((nmEl && nmEl.value) || "").trim();
+      if (!nm) return;
+      cols.push({
+        name: nm,
+        type: String((r.querySelector(".tgb-tbl-c-tp") || {}).value || "TEXT"),
+        pk: !!((r.querySelector(".tgb-tbl-c-pk") || {}).checked),
+        notnull: !!((r.querySelector(".tgb-tbl-c-nn") || {}).checked)
+      });
+    });
+    if (!cols.length) { showErr("请至少填写一个字段名"); return; }
+    errEl.style.display = "none";
+    const btn = ov.querySelector("#tgbTblOk");
+    btn.disabled = true;
+    btn.innerHTML = '<i class="bi bi-hourglass-split"></i> 创建中…';
+    tgbApi("/api/tgbot/botdb/table/create", {
+      bot_id: bid, table: name, columns: cols,
+      auto_id: !!((ov.querySelector("#tgbTblAutoId") || {}).checked)
+    }, "POST").then(function (d) {
+      if (!d || !d.ok) {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="bi bi-check-lg"></i> 创建表';
+        showErr((d && d.error) || "创建数据表失败");
+        return;
+      }
+      toast("已创建数据表 " + name, "ok");
+      close();
+      tgbLoadBotTables(bid, function () { if (onDone) onDone(name); });
+    });
+  };
+  setTimeout(function () { const n = ov.querySelector("#tgbTblName"); if (n) n.focus(); }, 0);
+}
+
 /* ---------------- 数据库管理（Bot 独立 sqlite + 已配置的外部连接，只读浏览） ---------------- */
 function tgbDbState() {
   if (!TGB.db) TGB.db = { botId: "", conn: "", dbname: "", tables: [], table: "",
@@ -9362,6 +10683,7 @@ function tgbLoadDb(botId) {
       st.conn = virtual; st.table = ""; st.offset = 0;
     }
     tgbDbRender();
+    tgbLoadBotTables(botId);
     return tgbDbLoadSchema();
   });
 }
@@ -9385,8 +10707,9 @@ function tgbDbRender() {
       (tblOpts || '<option value="">（无数据表）</option>') + "</select>" +
     '<button class="tgb-btn" id="tgbDbRefresh" title="刷新表结构"><i class="bi bi-arrow-clockwise"></i> 刷新</button>' +
     '<button class="tgb-btn" id="tgbDbSqlToggle" title="执行只读 SQL 查询"><i class="bi bi-code-square"></i> SQL</button>' +
+    (isVirtual ? '<button class="tgb-btn danger" id="tgbDbDropTable" title="删除当前自定义数据表（系统表不可删）" style="display:none"><i class="bi bi-trash3"></i> 删除表</button>' : "") +
     '<span class="tgb-db-sp"></span>' +
-    '<span class="tgb-db-hint">只读浏览 · 运行数据存于本 Bot 独立 sqlite</span>' +
+    '<span class="tgb-db-hint">' + (isVirtual ? "运行数据存于本 Bot 独立 sqlite" : "只读浏览 · 运行数据存于本 Bot 独立 sqlite") + '</span>' +
     "</div>" +
     '<div class="tgb-db-sql" id="tgbDbSqlBox" style="display:' + (st.view === "sql" ? "flex" : "none") + '">' +
     '<input id="tgbDbSql" type="text" placeholder="只读 SQL，如 SELECT * FROM tgbot_saved ORDER BY created_at DESC LIMIT 50" value="' + tgbEsc(st.sql) + '">' +
@@ -9410,6 +10733,7 @@ function tgbDbRender() {
       if (!b) return;
       const id = b.id;
       if (id === "tgbDbRefresh") { tgbDbLoadSchema(); }
+      else if (id === "tgbDbDropTable") { tgbDbDropTable(b); }
       else if (id === "tgbDbSqlToggle") {
         const st = tgbDbState();
         st.view = st.view === "sql" ? "table" : "sql";
@@ -9428,6 +10752,37 @@ function tgbDbRender() {
       if (e.target.id === "tgbDbSql" && e.key === "Enter") { e.preventDefault(); tgbDbRunSql(); }
     });
   }
+}
+function tgbDbDropTable(anchor) {
+  const st = tgbDbState();
+  const tbl = String(st.table || "");
+  if (!tbl || /^(tgbot_|sqlite_)/i.test(tbl)) return;
+  const cfg = {
+    title: "删除数据表",
+    msg: "确定删除自定义数据表「" + tbl + "」及其全部 " + (st.total || 0) + " 行数据吗？此操作不可恢复。",
+    okText: "删除数据表", danger: true
+  };
+  let ask;
+  if (anchor && typeof window.uiConfirmPop === "function") {
+    // 贴着触发按钮弹出（层级高于节点编辑大悬浮框 9999，避免被其遮挡）
+    ask = window.uiConfirmPop(anchor, cfg);
+    const popEl = document.getElementById("uiPopConfirm");
+    if (popEl) popEl.style.zIndex = "99999";
+  } else if (typeof uiConfirm === "function") {
+    ask = uiConfirm(cfg.title, cfg.msg, cfg.okText, true);
+  } else {
+    ask = Promise.resolve(false);
+  }
+  Promise.resolve(ask).then(function (ok) {
+    if (!ok) return;
+    tgbApi("/api/tgbot/botdb/table/drop", { bot_id: st.botId, table: tbl }, "POST").then(function (d) {
+      if (!d || !d.ok) { toast((d && d.error) || "删除数据表失败", "err"); return; }
+      toast("已删除数据表 " + tbl, "ok");
+      st.table = ""; st.offset = 0; st.view = "table"; st.error = "";
+      tgbLoadBotTables(st.botId);
+      tgbDbLoadSchema();
+    }).catch(function (e) { toast(tgbErr(e, "删除数据表失败"), "err"); });
+  });
 }
 function tgbDbGridHtml() {
   const st = tgbDbState();
@@ -9479,6 +10834,12 @@ function tgbDbPaint() {
         tgbEsc(nm) + "</option>";
     }).join("");
     sel.innerHTML = opts || '<option value="">（无数据表）</option>';
+  }
+  // 自定义表（非 tgbot_ 系统表）才允许删除
+  const delBtn = $("tgbDbDropTable");
+  if (delBtn) {
+    const canDrop = st.conn.indexOf("__tgbot__") === 0 && !!st.table && !/^(tgbot_|sqlite_)/i.test(st.table);
+    delBtn.style.display = canDrop ? "" : "none";
   }
 }
 function tgbDbLoadSchema() {
@@ -9596,6 +10957,7 @@ function tgbAiChatRestoreState() {
   let open = false;
   try { open = localStorage.getItem(TGB_AI_OPEN_KEY) === "1"; } catch (_) {}
   if (open) tgbAiChatToggle(true, true);
+  tgbAiHistLoadForBot(tgbAiHistBotId());   // 启动恢复上次对话（真正的 Bot 会话在 tgbSelectBot 里再载入）
 }
 /* 侧板拖动：按住标题栏移动位置，左下角角标调整大小；
    首次拖动时把 right/bottom 锚定改成显式 left/top/width/height（自由浮动） */
@@ -9687,6 +11049,155 @@ function tgbAiChatSetPerm(perm) {
   TGB.aiChatPerm = perm === "readonly" ? "readonly" : "full";
   try { localStorage.setItem(TGB_AI_PERM_KEY, TGB.aiChatPerm); } catch (_) {}
   tgbAiChatRender();
+}
+/* ---------- AI 对话记录保存 / 历史会话（按 Bot 分别存 localStorage，刷新不丢） ---------- */
+const TGB_AI_HIST_KEY = "ide.tgbot.aiChatHist";   // { botId: { sessions:[{id,title,ts,msgs}], cur:"id" } }
+const TGB_AI_HIST_MAX = 30;         // 每个 Bot 最多保留的历史会话数
+const TGB_AI_HIST_MSGS_MAX = 120;   // 每个会话最多保留的消息条数
+const TGB_AI_HIST_BYTES = 2000000;  // 单 Bot 序列化上限，超限先剥离旧消息附图再丢最旧消息
+function tgbAiHistBotId() {
+  return (TGB.draft && TGB.draft.id) || "_none";
+}
+function tgbAiHistAll() {
+  try {
+    const v = JSON.parse(localStorage.getItem(TGB_AI_HIST_KEY) || "{}");
+    return (v && typeof v === "object" && !Array.isArray(v)) ? v : {};
+  } catch (_) { return {}; }
+}
+function tgbAiHistSaveAll(all) {
+  try { localStorage.setItem(TGB_AI_HIST_KEY, JSON.stringify(all)); }
+  catch (_) {
+    // 配额溢出：剔除占位最大的 Bot 历史再试一次，仍失败则放弃（不影响当前对话显示）
+    try {
+      let bigKey = "", bigLen = 0;
+      Object.keys(all).forEach(function (k) {
+        const l = JSON.stringify(all[k] || {}).length;
+        if (l > bigLen) { bigLen = l; bigKey = k; }
+      });
+      if (bigKey) delete all[bigKey];
+      localStorage.setItem(TGB_AI_HIST_KEY, JSON.stringify(all));
+    } catch (_e) {}
+  }
+}
+// 会话标题：第一条用户消息的首行
+function tgbAiSessionTitle(msgs) {
+  const u = (msgs || []).find(function (m) { return m.role === "user" && m.content; });
+  const t = String((u && u.content) || "").split("\n")[0].trim();
+  return t ? (t.length > 30 ? t.slice(0, 30) + "…" : t) : "新对话";
+}
+// 压缩会话消息：去掉 loading 气泡，超限先剥离旧消息附图，再丢最旧消息
+function tgbAiHistShrink(msgs) {
+  const list = (msgs || []).filter(function (m) { return m.kind !== "loading"; })
+    .slice(-TGB_AI_HIST_MSGS_MAX)
+    .map(function (m) { return { role: m.role, content: m.content, imgs: m.imgs, kind: m.kind }; });
+  const size = function () { try { return JSON.stringify(list).length; } catch (_) { return 0; } };
+  while (size() > TGB_AI_HIST_BYTES) {
+    const idx = list.findIndex(function (m) { return Array.isArray(m.imgs) && m.imgs.length; });
+    if (idx >= 0) delete list[idx].imgs;
+    else if (list.length > 1) list.shift();
+    else break;
+  }
+  return list;
+}
+// 把当前对话写进当前 Bot 的存储（空对话不入库，避免历史里出现空会话）
+function tgbAiHistPersist() {
+  const msgs = TGB.aiChatMsgs || [];
+  const all = tgbAiHistAll();
+  const bid = tgbAiHistBotId();
+  const st = all[bid] || (all[bid] = { sessions: [], cur: "" });
+  if (!TGB.aiChatSid) {
+    TGB.aiChatSid = "s" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  }
+  st.cur = TGB.aiChatSid;
+  const i = st.sessions.findIndex(function (s) { return s.id === TGB.aiChatSid; });
+  if (!msgs.length) {
+    if (i >= 0) st.sessions.splice(i, 1);   // 清空后的会话不留在历史里
+  } else {
+    const rec = { id: TGB.aiChatSid, title: tgbAiSessionTitle(msgs), ts: Date.now(), msgs: tgbAiHistShrink(msgs) };
+    if (i >= 0) st.sessions[i] = rec; else st.sessions.push(rec);
+  }
+  st.sessions.sort(function (a, b) { return b.ts - a.ts; });
+  if (st.sessions.length > TGB_AI_HIST_MAX) st.sessions.length = TGB_AI_HIST_MAX;
+  tgbAiHistSaveAll(all);
+}
+// 读取某个 Bot 的当前会话到内存（启动恢复 / 切 Bot 时调用）
+function tgbAiHistLoadForBot(botId) {
+  const st = tgbAiHistAll()[botId || "_none"];
+  TGB.aiChatSid = (st && st.cur) || "";
+  let msgs = [];
+  if (st && st.cur) {
+    const s = st.sessions.find(function (x) { return x.id === st.cur; });
+    if (s) msgs = (s.msgs || []).slice();
+  }
+  TGB.aiChatMsgs = msgs;
+  TGB.aiChatImgs = [];
+  tgbAiChatRenderImgs();
+  tgbAiChatRender();
+}
+// 新建对话：当前对话先入库，再切到空白会话（发首条消息时才真正入库）
+function tgbAiHistNew() {
+  if (TGB.aiChatBusy) { toast("AI 正在修改画布，请稍候…", "ok"); return; }
+  tgbAiHistPersist();
+  TGB.aiChatSid = "";
+  TGB.aiChatMsgs = [];
+  TGB.aiChatImgs = [];
+  tgbAiChatRenderImgs();
+  tgbAiHistRenderPop();
+  tgbAiChatRender();
+}
+// 切到某个历史会话
+function tgbAiHistOpen(sid) {
+  if (TGB.aiChatBusy) { toast("AI 正在修改画布，请稍候…", "ok"); return; }
+  tgbAiHistPersist();
+  const st = tgbAiHistAll()[tgbAiHistBotId()];
+  const s = st && st.sessions.find(function (x) { return x.id === sid; });
+  TGB.aiChatSid = sid;
+  TGB.aiChatMsgs = s ? (s.msgs || []).slice() : [];
+  TGB.aiChatImgs = [];
+  tgbAiChatRenderImgs();
+  tgbAiChatRender();
+}
+// 删除某个历史会话（删到当前会话则清空画面）
+function tgbAiHistDel(sid) {
+  const all = tgbAiHistAll();
+  const st = all[tgbAiHistBotId()];
+  if (!st) return;
+  const i = st.sessions.findIndex(function (x) { return x.id === sid; });
+  if (i < 0) return;
+  st.sessions.splice(i, 1);
+  tgbAiHistSaveAll(all);
+  if (TGB.aiChatSid === sid) {
+    TGB.aiChatSid = "";
+    TGB.aiChatMsgs = [];
+    TGB.aiChatImgs = [];
+    tgbAiChatRenderImgs();
+    tgbAiChatRender();
+  }
+  tgbAiHistRenderPop();
+}
+function tgbAiHistRenderPop() {
+  const pop = $("tgbAiChatHistPop");
+  if (!pop) return;
+  const st = tgbAiHistAll()[tgbAiHistBotId()];
+  const sessions = (st && st.sessions) || [];
+  if (!sessions.length) {
+    pop.innerHTML = '<div class="tgb-ai-hist-empty"><i class="bi bi-clock-history"></i> 暂无历史对话<br><small>发送第一条消息后自动保存</small></div>';
+    return;
+  }
+  const fmt = function (ts) {
+    const d = new Date(ts);
+    const p = function (n) { return (n < 10 ? "0" : "") + n; };
+    return (d.getMonth() + 1) + "-" + p(d.getDate()) + " " + p(d.getHours()) + ":" + p(d.getMinutes());
+  };
+  pop.innerHTML = sessions.map(function (s) {
+    const cur = s.id === TGB.aiChatSid;
+    return '<div class="tgb-ai-hist-item' + (cur ? " cur" : "") + '" data-sid="' + tgbEsc(s.id) + '" title="' + tgbEsc(s.title) + '">' +
+      '<div class="tgb-ai-hist-main"><div class="tgb-ai-hist-t">' + tgbEsc(s.title) + "</div>" +
+      '<div class="tgb-ai-hist-meta">' + fmt(s.ts) + " · " + ((s.msgs || []).length) + " 条</div></div>" +
+      (cur ? '<i class="bi bi-check2 tgb-ai-hist-cur" title="当前对话"></i>' : "") +
+      '<button type="button" class="tgb-ai-hist-del" data-del="' + tgbEsc(s.id) + '" title="删除该对话"><i class="bi bi-trash3"></i></button>' +
+      "</div>";
+  }).join("");
 }
 /* ---------- AI 聊天图片：选择 / 粘贴 / 拖入 / 预览 / 压缩 ---------- */
 const TGB_AI_MAX_IMGS = 6;
@@ -9818,6 +11329,7 @@ function tgbAiChatRender() {
     };
   }
   box.scrollTop = box.scrollHeight;
+  tgbAiHistPersist();   // 每次消息变化都落盘，刷新 / 切 Bot 不丢
 }
 function tgbAiChatApply(graph) {
   const _cid = (tgbCanvasCurrent() || {}).id || "main";

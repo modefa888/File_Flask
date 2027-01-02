@@ -92,12 +92,13 @@
     color: var(--cs-brand);
 }
 
-/* 弹出菜单：挂在 body 上、fixed 定位，不会被面板/弹窗的 overflow 裁掉 */
+/* 弹出菜单：挂在 body 上、fixed 定位，不会被面板/弹窗的 overflow 裁掉；
+   层级须高于所有弹窗/遮罩（.tgb-tbl-ov / .ugn-overlay 均为 2147483000），否则弹窗里的下拉菜单会藏在遮罩后面点不到 */
 .cselect-menu {
     position: fixed;
     left: 0;
     top: 0;
-    z-index: 30000;
+    z-index: 2147483700;
     display: none;
     min-width: 120px;
     max-width: min(320px, calc(100vw - 16px));

@@ -1,7 +1,9 @@
   /* ===== 自定义鼠标悬停提示（取代浏览器原生 title 气泡） =====
      统一样式：出现在元素下方，放不下时自动翻到上方 */
   .ide-tip {
-    position: fixed; z-index: 10000; max-width: 340px; padding: 5px 9px;
+    /* z 10100：body 本身是 fixed 层叠上下文，body 级元素直接与内部浮窗比 z-index——
+       必须高于 TG Bot 浮窗层（AI 面板 free 10010 / 模拟窗口 10020 / 变量提示 10050 等） */
+    position: fixed; z-index: 10100; max-width: 340px; padding: 5px 9px;
     background: #252526; color: #e6e6e6; border: 1px solid #454545; border-radius: 4px;
     font-size: 12px; line-height: 1.5; white-space: pre-line; word-break: break-word;
     box-shadow: 0 4px 16px rgba(0, 0, 0, .5);

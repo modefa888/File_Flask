@@ -623,6 +623,8 @@ NODE_CATALOG = [
      "icon": "bi-chat-square-text", "color": "#38bdf8",
      "desc": "把用户发来的消息与发送人信息存入数据库，便于留存与统计",
      "fields": [
+         {"key": "table", "label": "目标数据表", "type": "select", "options_key": "bot_tables",
+          "value": "tgbot_saved"},
          {"key": "tag", "label": "保存标签", "type": "text", "value": "用户消息",
           "placeholder": "用于区分记录，如 客服消息 / 报名"},
          {"key": "content", "label": "保存内容", "type": "textarea", "rows": 2,
@@ -634,6 +636,8 @@ NODE_CATALOG = [
      "icon": "bi-bookmark-plus", "color": "#a78bfa",
      "desc": "按自定义模板与标签把任意加工结果存入数据库",
      "fields": [
+         {"key": "table", "label": "目标数据表", "type": "select", "options_key": "bot_tables",
+          "value": "tgbot_saved"},
          {"key": "tag", "label": "信息标签", "type": "text", "value": "自定义信息",
           "placeholder": "如 订单 / 反馈 / AI 回复"},
          {"key": "content", "label": "保存内容", "type": "textarea", "rows": 3,
@@ -647,8 +651,8 @@ NODE_CATALOG = [
      "fields": [
          {"key": "conn", "label": "目标数据库", "type": "select", "options_key": "db_conns", "value": "",
           "placeholder": "留空写入内置 tgbot_saved 表"},
-         {"key": "table", "label": "目标表名", "type": "text", "value": "tgbot_saved",
-          "placeholder": "内置表默认 tgbot_saved；外部库填实际表名"},
+         {"key": "table", "label": "目标表名", "type": "text", "value": "tgbot_saved", "datalist": "bot_tables",
+          "placeholder": "内置库选已有表或点下方「新建数据表」；外部库填实际表名"},
          {"key": "template", "label": "消息模板", "type": "textarea", "rows": 4,
           "placeholder": "留空 = 保存用户消息正文。支持 {{text}} {{first_name}} {{vars.xxx}} 等变量；渲染结果作为入库内容（content / 文本类列）",
           "value": ""},
@@ -658,6 +662,20 @@ NODE_CATALOG = [
           "value": "", "placeholder": "留空即全自动按字段名匹配；如 score={{vars.score}}"},
          {"key": "tag", "label": "备注标签", "type": "text", "value": "数据库写入",
           "placeholder": "仅用于内置留痕，可留空"},
+     ]},
+    {"type": "action.create_table", "name": "创建数据表", "group": "action", "cat": "data",
+     "icon": "bi-table", "color": "#22d3ee",
+     "desc": "在本 Bot 独立库创建自定义固定字段数据表（表已存在可跳过），供保存类节点按字段名自动写入",
+     "fields": [
+         {"key": "table", "label": "数据表名", "type": "text", "value": "",
+          "placeholder": "如 wish_records（字母 / 数字 / 下划线 / 中文，不能以 tgbot_ 开头）"},
+         {"key": "columns", "label": "字段定义", "type": "textarea", "rows": 5,
+          "value": "content TEXT\nchat_id TEXT\nfirst_name TEXT\nusername TEXT\ncreated_at TEXT",
+          "placeholder": "在下方表格中填写各字段：字段名 / 类型 / 主键 / 非空"},
+         {"key": "auto_id", "label": "自动添加自增主键 id", "type": "select",
+          "options": ["是", "否"], "value": "是"},
+         {"key": "if_exists", "label": "表已存在时", "type": "select",
+          "options": ["跳过并继续", "报错中止"], "value": "跳过并继续"},
      ]},
     {"type": "action.media_nav", "name": "媒体导航", "group": "action",
      "icon": "bi-collection-play", "color": "#38bdf8",
@@ -1021,7 +1039,7 @@ NODE_CATALOG = [
           "placeholder": "SELECT * FROM tgbot_saved ORDER BY created_at DESC LIMIT 20"},
          {"key": "limit", "label": "最多行数", "type": "number", "value": "20"},
          {"key": "template", "label": "消息模板", "type": "textarea", "rows": 4,
-          "placeholder": "留空 = 默认版式。占位符：{{count}} 返回行数、{{columns}} 列名（| 分隔）、{{header}} 表头行、{{list}} 每行一条记录；也支持 {{vars.xxx}}",
+          "placeholder": "留空 = 默认版式。占位符：{{count}} 行数、{{header}} 表头、{{list}} 每行一条；逐行版式用块：{{#rows}}<b>{{i}}. {{row.列名}}</b>{{/rows}}（块内 {{i}} 行号、{{row.列名}} 取值，每行重复渲染）；也支持 {{vars.xxx}}",
           "value": ""},
          {"key": "parse_mode", "label": "消息格式", "type": "select",
           "options": ["", "HTML", "Markdown", "MarkdownV2"], "value": ""},
@@ -5473,6 +5491,135 @@ def _chat_info_apply_tpl(tpl: str, vals: Dict[str, str]) -> str:
     return out[:MAX_TEXT]
 
 
+# 数据库查询模板的逐行块：{{#rows}}...{{/rows}}，块内可用 {{i}} 行号、{{row.列名}} 单元格
+_ROWS_SEC_RE = re.compile(r"\{\{#\s*rows\s*\}\}(.*?)\{\{/\s*rows\s*\}\}", re.S)
+_ROW_CELL_RE = re.compile(r"\{\{\s*row\.([^}]+?)\s*\}\}")
+
+
+def expand_db_rows_tpl(tpl: str, cols: List[str], rows: List[Any], parse_mode: str = "") -> str:
+    """展开数据库查询消息模板里的 {{#rows}} 逐行块。
+
+    块内占位符：{{i}} 行号（从 1 开始）、{{row.列名}} / {{row.列序号}} 单元格值；
+    HTML 模式下单元格值做转义，避免查询结果里的 < > & 破坏 Telegram 实体导致发送失败。
+    没有 rows 块时原样返回；查询无结果时整个块塌缩为空（块外文字保留）。"""
+    s = str(tpl or "")
+    m = _ROWS_SEC_RE.search(s)
+    if not m:
+        return s
+    pm_html = (parse_mode or "").strip().lower() == "html"
+
+    def _cell(col_key: str, row: Any) -> str:
+        val = ""
+        cols_l = [str(c) for c in (cols or [])]
+        if isinstance(row, str):          # 单列字符串行，防止 tuple(row) 被拆成字符
+            vals = [row]
+        elif isinstance(row, dict):
+            vals = [row.get(c) for c in cols_l]
+        else:
+            vals = list(tuple(row))
+        if col_key in cols_l:
+            val = vals[cols_l.index(col_key)]
+        elif col_key.isdigit() and int(col_key) < len(vals):
+            val = vals[int(col_key)]
+        val = "" if val is None else str(val)
+        if pm_html:
+            val = (val.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
+        return val
+
+    def _render_row(idx: int, row: Any, body: str) -> str:
+        out = _ROW_CELL_RE.sub(lambda mm: _cell(mm.group(1), row), body)
+        out = out.replace("{{i}}", str(idx))
+        return out
+
+    def _sec_rep(mm: re.Match) -> str:
+        body = mm.group(1)
+        if not rows:
+            return ""
+        return "\n".join(_render_row(i + 1, r, body) for i, r in enumerate(rows))
+
+    out = _ROWS_SEC_RE.sub(_sec_rep, s)
+    # 整条消息只剩空白（只有 rows 块且无结果）时给一句兜底，避免发出空消息
+    if not out.strip():
+        out = "查询没有返回数据"
+    return out[:MAX_TEXT]
+
+
+def test_db_query(bot: Dict, params: Dict, sample: Optional[Dict] = None) -> Dict:
+    """单独试运行「数据库查询」节点（不发送任何消息，不影响画布状态）：
+    用示例事件上下文渲染 SQL 与消息模板，真实执行查询，返回列、行与模板渲染结果。"""
+    p = dict(params or {})
+    bid = str((bot or {}).get("id") or "")
+    s = dict(sample or {})
+    t0 = time.time()
+    ctx: Dict[str, Any] = {
+        "type": "message", "source": "node_test", "text": str(s.get("text") or ""),
+        "chat_id": str(s.get("chat_id") or "888001"),
+        "chat_type": str(s.get("chat_type") or "private"),
+        "chat_title": str(s.get("chat_title") or ""),
+        "message_id": "", "first_name": str(s.get("first_name") or "测试用户"),
+        "last_name": "", "username": str(s.get("username") or "tester"),
+        "user_id": str(s.get("user_id") or "10001"),
+        "command": str(s.get("command") or ""), "args": str(s.get("args") or ""),
+        "callback": str(s.get("callback") or ""),
+        "bot_name": (bot or {}).get("name") or "", "bot_id": bid,
+        "cb_key": "", "cb_arg": "", "cb_p1": "", "cb_p2": "", "cb_p3": "",
+        "http_response": "", "vars": {},
+    }
+    try:
+        if bid:
+            ctx["vars"] = dict(get_bot_vars(bid))
+    except Exception:
+        pass
+    if isinstance(s.get("vars"), dict):
+        ctx["vars"].update({str(k): str(v) for k, v in (s.get("vars") or {}).items()})
+    sql = render_vars(p.get("sql", ""), ctx).strip()
+    if not sql:
+        return {"ok": False, "error": "请填写只读 SQL 查询语句"}
+    if not re.match(r"^\s*(select|with|pragma)\b", sql, re.I):
+        return {"ok": False, "error": "只允许只读查询（SELECT / WITH / PRAGMA）"}
+    try:
+        qlimit = max(1, min(int(float(p.get("limit") or 20)), 100))
+    except (ValueError, TypeError):
+        qlimit = 20
+    try:
+        _ensure_bot_data(bid)
+        conn = _bot_conn(bid)
+        try:
+            sql_q = sql[:2000]
+            if "limit" not in sql_q.lower():
+                sql_q += " LIMIT %d" % (qlimit + 1)
+            cur = conn.execute(sql_q)
+            cols = [d[0] for d in (cur.description or [])]
+            rows = cur.fetchmany(qlimit)
+        finally:
+            conn.close()
+    except Exception as ex:
+        return {"ok": False, "error": "SQL 执行失败：" + str(ex)[:200]}
+    header_line = " | ".join(str(c) for c in cols) if cols else ""
+    row_lines = [" | ".join(str(x) for x in tuple(r))[:300] for r in rows]
+    summary = ("查询返回 %d 行\n" % len(rows) + "\n".join(
+        ([header_line] if header_line else []) + row_lines)) if rows else "查询没有返回数据"
+    tpl_dq, pm_dq = _tpl_by_mode(p, "template")
+    rendered = ""
+    if tpl_dq.strip():
+        rendered = render_vars(expand_db_rows_tpl(
+            _chat_info_apply_tpl(tpl_dq, {
+                "count": str(len(rows)), "columns": header_line,
+                "header": header_line,
+                "list": "\n".join(row_lines),
+            }), cols, rows, pm_dq), ctx)
+    return {
+        "ok": True, "row_count": len(rows),
+        "columns": [str(c) for c in cols],
+        "rows": [[("" if x is None else str(x))[:200] for x in tuple(r)] for r in rows],
+        "summary": summary,
+        "rendered": rendered,
+        "parse_mode": pm_dq if tpl_dq.strip() else "",
+        "sql": sql[:2000],
+        "elapsed_ms": int((time.time() - t0) * 1000),
+    }
+
+
 def _chat_sync_text(chat: str, info: Dict[str, Any]) -> str:
     """把 _fetch_chat_live 同步结果整理成群设置摘要文本。"""
     info = info if isinstance(info, dict) else {}
@@ -6039,6 +6186,7 @@ TEMPLATE_VAR_CARDS: List[Dict[str, Any]] = [
             {"name": "columns", "desc": "列名（| 分隔）"},
             {"name": "header", "desc": "表头行"},
             {"name": "list", "desc": "记录列表，每行一条"},
+            {"name": "#rows 块", "desc": "{{#rows}}…{{/rows}} 每行重复渲染；块内 {{i}} 行号、{{row.列名}} 取值（HTML 模式自动转义）"},
         ]},
     ]},
     {"type": "action.stop_poll", "fields": [
@@ -6791,6 +6939,65 @@ def _parse_kv(raw: Any) -> Dict[str, str]:
     return out
 
 
+def _parse_table_columns_spec(raw: Any) -> List[Dict[str, Any]]:
+    """解析「创建数据表」卡片的字段定义：支持 JSON 数组 / 对象，或每行「字段名 类型 [主键] [非空]」。"""
+    if isinstance(raw, list):
+        return [x for x in raw if isinstance(x, dict)]
+    s = str(raw or "").strip()
+    if not s:
+        return []
+    if s[0] in "[{":
+        obj = _json_loads(s, None)
+        if isinstance(obj, list):
+            return [x for x in obj if isinstance(x, dict)]
+        if isinstance(obj, dict):
+            out_j: List[Dict[str, Any]] = []
+            for k, v in obj.items():
+                nm = str(k or "").strip()
+                if not nm:
+                    continue
+                if isinstance(v, dict):
+                    d = dict(v)
+                    d.setdefault("name", nm)
+                    out_j.append(d)
+                else:
+                    out_j.append({"name": nm, "type": str(v or "TEXT")})
+            return out_j
+        return []
+    out: List[Dict[str, Any]] = []
+    for line in s.replace("\r", "").split("\n"):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = [x for x in re.split(r"[\s,，:：]+", line) if x]
+        if not parts:
+            continue
+        nm = parts[0]
+        tp = "TEXT"
+        pk = False
+        notnull = False
+        for tok in parts[1:]:
+            up = tok.upper()
+            if up in _BOT_TBL_TYPES:
+                tp = up
+            elif up in ("PK", "PRIMARY", "PRIMARYKEY", "主键"):
+                pk = True
+            elif up in ("NOTNULL", "NOT", "NULL", "NN", "非空"):
+                notnull = True
+            elif re.match(r"^(INT|BIGINT|SMALLINT|TINYINT)", up):
+                tp = "INTEGER"
+            elif re.match(r"^(FLOAT|DOUBLE|DECIMAL|REAL|NUM)", up):
+                tp = "REAL"
+            elif re.match(r"^(BOOL|BIT)", up):
+                tp = "INTEGER"
+            elif re.match(r"^(BLOB|BINARY)", up):
+                tp = "BLOB"
+            elif re.match(r"^(VARCHAR|CHAR|TEXT|STR|DATE|TIME|JSON)", up):
+                tp = "TEXT"
+        out.append({"name": nm, "type": tp, "pk": pk, "notnull": notnull})
+    return out
+
+
 def _insert_external_db(conn_id: str, table: str, columns: Dict[str, str]) -> str:
     """按已配置的数据库连接执行 INSERT；返回空串表示成功，否则返回中文错误原因。"""
     try:
@@ -6834,6 +7041,271 @@ def _insert_external_db(conn_id: str, table: str, columns: Dict[str, str]) -> st
     finally:
         if c is not None:
             dbconn._close(c, kind)
+
+
+# ---------------------------------------------------------------------------
+# Bot 独立库自定义数据表（「创建数据表」卡片 / 保存节点表单创建；保存类节点可选目标表写入）
+# ---------------------------------------------------------------------------
+_BOT_TBL_NAME_RE = re.compile(r"^[A-Za-z_\u4e00-\u9fff][A-Za-z0-9_\u4e00-\u9fff]{0,47}$")
+_BOT_TBL_TYPES = ("TEXT", "INTEGER", "REAL", "BLOB", "NUMERIC")
+
+
+def _bot_tbl_name_ok(name: str) -> bool:
+    return bool(_BOT_TBL_NAME_RE.match(str(name or "").strip()))
+
+
+def _is_system_bot_table(name: str) -> bool:
+    n = str(name or "").strip().lower()
+    return n.startswith("tgbot_") or n.startswith("sqlite_")
+
+
+def _q_ident(name: str) -> str:
+    return '"' + str(name or "").replace('"', '""') + '"'
+
+
+def _bot_table_columns(bot_id: str, table: str) -> List[Dict[str, Any]]:
+    """读取 Bot 独立库某张表的列结构（PRAGMA table_info）；表不存在返回空列表。"""
+    tbl = str(table or "").strip()
+    if not bot_id or not tbl or not _bot_tbl_name_ok(tbl):
+        return []
+    _ensure_bot_data(bot_id)
+    conn = _bot_conn(bot_id)
+    try:
+        rows = conn.execute("PRAGMA table_info(%s)" % _q_ident(tbl)).fetchall()
+        return [{
+            "name": str(r["name"] or ""),
+            "type": str(r["type"] or ""),
+            "notnull": bool(r["notnull"]),
+            "default": "" if r["dflt_value"] is None else str(r["dflt_value"]),
+            "pk": bool(r["pk"]),
+            "extra": "",
+        } for r in rows]
+    except Exception as e:
+        _log.warning("读取 Bot 数据表结构失败：%s", e)
+        return []
+    finally:
+        conn.close()
+
+
+def _bot_table_exists(bot_id: str, table: str) -> bool:
+    tbl = str(table or "").strip()
+    if not bot_id or not tbl:
+        return False
+    _ensure_bot_data(bot_id)
+    conn = _bot_conn(bot_id)
+    try:
+        r = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                         (tbl,)).fetchone()
+        return bool(r)
+    finally:
+        conn.close()
+
+
+def bot_tables(bot_id: str) -> List[Dict[str, Any]]:
+    """列出 Bot 独立库全部表（含行数、列结构与是否系统表），供保存节点选表与数据库管理使用。"""
+    if not bot_id:
+        return []
+    _ensure_bot_data(bot_id)
+    conn = _bot_conn(bot_id)
+    try:
+        names = [str(r[0]) for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' "
+            "ORDER BY name").fetchall()]
+    finally:
+        conn.close()
+    out: List[Dict[str, Any]] = []
+    for nm in names:
+        try:
+            c2 = _bot_conn(bot_id)
+            try:
+                cnt = int(c2.execute("SELECT COUNT(*) FROM %s" % _q_ident(nm)).fetchone()[0])
+            finally:
+                c2.close()
+        except Exception:
+            cnt = None
+        out.append({"name": nm, "rows": cnt, "system": _is_system_bot_table(nm),
+                    "columns": _bot_table_columns(bot_id, nm)})
+    return out
+
+
+def create_bot_table(bot_id: str, table: str, columns: Any, auto_id: bool = True) -> Dict[str, Any]:
+    """在 Bot 独立库中创建自定义固定字段表；字段名/表名严格白名单校验。"""
+    if not bot_id:
+        return {"ok": False, "error": "缺少 Bot 标识"}
+    tbl = str(table or "").strip()
+    if not _bot_tbl_name_ok(tbl):
+        return {"ok": False,
+                "error": "表名不合法：仅支持字母、数字、下划线、中文，且不能以数字开头（最多 48 字符）"}
+    if _is_system_bot_table(tbl):
+        return {"ok": False, "error": "tgbot_ 开头为内置系统表前缀，请换一个表名"}
+    _ensure_bot_data(bot_id)
+    if _bot_table_exists(bot_id, tbl):
+        return {"ok": False, "error": "数据表已存在：" + tbl}
+    cols: List[Dict[str, Any]] = []
+    seen = set()
+    for raw in (columns if isinstance(columns, list) else []):
+        if not isinstance(raw, dict):
+            continue
+        nm = str(raw.get("name") or "").strip()
+        if not nm:
+            continue
+        tp = str(raw.get("type") or "TEXT").strip().upper()
+        if not _bot_tbl_name_ok(nm):
+            return {"ok": False, "error": "字段名不合法：%s（仅支持字母、数字、下划线、中文）" % nm[:40]}
+        if nm.lower() in ("rowid", "oid", "_rowid_"):
+            return {"ok": False, "error": "字段名不可使用 SQLite 保留名：%s" % nm}
+        if nm.lower() in seen:
+            return {"ok": False, "error": "字段名重复：%s" % nm}
+        seen.add(nm.lower())
+        cols.append({
+            "name": nm,
+            "type": tp if tp in _BOT_TBL_TYPES else "TEXT",
+            "pk": bool(raw.get("pk")),
+            "notnull": bool(raw.get("notnull") or raw.get("not_null")),
+            "default": str(raw.get("default") or "").strip(),
+        })
+    if not cols:
+        return {"ok": False, "error": "请至少添加一个字段"}
+    has_pk = any(c["pk"] for c in cols)
+    defs: List[str] = []
+    if auto_id and not has_pk:
+        defs.append('"id" INTEGER PRIMARY KEY AUTOINCREMENT')
+    for c in cols:
+        part = "%s %s" % (_q_ident(c["name"]), c["type"])
+        if c["pk"]:
+            part += " PRIMARY KEY"
+        if c["notnull"]:
+            part += " NOT NULL"
+        df = c["default"]
+        if df:
+            up = df.upper()
+            if re.match(r"^-?\d+(\.\d+)?$", df):
+                part += " DEFAULT " + df
+            elif up in ("NULL", "CURRENT_TIMESTAMP", "CURRENT_DATE", "CURRENT_TIME"):
+                part += " DEFAULT " + up
+            else:
+                part += " DEFAULT '" + df.replace("'", "''") + "'"
+        defs.append(part)
+    sql = "CREATE TABLE %s (%s)" % (_q_ident(tbl), ", ".join(defs))
+    try:
+        with _bot_tx(bot_id) as conn:
+            conn.execute(sql)
+        return {"ok": True, "table": tbl, "columns": _bot_table_columns(bot_id, tbl)}
+    except Exception as e:
+        _log.warning("创建 Bot 数据表失败：%s", e)
+        return {"ok": False, "error": "创建数据表失败：" + _zh_err(e, "请检查表名与字段定义")}
+
+
+def drop_bot_table(bot_id: str, table: str) -> Dict[str, Any]:
+    """删除 Bot 独立库的自定义数据表（tgbot_ 开头的内置系统表禁止删除）。"""
+    tbl = str(table or "").strip()
+    if not tbl or not _bot_tbl_name_ok(tbl):
+        return {"ok": False, "error": "表名不合法"}
+    if _is_system_bot_table(tbl):
+        return {"ok": False, "error": "内置系统表禁止删除：" + tbl}
+    if not bot_id or not _bot_table_exists(bot_id, tbl):
+        return {"ok": False, "error": "数据表不存在：" + tbl}
+    try:
+        with _bot_tx(bot_id) as conn:
+            conn.execute("DROP TABLE %s" % _q_ident(tbl))
+        return {"ok": True, "table": tbl}
+    except Exception as e:
+        _log.warning("删除 Bot 数据表失败：%s", e)
+        return {"ok": False, "error": "删除数据表失败：" + _zh_err(e, "请稍后重试")}
+
+
+def _insert_bot_table(bot_id: str, table: str, columns: Dict[str, str]) -> str:
+    """向 Bot 独立库的自定义表参数化 INSERT；返回空串表示成功，否则返回中文错误。"""
+    tbl = str(table or "").strip()
+    if not _bot_tbl_name_ok(tbl):
+        return "目标表名不合法：" + tbl[:40]
+    pairs = [(str(k).strip(), "" if v is None else str(v)) for k, v in (columns or {}).items()
+             if str(k).strip()]
+    if not pairs:
+        return "目标表没有可写入的字段"
+    sql = "INSERT INTO %s (%s) VALUES (%s)" % (
+        _q_ident(tbl), ", ".join(_q_ident(k) for k, _ in pairs),
+        ", ".join("?" for _ in pairs))
+    try:
+        with _bot_tx(bot_id) as conn:
+            conn.execute(sql, [v[:MAX_TEXT] for _, v in pairs])
+        return ""
+    except Exception as e:
+        _log.warning("写入 Bot 自定义数据表失败：%s", e)
+        return "写入数据表失败：" + _zh_err(e, "请检查表结构与字段类型")
+
+
+def _bot_table_write_cols(bot: Dict[str, Any], table: str, map_ctx: Dict[str, Any], tag: str,
+                          overrides: Optional[Dict[str, str]] = None,
+                          extra_col_val: str = "") -> Tuple[Dict[str, str], str]:
+    """按列名自动匹配出写入自定义表的列值；返回 (columns, 中文错误)。"""
+    cols = _bot_table_columns(str(bot.get("id") or ""), table)
+    if not cols:
+        return {}, "数据表不存在：%s（请先添加「创建数据表」卡片或在保存节点表单中新建该表）" % table
+    ov = overrides or {}
+    out: Dict[str, str] = {}
+    for c in cols:
+        nm = str(c.get("name") or "")
+        v, _src = _auto_field_value(c, bot, map_ctx, tag)
+        if nm == "extra" and extra_col_val:
+            v = extra_col_val
+        if nm in ov:
+            v = ov[nm]
+        if v is not None:
+            out[nm] = str(v)
+    return out, ""
+
+
+def _run_save_to_bot_table(bot: Dict[str, Any], ctx: Dict[str, Any], table: str, tag: str,
+                           content: str, kind: str, extra_kv: Optional[Dict[str, Any]],
+                           dry_run: bool, step: Dict[str, Any],
+                           overrides: Optional[Dict[str, str]] = None) -> str:
+    """保存类节点写入 Bot 独立库自定义表：按列名自动匹配 + 留痕；返回错误信息（空串成功）。"""
+    extra_kv = extra_kv or {}
+    map_ctx = dict(ctx)
+    for k, v in extra_kv.items():
+        if str(k).strip():
+            map_ctx[str(k).strip()] = "" if v is None else str(v)
+    map_ctx["text"] = (content or "")[:MAX_TEXT]
+    map_ctx["content"] = (content or "")[:MAX_TEXT]
+    map_ctx["tag"] = tag
+    map_ctx["kind"] = kind
+    extra_json = json.dumps(extra_kv, ensure_ascii=False) if extra_kv else ""
+    cols, werr = _bot_table_write_cols(bot, table, map_ctx, tag,
+                                       overrides=overrides, extra_col_val=extra_json)
+    if werr:
+        step["status"] = "err"
+        step["detail"] = werr
+        return werr
+    if not cols:
+        step["status"] = "err"
+        step["detail"] = ("数据表 %s 没有可自动匹配的字段：请让字段名与消息变量同名"
+                          "（content / chat_id / first_name / username / tag / created_at 等），"
+                          "或在「附加字段」里用同名字段补充") % table
+        return step["detail"]
+    trace_extra = {"table": table, "fields": list(cols.keys()), "auto": True}
+    trace_content = cols.get("content") or cols.get("text") or \
+        json.dumps(cols, ensure_ascii=False)[:MAX_TEXT]
+    chat_v = cols.get("chat_id", ctx.get("chat_id", ""))
+    first_v = cols.get("first_name", ctx.get("first_name", ""))
+    user_v = cols.get("username", ctx.get("username", ""))
+    if dry_run:
+        add_saved(bot.get("id", ""), kind, tag, trace_content, chat_v, first_v, user_v,
+                  trace_extra, "builtin/" + table, bot_name=ctx.get("bot_name", ""),
+                  dry_run=True)
+        step["detail"] = "推演写入数据表 %s（%d 个字段，已记入保存记录，未实际写入）" % (
+            table, len(cols))
+        return ""
+    werr2 = _insert_bot_table(str(bot.get("id") or ""), table, cols)
+    if werr2:
+        step["status"] = "err"
+        step["detail"] = werr2
+        return werr2
+    add_saved(bot.get("id", ""), kind, tag, trace_content, chat_v, first_v, user_v,
+              trace_extra, "builtin/" + table, bot_name=ctx.get("bot_name", ""))
+    step["detail"] = "已写入数据表 %s（%d 个字段：%s）" % (
+        table, len(cols), ", ".join(list(cols)[:6]))
+    return ""
 
 
 # 按目标表字段名自动匹配消息上下文的常见同义列（键为归一化后的列名）
@@ -6978,8 +7450,10 @@ def _table_columns(conn_id: str, table: str) -> Tuple[List[Dict[str, Any]], str]
             dbconn._close(c, kind)
 
 
-def preview_db_columns(conn_id: str, table: str, overrides: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
-    """预览「按字段名自动存」的匹配结果（使用示例值，不写库），供前端属性面板展示。"""
+def preview_db_columns(conn_id: str, table: str, overrides: Optional[Dict[str, str]] = None,
+                       bot_id: str = "") -> Dict[str, Any]:
+    """预览「按字段名自动存」的匹配结果（使用示例值，不写库），供前端属性面板展示。
+    conn_id 为空表示本 Bot 独立库：tgbot_saved 走固定字段，其余表按自定义表的真实列结构匹配。"""
     tag = "数据库写入"
     sample = {"text": "示例消息内容", "chat_id": "123456789", "first_name": "示例用户",
               "username": "demo_user", "command": "/start", "args": "", "callback": "",
@@ -6988,22 +7462,39 @@ def preview_db_columns(conn_id: str, table: str, overrides: Optional[Dict[str, s
               "http_response": "", "vars": {}}
     overrides = overrides or {}
     if not conn_id:
-        auto = [("chat_id", "变量 chat_id", sample["chat_id"]),
-                ("first_name", "变量 first_name", sample["first_name"]),
-                ("username", "变量 username", sample["username"]),
-                ("content", "变量 text（同义列）", sample["text"]),
-                ("tag", "卡片标签", tag),
-                ("bot_name", "变量 bot_name", sample["bot_name"]),
-                ("bot_id", "Bot ID", "<当前 Bot>"),
-                ("created_at", "当前时间戳", "<自动>")]
-        rows = [{"name": k, "source": s, "value": v} for k, s, v in auto]
-        for k, v in overrides.items():
-            hit = next((r for r in rows if r["name"] == k), None)
-            if hit:
-                hit["value"], hit["source"] = v, "手动覆盖"
-            else:
-                rows.append({"name": k, "value": v, "source": "手动覆盖"})
-        return {"ok": True, "table": "tgbot_saved", "columns": rows, "sample": True}
+        tbl = str(table or "").strip() or "tgbot_saved"
+        if tbl == "tgbot_saved":
+            auto = [("chat_id", "变量 chat_id", sample["chat_id"]),
+                    ("first_name", "变量 first_name", sample["first_name"]),
+                    ("username", "变量 username", sample["username"]),
+                    ("content", "变量 text（同义列）", sample["text"]),
+                    ("tag", "卡片标签", tag),
+                    ("bot_name", "变量 bot_name", sample["bot_name"]),
+                    ("bot_id", "Bot ID", "<当前 Bot>"),
+                    ("created_at", "当前时间戳", "<自动>")]
+            rows = [{"name": k, "source": s, "value": v} for k, s, v in auto]
+            for k, v in overrides.items():
+                hit = next((r for r in rows if r["name"] == k), None)
+                if hit:
+                    hit["value"], hit["source"] = v, "手动覆盖"
+                else:
+                    rows.append({"name": k, "value": v, "source": "手动覆盖"})
+            return {"ok": True, "table": "tgbot_saved", "columns": rows, "sample": True}
+        cols = _bot_table_columns(str(bot_id or ""), tbl)
+        if not cols:
+            return {"ok": False,
+                    "error": "内置数据表中不存在表「%s」，请先添加「创建数据表」卡片或在保存节点表单中新建该表" % tbl}
+        rows, skipped = [], []
+        for c in cols:
+            name = str(c.get("name") or "")
+            v, src = _auto_field_value(c, {"id": "<当前 Bot>"}, sample, tag)
+            if name in overrides:
+                v, src = overrides[name], "手动覆盖"
+            if v is not None:
+                rows.append({"name": name, "source": src, "value": v})
+            elif name not in overrides:
+                skipped.append(name)
+        return {"ok": True, "table": tbl, "columns": rows, "skipped": skipped, "sample": True}
 
     cols, err = _table_columns(conn_id, table)
     if err:
@@ -9714,6 +10205,7 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
                 ctx.setdefault("vars", {})[key] = val
                 step["detail"] = "合成 vars." + key + " = " + (val[:120] or "（空）")
             elif ntype == "action.save_message":
+                table = render_vars(str(p.get("table") or ""), ctx).strip() or "tgbot_saved"
                 content = render_vars(p.get("content", ""), ctx) or ctx["text"]
                 tag = render_vars(p.get("tag", ""), ctx) or "用户消息"
                 extra = {}
@@ -9721,30 +10213,43 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
                     extra = {k: ctx.get(k, "") for k in
                              ("command", "args", "callback", "media_type", "file_id",
                               "file_name", "caption", "member_names") if ctx.get(k)}
-                sid = add_saved(bot.get("id", ""), "user_message", tag, content,
-                                ctx["chat_id"], ctx["first_name"], ctx["username"], extra,
-                                bot_name=ctx.get("bot_name", ""), dry_run=dry_run)
-                if not sid:
-                    step["status"] = "err"
-                    step["detail"] = "保存用户消息失败，请检查数据库状态"
-                    error = step["detail"]
+                if table != "tgbot_saved":
+                    err2 = _run_save_to_bot_table(bot, ctx, table, tag, content, "user_message",
+                                                  extra, dry_run, step)
+                    if err2:
+                        error = err2
                 else:
-                    step["detail"] = ("推演保存（已记入保存记录）" if dry_run else "已保存用户消息") + \
-                                     " [" + tag + "]：" + content[:120]
+                    sid = add_saved(bot.get("id", ""), "user_message", tag, content,
+                                    ctx["chat_id"], ctx["first_name"], ctx["username"], extra,
+                                    bot_name=ctx.get("bot_name", ""), dry_run=dry_run)
+                    if not sid:
+                        step["status"] = "err"
+                        step["detail"] = "保存用户消息失败，请检查数据库状态"
+                        error = step["detail"]
+                    else:
+                        step["detail"] = ("推演保存（已记入保存记录）" if dry_run else "已保存用户消息") + \
+                                         " [" + tag + "]：" + content[:120]
             elif ntype == "action.save_custom":
+                table = render_vars(str(p.get("table") or ""), ctx).strip() or "tgbot_saved"
                 content = render_vars(p.get("content", ""), ctx)
                 tag = render_vars(p.get("tag", ""), ctx) or "自定义信息"
                 extra = _parse_kv(render_vars(p.get("extra", ""), ctx)) or None
-                sid = add_saved(bot.get("id", ""), "custom", tag, content,
-                                ctx["chat_id"], ctx["first_name"], ctx["username"], extra,
-                                bot_name=ctx.get("bot_name", ""), dry_run=dry_run)
-                if not sid:
-                    step["status"] = "err"
-                    step["detail"] = "保存信息失败，请检查数据库状态"
-                    error = step["detail"]
+                if table != "tgbot_saved":
+                    err2 = _run_save_to_bot_table(bot, ctx, table, tag, content, "custom",
+                                                  extra or {}, dry_run, step)
+                    if err2:
+                        error = err2
                 else:
-                    step["detail"] = ("推演保存（已记入保存记录）" if dry_run else "已保存信息") + \
-                                     " [" + tag + "]：" + content[:120]
+                    sid = add_saved(bot.get("id", ""), "custom", tag, content,
+                                    ctx["chat_id"], ctx["first_name"], ctx["username"], extra,
+                                    bot_name=ctx.get("bot_name", ""), dry_run=dry_run)
+                    if not sid:
+                        step["status"] = "err"
+                        step["detail"] = "保存信息失败，请检查数据库状态"
+                        error = step["detail"]
+                    else:
+                        step["detail"] = ("推演保存（已记入保存记录）" if dry_run else "已保存信息") + \
+                                         " [" + tag + "]：" + content[:120]
             elif ntype == "action.save_db":
                 conn_id = str(p.get("conn") or "").strip()
                 table = render_vars(str(p.get("table") or "tgbot_saved").strip(), ctx) or "tgbot_saved"
@@ -9802,6 +10307,13 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
                                           conn_id + "/" + table, bot_name=ctx.get("bot_name", ""))
                                 step["detail"] = "已按字段名自动写入 " + conn_id + "." + table + \
                                                  "（%d 个字段：%s）" % (len(columns), ", ".join(list(columns)[:6]))
+                elif table != "tgbot_saved":
+                    # 内置库自定义数据表：按目标表列名自动匹配（与外部库同一套规则）+ override
+                    cdb_text = tpl_db_text if tpl_db_text.strip() else (ctx["text"] or ctx.get("caption", ""))
+                    err2 = _run_save_to_bot_table(bot, ctx, table, tag, cdb_text, "database",
+                                                  {}, dry_run, step, overrides=overrides)
+                    if err2:
+                        error = err2
                 else:
                     # 内置 tgbot_saved 表：按列名自动映射消息上下文
                     columns = {"chat_id": ctx["chat_id"], "first_name": ctx["first_name"],
@@ -9827,6 +10339,40 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
                         step["detail"] = ("推演按字段名写入内置表 " if dry_run else "已按字段名自动写入内置表 ") + \
                                          table + "（%d 个字段%s）" % (
                                              len(columns), "，已记入保存记录" if dry_run else "")
+            elif ntype == "action.create_table":
+                bid_ct = str(bot.get("id") or "")
+                tbl_ct = render_vars(str(p.get("table") or ""), ctx).strip()
+                cols_ct = _parse_table_columns_spec(render_vars(str(p.get("columns") or ""), ctx))
+                auto_id_ct = str(p.get("auto_id") if p.get("auto_id") is not None else "是").strip() != "否"
+                if_exists_ct = str(p.get("if_exists") or "跳过并继续").strip()
+                if not tbl_ct:
+                    step["status"] = "err"; step["detail"] = "请填写要创建的数据表名"
+                    error = step["detail"]
+                elif not cols_ct:
+                    step["status"] = "err"; step["detail"] = "请填写至少一个字段定义（每行：字段名 类型）"
+                    error = step["detail"]
+                else:
+                    try:
+                        if _bot_table_exists(bid_ct, tbl_ct):
+                            if if_exists_ct == "报错中止":
+                                step["status"] = "err"
+                                step["detail"] = "数据表已存在：" + tbl_ct
+                                error = step["detail"]
+                            else:
+                                step["detail"] = "数据表已存在，跳过创建：" + tbl_ct
+                        else:
+                            res_ct = create_bot_table(bid_ct, tbl_ct, cols_ct, auto_id_ct)
+                            if not res_ct.get("ok"):
+                                step["status"] = "err"
+                                step["detail"] = res_ct.get("error") or "创建数据表失败"
+                                error = step["detail"]
+                            else:
+                                step["detail"] = "已创建数据表 %s（%d 个字段）" % (
+                                    tbl_ct, len(res_ct.get("columns") or cols_ct))
+                    except Exception as ex_ct:
+                        step["status"] = "err"
+                        step["detail"] = "创建数据表失败：" + _zh_err(ex_ct, "请检查表名与字段定义")
+                        error = step["detail"]
             elif ntype == "action.media_nav":
                 _media_nav_run(node, event, ctx, dry_run, token, api_base, proxy, add_reply, step)
                 if step.get("status") == "err":
@@ -10639,11 +11185,12 @@ def _run_single_graph(bot: Dict[str, Any], event: Dict[str, Any], dry_run: bool 
                             ([header_line] if header_line else []) + row_lines)) if rows else "查询没有返回数据"
                         tpl_dq, pm_dq = _tpl_by_mode(p, "template")
                         if tpl_dq.strip():
-                            summary = render_vars(_chat_info_apply_tpl(tpl_dq, {
-                                "count": str(len(rows)), "columns": header_line,
-                                "header": header_line,
-                                "list": "\n".join(row_lines),
-                            }), ctx)
+                            summary = render_vars(expand_db_rows_tpl(
+                                _chat_info_apply_tpl(tpl_dq, {
+                                    "count": str(len(rows)), "columns": header_line,
+                                    "header": header_line,
+                                    "list": "\n".join(row_lines),
+                                }), cols, rows, pm_dq), ctx)
                         save_as = str(p.get("save_as") or "").strip()
                         if save_as:
                             ctx.setdefault("vars", {})[save_as] = summary

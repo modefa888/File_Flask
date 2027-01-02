@@ -84,3 +84,8 @@ html.theme-light .cselect-btn:focus-visible {
     padding-left: 10px;
     padding-right: 24px;
 }
+
+/* 弹窗（新建数据表 .tgb-tbl-ov / 更新提示 .ugn-overlay 等）遮罩层级为 2147483000，
+   下拉菜单必须浮在遮罩之上，否则弹窗里的下拉菜单会藏在遮罩后面、看不到也点不到。
+   写进 IDE 打包样式（带内容 hash），避免静态文件 7 天缓存导致旧规则不生效。 */
+.cselect-menu { z-index: 2147483700; }

@@ -20,7 +20,10 @@ POST   /api/tgbot/ai_generate          按自然语言描述用系统 AI 生成 
 POST   /api/tgbot/bots/<id>/verify     校验 Token → getMe，并回填 bot 用户名
 GET    /api/tgbot/logs                 运行日志（?bot_id=&limit=）
 GET    /api/tgbot/saved                保存类节点落库记录（?bot_id=&limit=）
-GET    /api/tgbot/db_columns           预览数据库保存卡片的按字段名自动匹配（?conn=&table=）
+GET    /api/tgbot/db_columns           预览数据库保存卡片的按字段名自动匹配（?conn=&table=&bot_id=）
+GET    /api/tgbot/botdb/tables         Bot 独立库数据表清单（含自定义表列结构）
+POST   /api/tgbot/botdb/table/create   在 Bot 独立库创建自定义固定字段数据表
+POST   /api/tgbot/botdb/table/drop     删除 Bot 独立库的自定义数据表（系统表禁止）
 POST   /api/tgbot/hook/<id>            外部 Webhook 入站（可在后台接口模块放通）
 POST   /api/tgbot/start                手动唤醒所有已启用 bot 的轮询线程
 GET    /tgbot-admin[/<bot_id>]         动态后台管理网页（按 Bot 节点图自动生成管理模块）
@@ -342,6 +345,22 @@ def api_tgbot_media(bot_id):
     return resp
 
 
+@bp.route("/api/tgbot/bots/<bot_id>/node_test", methods=["POST"])
+def api_tgbot_node_test(bot_id):
+    """单独试运行一个节点（当前支持数据库查询）：不发送消息、不写运行日志。"""
+    bot = tb.get_bot(bot_id, include_token=True)
+    if not bot:
+        return _fail("Bot 不存在", 404)
+    data = _body()
+    ntype = str(data.get("type") or "")
+    if ntype == "action.db_query":
+        res = tb.test_db_query(bot, data.get("params") or {}, data.get("sample") or {})
+        if not res.get("ok"):
+            return jsonify({"ok": False, "error": res.get("error") or "运行失败"})
+        return jsonify(res)
+    return _fail("该节点类型暂不支持单独运行测试（当前支持：数据库查询）")
+
+
 @bp.route("/api/tgbot/bots/<bot_id>/test", methods=["POST"])
 def api_tgbot_test(bot_id):
     bot = tb.get_bot(bot_id, include_token=True)
@@ -562,10 +581,51 @@ def api_tgbot_db_columns():
     """预览「数据库保存信息」节点按目标表字段名自动匹配的列与示例值。"""
     try:
         return jsonify(tb.preview_db_columns(request.args.get("conn", ""),
-                                             request.args.get("table", "tgbot_saved")))
+                                             request.args.get("table", "tgbot_saved"),
+                                             bot_id=request.args.get("bot_id", "")))
     except Exception as e:
         _log.warning("预览 TG Bot 数据库自动字段失败：%s", e)
         return _fail("读取目标表字段失败，请稍后重试", 500)
+
+
+@bp.route("/api/tgbot/botdb/tables", methods=["GET"])
+def api_tgbot_botdb_tables():
+    """Bot 独立库全部数据表（含自定义表列结构）：保存节点选表与数据库管理面板使用。"""
+    bot = tb.get_bot(str(request.args.get("bot_id") or ""))
+    if not bot:
+        return _fail("Bot 不存在", 404)
+    try:
+        return jsonify({"ok": True, "tables": tb.bot_tables(str(bot.get("id") or ""))})
+    except Exception as e:
+        _log.warning("读取 Bot 数据表清单失败：%s", e)
+        return _fail("读取数据表清单失败，请稍后重试", 500)
+
+
+@bp.route("/api/tgbot/botdb/table/create", methods=["POST"])
+def api_tgbot_botdb_table_create():
+    """在 Bot 独立库中创建自定义固定字段数据表（底部「数据库管理」新建表）。"""
+    d = _body()
+    bot = tb.get_bot(str(d.get("bot_id") or ""))
+    if not bot:
+        return _fail("Bot 不存在", 404)
+    res = tb.create_bot_table(str(bot.get("id") or ""), str(d.get("table") or ""),
+                              d.get("columns") or [], bool(d.get("auto_id", True)))
+    if not res.get("ok"):
+        return _fail(res.get("error") or "创建数据表失败")
+    return jsonify(res)
+
+
+@bp.route("/api/tgbot/botdb/table/drop", methods=["POST"])
+def api_tgbot_botdb_table_drop():
+    """删除 Bot 独立库中的自定义数据表（tgbot_ 内置系统表禁止删除）。"""
+    d = _body()
+    bot = tb.get_bot(str(d.get("bot_id") or ""))
+    if not bot:
+        return _fail("Bot 不存在", 404)
+    res = tb.drop_bot_table(str(bot.get("id") or ""), str(d.get("table") or ""))
+    if not res.get("ok"):
+        return _fail(res.get("error") or "删除数据表失败")
+    return jsonify(res)
 
 
 @bp.route("/api/tgbot/hook/<bot_id>", methods=["POST", "GET"])

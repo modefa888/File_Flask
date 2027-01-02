@@ -16,6 +16,7 @@ GET    /api/tgbot/bots/<id>/avatar          Bot 真实头像代理
 GET    /api/tgbot/bots/<id>/media           模拟聊天窗口读取 Bot 媒体目录内的图片/视频/音频/文件
 POST   /api/tgbot/bots/<id>/test       模拟一条消息 / 回调 / Webhook，推演或真实发送
 POST   /api/tgbot/bots/<id>/menu       把「菜单设置」卡片的命令列表注册到 Telegram 底部菜单
+POST   /api/tgbot/ai_generate          按自然语言描述用系统 AI 生成 Bot 节点图草稿
 POST   /api/tgbot/bots/<id>/verify     校验 Token → getMe，并回填 bot 用户名
 GET    /api/tgbot/logs                 运行日志（?bot_id=&limit=）
 GET    /api/tgbot/saved                保存类节点落库记录（?bot_id=&limit=）
@@ -40,8 +41,10 @@ POST   /api/tgbot/admin/<id>/settings/reconnect  重启该 Bot 的轮询线程�
 from flask import Blueprint, Response, jsonify, render_template, request, send_file
 
 from ...log import get_logger
+from ...services.ide import ailive
 from ...services.ide import tgbot as tb
 from ...services.ide import tgbot_admin as tba
+from ...services.ide import tgbotai
 
 bp = Blueprint("tgbot", __name__)
 _log = get_logger()
@@ -59,6 +62,101 @@ def _fail(msg, code=400):
 def api_tgbot_meta():
     return jsonify({"ok": True, **tb.meta(), "workers": tb.worker_status(),
                     "bots_count": len(tb.list_bots())})
+
+
+@bp.route("/api/tgbot/ai_generate", methods=["POST"])
+@ailive.tracked("tgbotgen")
+def api_tgbot_ai_generate():
+    """AI 一句话生成机器人：按描述返回 Bot 草稿（名称 / 类型 / 节点图 / 说明）。
+
+    使用系统 AI 的 tgbotgen 模块（设置 → 系统 AI 可单独指定模型或停用）。
+    入参：{desc, name?}；返回：{ok, draft:{name, bot_type, description, summary,
+    graph, warnings, node_count, edge_count}, model, warning}
+    """
+    data = _body()
+    desc = str(data.get("desc") or "").strip()
+    if not desc:
+        return _fail("请先用一句话描述你想要的机器人功能")
+    try:
+        draft = tgbotai.generate_bot(desc, str(data.get("name") or "").strip())
+        return jsonify({"ok": True, "draft": draft, "model": draft.get("model", ""),
+                        "warning": "；".join(draft.get("warnings") or []),
+                        "elapsed_ms": draft.get("elapsed_ms", 0)})
+    except tgbotai.AiError as e:
+        status = 403 if e.disabled else 400
+        return jsonify({"ok": False, "error": str(e), "disabled": e.disabled,
+                        "need_config": e.need_config}), status
+    except Exception as e:                              # noqa: BLE001
+        _log.warning("AI 生成 TG Bot 失败：%s", e)
+        return _fail("AI 生成失败，请稍后重试", 500)
+
+
+@bp.route("/api/tgbot/ai_edit", methods=["POST"])
+@ailive.tracked("tgbotgen")
+def api_tgbot_ai_edit():
+    """AI 对话修改画布：按用户要求修改现有节点图并返回完整草稿。
+
+    使用系统 AI 的 tgbotgen 模块。入参：{graph:{nodes,edges}, desc,
+    history?:[{role,content}], bot_name?, bot_type?, images?:[dataUrl,...]}；
+    返回结构同 ai_generate。images 为可选图片（data:image/...;base64），供多模态模型参考。
+    """
+    data = _body()
+    desc = str(data.get("desc") or "").strip()
+    images = data.get("images") if isinstance(data.get("images"), list) else []
+    if not desc and not images:
+        return _fail("请先描述要新增或修改的功能，或附上一张图片")
+    graph = data.get("graph")
+    if not isinstance(graph, dict) or not (graph.get("nodes") or []):
+        return _fail("当前画布为空，请先拖入功能卡片，或用「新建 Bot」的 AI 生成")
+    history = data.get("history") if isinstance(data.get("history"), list) else []
+    try:
+        draft = tgbotai.edit_bot(graph, desc, history,
+                                 str(data.get("bot_name") or "").strip(),
+                                 str(data.get("bot_type") or "").strip(),
+                                 images=images)
+        return jsonify({"ok": True, "draft": draft, "model": draft.get("model", ""),
+                        "warning": "；".join(draft.get("warnings") or []),
+                        "elapsed_ms": draft.get("elapsed_ms", 0)})
+    except tgbotai.AiError as e:
+        status = 403 if e.disabled else 400
+        return jsonify({"ok": False, "error": str(e), "disabled": e.disabled,
+                        "need_config": e.need_config}), status
+    except Exception as e:                              # noqa: BLE001
+        _log.warning("AI 修改 TG Bot 画布失败：%s", e)
+        return _fail("AI 修改失败，请稍后重试", 500)
+
+
+@bp.route("/api/tgbot/ai_consult", methods=["POST"])
+@ailive.tracked("tgbotgen")
+def api_tgbot_ai_consult():
+    """AI 只读咨询：阅读当前画布并回答 / 给建议，绝不修改画布。
+
+    入参：{graph:{nodes,edges}, desc, history?:[{role,content}], bot_name?, bot_type?,
+    images?:[dataUrl,...]}；返回：{ok:true, answer, model, elapsed_ms}
+    """
+    data = _body()
+    desc = str(data.get("desc") or "").strip()
+    images = data.get("images") if isinstance(data.get("images"), list) else []
+    if not desc and not images:
+        return _fail("请输入要咨询的问题，或附上一张图片")
+    graph = data.get("graph")
+    if not isinstance(graph, dict) or not (graph.get("nodes") or []):
+        return _fail("当前画布为空，请先拖入功能卡片，或用「新建 Bot」的 AI 生成")
+    history = data.get("history") if isinstance(data.get("history"), list) else []
+    try:
+        res = tgbotai.consult_bot(graph, desc, history,
+                                  str(data.get("bot_name") or "").strip(),
+                                  str(data.get("bot_type") or "").strip(),
+                                  images=images)
+        return jsonify({"ok": True, "readonly": True, "answer": res["answer"],
+                        "model": res.get("model", ""), "elapsed_ms": res.get("elapsed_ms", 0)})
+    except tgbotai.AiError as e:
+        status = 403 if e.disabled else 400
+        return jsonify({"ok": False, "error": str(e), "disabled": e.disabled,
+                        "need_config": e.need_config}), status
+    except Exception as e:                              # noqa: BLE001
+        _log.warning("AI 只读咨询 TG Bot 画布失败：%s", e)
+        return _fail("AI 咨询失败，请稍后重试", 500)
 
 
 @bp.route("/api/tgbot/bots", methods=["GET"])

@@ -583,6 +583,11 @@ const SETTINGS_PATH = "\u0000settings";   // 设置页虚拟路径（不与真�
               '<div class="sysai-mod-desc">新建定时任务时的「一句话生成」：把自然语言需求翻译成任务类型 / 运行时间 / 代码或提示词</div></div>' +
               '<div class="sysai-mod-ctl"><code>POST /api/cron/ai-draft</code>' +
               '<label class="set-switch sysai-sw" data-mod="crongen" title="启用 / 停用"><input type="checkbox"><span></span></label></div></div>' +
+            '<div class="sysai-mod"><i class="bi bi-stars"></i><div class="sysai-mod-main">' +
+              '<div class="sysai-mod-name">TG Bot AI 生成机器人<span class="sysai-stat" data-stat="tgbotgen"></span></div>' +
+              '<div class="sysai-mod-desc">新建 TG Bot 时的「AI 一句话生成画布」：按功能描述生成节点图与连线</div></div>' +
+              '<div class="sysai-mod-ctl"><code>POST /api/tgbot/ai_generate</code>' +
+              '<label class="set-switch sysai-sw" data-mod="tgbotgen" title="启用 / 停用"><input type="checkbox"><span></span></label></div></div>' +
           '</div>' +
           '<div class="sysai-mods ai-live" id="sysAiLive" data-kw="系统 ai 实时 进度 使用 状态 运行 中 任务 今日 调用 token 监控 日志">' +
             '<div class="sysai-mods-hd"><i class="bi bi-broadcast"></i>AI 使用实时进度' +

@@ -4791,3 +4791,144 @@ def test_loop_empty_and_variable_array_break_and_array_ops(tmp_path):
                            "69_TG_Bot_可视化拖动编排.js"), encoding="utf-8").read()
     assert '"logic.break": "logic:flow", "logic.array": "logic:var"' in js
     assert 'n.type === "logic.break"' in js and "中途退出当前循环" in js
+
+
+def test_ai_generate_bot_uses_system_ai(monkeypatch):
+    """AI 一句话生成机器人：服务端清洗/排版 + tgbotgen 系统 AI 模块 + 向导界面入口。"""
+    import os
+    from flask import Flask
+    from app import config
+    from app.routes.ide import ai as ai_routes
+    from app.routes.ide.tgbot import bp as tgbot_bp
+    from app.services.ide import tgbotai
+
+    assert "tgbotgen" in ai_routes._SYS_MODULES
+
+    raw = {
+        "name": "循环问候",
+        "bot_type": "flow",
+        "description": "依次问候名单",
+        "summary": "命令 /greet 触发，循环发送问候后结束",
+        "nodes": [
+            {"id": "cmd", "type": "trigger.command", "label": "命令 · /greet",
+             "params": {"command": "/greet", "evil_key": "应被过滤"}},
+            {"id": "loop", "type": "logic.loop", "label": "循环",
+             "params": {"mode": "遍历列表", "items": "A\nB", "var_item": "name"}},
+            {"id": "say", "type": "action.reply", "label": "问候", "params": {"text": "Hi {{vars.name}}"}},
+            {"id": "done", "type": "action.reply", "label": "完成", "params": {"text": "完成"}},
+            {"id": "bad", "type": "not.a.node", "params": {}},
+        ],
+        "edges": [
+            {"from": "cmd", "to": "loop"},
+            {"from": "loop", "to": "say", "branch": "yes"},
+            {"from": "say", "to": "loop"},
+            {"from": "loop", "to": "done", "branch": "no"},
+            {"from": "cmd", "to": "ghost"},
+            {"from": "loop", "to": "say", "branch": "yes"},
+        ],
+    }
+    d = tgbotai.sanitize_draft(raw, "做个循环问候机器人")
+    assert d["name"] == "循环问候" and d["bot_type"] == "flow"
+    assert d["node_count"] == 4 and d["edge_count"] == 4, d
+    assert any("无效" in w for w in d["warnings"])
+    nodes = {n["id"]: n for n in d["graph"]["nodes"]}
+    assert "evil_key" not in nodes["cmd"]["params"]
+    assert nodes["cmd"]["params"]["match"] == "exact"  # 目录默认值已补齐
+    assert nodes["loop"]["params"]["items"] == "A\nB"
+    # 循环回边不参与分层：cmd < loop < say/done 横向递增
+    assert nodes["cmd"]["x"] < nodes["loop"]["x"] < nodes["say"]["x"]
+    assert nodes["done"]["x"] == nodes["say"]["x"]
+    assert nodes["say"]["y"] != nodes["done"]["y"]
+    # 估算高度不与其它卡片重叠
+    boxes = []
+    for n in d["graph"]["nodes"]:
+        h = 148 + min(len(n["params"]), 6) * 26
+        boxes.append((n["x"], n["y"], 208, h, n["id"]))
+    for i, a in enumerate(boxes):
+        for b in boxes[i + 1:]:
+            ov = (a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and
+                  a[1] < b[1] + b[3] and b[1] < a[1] + a[3])
+            assert not ov, (a[4], b[4])
+
+    # 没有触发器时自动补默认入口并提示
+    d2 = tgbotai.sanitize_draft({
+        "name": "纯动作", "bot_type": "unknown_type",
+        "nodes": [{"id": "r1", "type": "action.reply", "params": {"text": "hi"}}],
+        "edges": [],
+    }, "只发一条消息")
+    assert d2["bot_type"] == "flow"
+    assert any("触发器" in w for w in d2["warnings"])
+    assert d2["node_count"] == 2
+    auto = [n for n in d2["graph"]["nodes"] if n["type"] == "trigger.message"]
+    assert auto and d2["graph"]["edges"][0]["from"] == auto[0]["id"]
+
+    # 路由：使用系统 AI 模块 tgbotgen（monkeypatch 掉真实网络请求）
+    app = Flask(__name__, template_folder=config.TEMPLATE_FOLDER,
+                static_folder=config.STATIC_FOLDER)
+    app.config["TESTING"] = True
+    app.register_blueprint(tgbot_bp)
+    client = app.test_client()
+
+    bad = client.post("/api/tgbot/ai_generate", json={"desc": "  "})
+    assert bad.status_code == 400 and bad.get_json()["ok"] is False
+
+    calls = []
+
+    def fake_ai(sys_prompt, user_text, timeout=150):
+        calls.append((sys_prompt, user_text))
+        assert "trigger.command" in sys_prompt and "action.reply" in sys_prompt
+        assert "循环问候" in user_text
+        return "```json\n" + json.dumps(raw, ensure_ascii=False) + "\n```", "fake-model", 88
+
+    monkeypatch.setattr(tgbotai, "_call_ai", fake_ai)
+    r = client.post("/api/tgbot/ai_generate", json={"desc": "做个循环问候机器人"})
+    j = r.get_json()
+    assert r.status_code == 200 and j["ok"] is True, j
+    assert j["model"] == "fake-model" and j["draft"]["node_count"] == 4
+    assert j["draft"]["graph"]["nodes"]
+    assert calls and "现在时间" in calls[0][1]
+
+    # 用返回的草稿直接创建 Bot，节点图可保存、可推演
+    cr = client.post("/api/tgbot/bots", json={
+        "name": j["draft"]["name"], "bot_type": j["draft"]["bot_type"],
+        "description": j["draft"]["description"], "graph": j["draft"]["graph"],
+    }).get_json()
+    assert cr["ok"] and cr["bot"]["id"]
+    bid = cr["bot"]["id"]
+    saved = tb.get_bot(bid)
+    assert len(saved["graph"]["nodes"]) == 4 and saved["graph"]["edges"]
+    tb.delete_bot(bid)
+
+    # 模块停用 / 未配置接口：分别返回 403 / 400 带提示
+    def fake_disabled(sp, up, timeout=150):
+        raise tgbotai.AiError("该功能已在「设置 → 系统 AI」中关闭，如需使用请在那里重新开启",
+                              disabled=True)
+    monkeypatch.setattr(tgbotai, "_call_ai", fake_disabled)
+    r403 = client.post("/api/tgbot/ai_generate", json={"desc": "测试"})
+    assert r403.status_code == 403 and r403.get_json()["disabled"] is True
+    monkeypatch.setattr(tgbotai, "_call_ai", lambda sp, up, timeout=150: ("不是 JSON", "m", 1))
+    r400 = client.post("/api/tgbot/ai_generate", json={"desc": "测试"})
+    assert r400.status_code == 400 and r400.get_json()["ok"] is False
+
+    # 前端：向导里的 AI 入口、AI 画布创建、样式与系统 AI 设置项
+    root = os.path.join(os.path.dirname(__file__), "..", "app", "templates", "ide")
+    js69 = open(os.path.join(root, "js", "69_TG_Bot_可视化拖动编排.js"), encoding="utf-8").read()
+    assert 'id="tgbWizAiDesc"' in js69 and 'id="tgbWizAiGen"' in js69
+    assert "/api/tgbot/ai_generate" in js69 and "创建并进入编排（AI 画布）" in js69
+    assert "payload.graph = aiDraft.graph" in js69
+    # AI 生成成功后自动创建 Bot 并进入画布编排（无需手动点创建）
+    assert "doCreate(true)" in js69 and "aiAutoTimer" in js69
+    assert "is-ai-loading" in js69 and "is-ai-done" in js69
+    # 分步向导：AI 创建与手动选模板分属两步，AI 步骤不展示模板卡片
+    assert 'id="tgbWizPaneAi"' in js69 and 'id="tgbWizPaneTpl"' in js69
+    assert 'id="tgbWizManual"' in js69 and 'id="tgbWizBack"' in js69
+    assert "tgb-wiz-step" in js69 and "showStep(2)" in js69 and "showStep(1)" in js69
+    css65 = open(os.path.join(root, "css", "65_TG_Bot_可视化编排.css"), encoding="utf-8").read()
+    assert ".tgb-wiz-ai-gen" in css65 and ".tgb-wiz-ai-res.ok" in css65
+    # AI 区块动态效果：呼吸光晕 / 流光 / 扫描 / 加载点 / 入场动画
+    assert "tgbWizAiGlow" in css65 and "tgbWizAiSweep" in css65 and "tgbWizAiScan" in css65
+    assert "tgbWizDot" in css65 and "is-ai-loading" in css65 and "prefers-reduced-motion" in css65
+    js15 = open(os.path.join(root, "js",
+                             "15_设置页_仿_Trae_VS_Code_以_设置_标签页形式打开_可与文件标签并存.js"),
+                encoding="utf-8").read()
+    assert 'data-mod="tgbotgen"' in js15 and "/api/tgbot/ai_generate" in js15

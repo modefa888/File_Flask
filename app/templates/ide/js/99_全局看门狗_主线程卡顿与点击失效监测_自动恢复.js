@@ -304,10 +304,15 @@
     } catch (_) { return false; }
   }
 
-  /* 绝不能被当成「遮挡层」让出点击的主布局容器：误伤它们会让整个界面真的点不动 */
+  /* 绝不能被当成「遮挡层」让出点击的主布局容器：误伤它们会让整个界面真的点不动。
+     特别注意 .cm-host：它是标签页内容宿主（TG Bot 编排等工作台都在里面），
+     曾被误判成遮挡层整个 pointer-events:none，导致整个工作台「全部无法操作」；
+     工作台内的 .tgb-app / AI 面板 / 模拟窗口等也都是正常交互表面，一律保护。 */
   const PROTECTED_LAYOUT_SEL = [
     ".titlebar", ".tabbar", ".sidebar", ".editorarea", ".statusbar",
-    "#activitybar", "#edGroups", "#explorerPanel", ".editor-host-wrap"
+    "#activitybar", "#edGroups", "#explorerPanel", ".editor-host-wrap",
+    ".cm-host", ".workbench", ".editor-group", ".side-panel",
+    ".tgb-app", ".tgb-aichat", ".tgb-sim", ".tgb-node-float", ".tgb-bar"
   ].join(",");
   function isProtectedLayout(el) {
     try {
@@ -404,6 +409,11 @@
         const top = document.elementFromPoint(x, y);
         if (!top || top === el || defs[i].ok(top)) continue;
         if (isDialogLayer(top)) continue;
+        // 顶上落点属于正常交互表面（标签内容宿主 / 侧栏面板 / 用户拖动的浮窗等）：
+        // 这是用户自己摆放的可交互 UI，不是残留遮挡，既不能上报也不该动它的容器。
+        // （曾因 AI 改画布面板盖住标签取样点，逐层找到 .cm-host 当遮挡层整个禁点，
+        //   导致整个工作台「全部无法操作」。）
+        if (top.closest && top.closest(".cm-host, .side-panel, .tgb-aichat, .tgb-sim, .tgb-node-float")) continue;
         // 自身或祖先里覆盖 ≥35% 视口的 fixed/absolute 浮层才算“挡住整页”
         let layer = null, n = top;
         while (n && n !== document.body && n !== document.documentElement) {
@@ -678,7 +688,8 @@
 
     // d) 主容器被显式设成 pointer-events:none（某次拖拽/加载态没复原）→ 整页点不动：改回 auto
     try {
-      const sels = ["#sidebar", "#edGroups", ".editorarea", ".titlebar", "#activitybar", ".tabbar"];
+      // .cm-host 是标签页内容宿主：一旦被残留状态禁点，整个工作台（画布/悬浮框/面板）都会失灵
+      const sels = ["#sidebar", "#edGroups", ".editorarea", ".titlebar", "#activitybar", ".tabbar", ".cm-host"];
       for (let i = 0; i < sels.length; i++) {
         const nodes = document.querySelectorAll(sels[i]);
         for (let j = 0; j < nodes.length; j++) {

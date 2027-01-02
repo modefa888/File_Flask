@@ -78,6 +78,11 @@ const TGB = {
   simMsgs: [],             // 模拟聊天记录 { who:'user'|'bot'|'sys', text, time, kind, media, markup }
   simBusy: false,          // 模拟发送中（避免连点）
   simTimers: [],           // 模拟逐条回复的定时器
+  aiChatOpen: false,       // AI 改画布对话侧板是否打开
+  aiChatPerm: "full",      // AI 权限：full 全部权限(可改画布) / readonly 只读(仅问答建议，不改画布)
+  aiChatMsgs: [],          // AI 对话记录 [{role:'user'|'assistant', content, imgs?, kind:''|'err'|'loading'}]
+  aiChatImgs: [],          // 待发送图片 [{src:dataURL, name}]
+  aiChatBusy: false,       // AI 修改请求进行中
   simPlayers: [],          // 当前模拟窗口里的 Plyr 播放器实例（重绘前销毁）
 };
 const TGB_VAR_DESC = {
@@ -432,6 +437,11 @@ function tgbWizard() {
   const baseTypes = types.filter(function (t) { return t.group !== "test"; });
   const testTypes = types.filter(function (t) { return t.group === "test"; });
   let sel = (baseTypes[0] || types[0] || {}).id || "flow";
+  let aiDraft = null;           // AI 生成后的草稿（name / bot_type / graph / summary）
+  let aiBusy = false;
+  let aiCreating = false;       // 正在创建 Bot（AI 生成后自动创建），防重复提交
+  let aiAutoTimer = 0;          // AI 生成成功后自动创建并进入画布的定时器
+  const clearAiAuto = function () { if (aiAutoTimer) { clearTimeout(aiAutoTimer); aiAutoTimer = 0; } };
   const cardsOf = function (arr) {
     return arr.map(function (t) {
       return '<div class="tgb-wiz-card' + (t.id === sel ? " sel" : "") + '" data-t="' + tgbEsc(t.id) +
@@ -445,25 +455,121 @@ function tgbWizard() {
       "<small>" + note + "</small></div>" +
       '<div class="tgb-wiz-grid">' + cardsOf(arr) + "</div></div>" : "";
   };
-  ov.innerHTML = '<div class="ide-modal wide tgb-wizard">' +
-    '<div class="m-title"><i class="bi bi-telegram"></i><span>新建 TG Bot · 选择类型</span></div>' +
-    '<div class="m-body"><div class="tgb-wiz-groups">' +
+  const aiExamples = [
+    "点餐菜单机器人：/start 欢迎语+菜单按钮，点「奶茶」「咖啡」回复价格，/help 查看说明",
+    "入群欢迎+关键词自动回复：新人入群发欢迎语，群消息包含「群规」时自动回复规则",
+    "抽奖机器人：/draw 发起抽奖，按钮参与，满 5 人自动开奖并公布中奖名单",
+  ];
+  const defName = ((baseTypes[0] || types[0]) && (baseTypes[0] || types[0]).name) || "我的 Bot";
+  ov.innerHTML = '<div class="ide-modal tgb-wizard tgb-wiz-mode-ai">' +
+    '<div class="m-title"><i class="bi bi-telegram"></i><span>新建 TG Bot</span>' +
+      '<div class="tgb-wiz-steps">' +
+        '<button type="button" class="tgb-wiz-step on" data-s="1"><b>1</b>AI 描述创建</button>' +
+        '<i class="bi bi-chevron-right tgb-wiz-sep"></i>' +
+        '<button type="button" class="tgb-wiz-step" data-s="2"><b>2</b>手动选择模板</button>' +
+      "</div>" +
+    "</div>" +
+    '<div class="m-body">' +
+    '<div class="tgb-wiz-pane" id="tgbWizPaneAi">' +
+      '<div class="tgb-wiz-ai">' +
+        '<div class="tgb-wiz-ai-hd"><i class="bi bi-stars"></i>AI 一句话生成机器人' +
+          '<span>描述功能，AI 自动设计画布节点与连线并直接创建</span></div>' +
+        '<textarea id="tgbWizAiDesc" rows="5" placeholder="例如：做一个点餐机器人，/menu 打开菜单，按钮选择奶茶 / 咖啡并回复价格，/help 查看说明"></textarea>' +
+        '<div class="tgb-wiz-ai-row">' +
+          '<span class="tgb-wiz-ai-exs"><span class="tgb-wiz-ai-exs-t">试试：</span>' + aiExamples.map(function (ex, i) {
+            return '<button type="button" class="tgb-wiz-ai-ex" data-i="' + i + '" title="' + tgbEsc(ex) + '">' +
+              ["点餐菜单", "入群欢迎", "抽奖"][i] + "</button>";
+          }).join("") + "</span>" +
+        "</div>" +
+        '<div class="tgb-wiz-ai-tip" id="tgbWizAiTip">填写描述后点右下角「AI 生成并创建」，成功后自动进入画布编排</div>' +
+        '<div class="tgb-wiz-ai-res" id="tgbWizAiRes" style="display:none"></div>' +
+      "</div>" +
+      '<div class="tgb-wiz-ai-or"><span>想自己动手搭？</span>' +
+        '<button type="button" class="tgb-wiz-ai-manual" id="tgbWizManual">' +
+          '<i class="bi bi-grid"></i> 手动选择模板创建</button>' +
+      "</div>" +
+    "</div>" +
+    '<div class="tgb-wiz-pane" id="tgbWizPaneTpl" style="display:none">' +
+    '<div class="tgb-wiz-groups">' +
     sectionOf("基础机器人类型", "按用途预置的常用模板", baseTypes) +
     sectionOf("测试机器人", "按全部功能卡片编排，创建后即可推演各类节点", testTypes) +
     "</div>" +
     '<div class="tgb-wiz-fields">' +
-    "<label>Bot 名称</label><input id=\"tgbWizName\" value=\"" +
-      tgbEsc(((baseTypes[0] || types[0]) && (baseTypes[0] || types[0]).name) || "我的 Bot") + '" placeholder="例如：我的通知机器人">' +
+    "<label>Bot 名称</label><input id=\"tgbWizName\" value=\"" + tgbEsc(defName) +
+      '" placeholder="例如：我的通知机器人">' +
     "<label>Bot Token（可留空，创建后在工作台填写）</label>" +
     '<input id="tgbWizToken" placeholder="123456:AABBcc... 从 @BotFather 获取">' +
-    "</div></div>" +
+    "</div></div></div>" +
     '<div class="m-foot"><button class="m-cancel" id="tgbWizCancel">取消</button>' +
-    '<button class="m-ok" id="tgbWizOk">创建并进入编排</button></div></div>';
+    '<span class="tgb-wiz-foot-sp"></span>' +
+    '<button class="tgb-btn tgb-wiz-ai-gen" id="tgbWizAiGen"><i class="bi bi-magic"></i> AI 生成并创建</button>' +
+    '<button class="tgb-btn tgb-wiz-back" id="tgbWizBack" style="display:none">' +
+      '<i class="bi bi-arrow-left"></i> 上一步</button>' +
+    '<button class="m-ok" id="tgbWizOk" style="display:none">创建并进入编排</button></div></div>';
   ov.classList.add("show");
   const openedAt = Date.now();
-  const close = function () { ov.classList.remove("show"); ov.innerHTML = ""; };
+  const close = function () { clearAiAuto(); ov.classList.remove("show"); ov.innerHTML = ""; };
+  const clearAiDraft = function () {
+    if (!aiDraft && !aiBusy) return;
+    clearAiAuto();
+    aiDraft = null;
+    const resBox = $("tgbWizAiRes");
+    if (resBox) { resBox.style.display = "none"; resBox.innerHTML = ""; resBox.className = "tgb-wiz-ai-res"; }
+    const ok = $("tgbWizOk");
+    if (ok) ok.textContent = "创建并进入编排";
+    const genBtn = $("tgbWizAiGen");
+    if (genBtn && !aiBusy) genBtn.innerHTML = '<i class="bi bi-magic"></i> AI 生成并创建';
+    const tip = $("tgbWizAiTip");
+    if (tip) tip.textContent = "使用系统 AI，需先在「设置 → AI 助手」配置接口";
+  };
+  // 分步：第 1 步 AI 描述创建；第 2 步手动选择模板（两者互斥，AI 创建无需选模板）
+  let step = 1;
+  const paneAi = $("tgbWizPaneAi");
+  const paneTpl = $("tgbWizPaneTpl");
+  const showStep = function (n) {
+    if (aiCreating) return;
+    step = n === 2 ? 2 : 1;
+    const isTpl = step === 2;
+    // AI 步骤用紧凑弹窗且隐藏「手动选择模板」步骤条；模板步骤才展开宽版
+    const wizRoot = ov.querySelector(".tgb-wizard");
+    if (wizRoot) {
+      wizRoot.classList.toggle("tgb-wiz-mode-ai", !isTpl);
+      wizRoot.classList.toggle("tgb-wiz-mode-tpl", isTpl);
+    }
+    if (paneAi) paneAi.style.display = isTpl ? "none" : "";
+    if (paneTpl) paneTpl.style.display = isTpl ? "" : "none";
+    const ok = $("tgbWizOk");
+    if (ok) ok.style.display = isTpl ? "" : "none";
+    const back = $("tgbWizBack");
+    if (back) back.style.display = isTpl ? "" : "none";
+    ov.querySelectorAll(".tgb-wiz-step").forEach(function (el) {
+      const s = Number(el.dataset.s);
+      el.classList.toggle("on", s === step);
+      el.classList.toggle("done", s < step);
+    });
+    const body = ov.querySelector(".tgb-wizard .m-body");
+    if (body) body.scrollTop = 0;
+    if (isTpl) {
+      const nm = $("tgbWizName");
+      if (nm) setTimeout(function () { nm.focus(); nm.select(); }, 0);
+    } else {
+      const ta = $("tgbWizAiDesc");
+      if (ta) setTimeout(function () { ta.focus(); }, 0);
+    }
+  };
+  const toManual = function () {
+    if (aiBusy || aiCreating) { toast("AI 正在生成/创建画布，请稍候…", "ok"); return; }
+    clearAiDraft();
+    showStep(2);
+  };
+  const toAiStep = function () {
+    if (aiBusy || aiCreating) { toast("AI 正在生成/创建画布，请稍候…", "ok"); return; }
+    showStep(1);
+  };
   ov.querySelectorAll(".tgb-wiz-card").forEach(function (c) {
     c.onclick = function () {
+      if (aiBusy || aiCreating) { toast("AI 正在生成/创建画布，请稍候…", "ok"); return; }
+      clearAiDraft();
       ov.querySelectorAll(".tgb-wiz-card").forEach(function (x) { x.classList.remove("sel"); });
       c.classList.add("sel");
       sel = c.dataset.t;
@@ -472,21 +578,185 @@ function tgbWizard() {
       if (nm) nm.value = sel.indexOf("test_") === 0 ? info.name : ("我的" + info.name);
     };
   });
-  $("tgbWizCancel").onclick = close;
-  $("tgbWizOk").onclick = function () {
-    const name = ($("tgbWizName").value || "").trim();
-    if (!name) { toast("请填写 Bot 名称", "err"); return; }
-    const token = ($("tgbWizToken").value || "").trim();
-    close();
-    tgbApi("/api/tgbot/bots", { name: name, bot_type: sel, token: token }).then(function (d) {
-      if (!d || !d.ok) { toast(tgbErr(d && d.error, "创建失败，请稍后重试"), "err"); return; }
-      toast("已创建「" + name + "」并生成类型模板", "ok");
+  // AI 一句话生成：示例 chips 回填描述
+  ov.querySelectorAll(".tgb-wiz-ai-ex").forEach(function (b) {
+    b.onclick = function () {
+      const ta = $("tgbWizAiDesc");
+      if (!ta) return;
+      ta.value = aiExamples[Number(b.dataset.i) || 0];
+      ta.focus();
+    };
+  });
+  // 创建 Bot（手动点「创建并进入编排」或 AI 生成成功后自动触发）
+  const doCreate = function (auto) {
+    if (aiCreating) return;
+    clearAiAuto();
+    const nameEl = $("tgbWizName");
+    const name = ((nameEl && nameEl.value) || "").trim();
+    const resBox = $("tgbWizAiRes");
+    if (!name) {
+      if (auto && resBox) {
+        resBox.style.display = "block";
+        resBox.className = "tgb-wiz-ai-res err";
+        resBox.innerHTML = '<i class="bi bi-exclamation-triangle"></i> 自动创建失败：Bot 名称不能为空，请填写后点「创建并进入编排」';
+      }
+      toast("请填写 Bot 名称", "err");
+      if (nameEl) nameEl.focus();
+      return;
+    }
+    const token = (($("tgbWizToken") || {}).value || "").trim();
+    const useAi = !!(aiDraft && aiDraft.graph && (aiDraft.graph.nodes || []).length);
+    const payload = { name: name, bot_type: useAi ? (aiDraft.bot_type || sel) : sel, token: token };
+    const aiNodes = useAi ? (aiDraft.node_count || (aiDraft.graph.nodes || []).length) : 0;
+    if (useAi) {
+      payload.description = aiDraft.description || "";
+      payload.graph = aiDraft.graph;
+    }
+    aiCreating = true;
+    const ok = $("tgbWizOk");
+    if (ok) {
+      ok.disabled = true;
+      ok.innerHTML = '<span class="tgb-wiz-spin"></span> 正在创建并进入画布…';
+    }
+    tgbApi("/api/tgbot/bots", payload, "POST").then(function (d) {
+      aiCreating = false;
+      if (!d || !d.ok) {
+        if (ok) {
+          ok.disabled = false;
+          ok.textContent = useAi ? "创建并进入编排（AI 画布）" : "创建并进入编排";
+        }
+        const msg = tgbErr((d && d.error) || "", "创建失败，请稍后重试");
+        if (useAi && resBox) {
+          resBox.style.display = "block";
+          resBox.className = "tgb-wiz-ai-res err";
+          resBox.innerHTML = '<i class="bi bi-exclamation-triangle"></i> ' +
+            (auto ? "自动创建失败：" : "创建失败：") + tgbEsc(msg) + "，可点下方按钮重试";
+        }
+        toast(msg, "err");
+        return;
+      }
+      close();
+      toast(useAi ? ("已创建「" + name + "」并载入 AI 生成的画布（" + aiNodes + " 个节点）")
+                  : ("已创建「" + name + "」并生成类型模板"), "ok");
       tgbLoadBots(true).then(function () { tgbOpenWorkbench(d.bot.id); });
     });
   };
+  // AI 生成画布
+  const aiWrap = ov.querySelector(".tgb-wiz-ai");
+  const aiSetState = function (cls) {
+    if (!aiWrap) return;
+    aiWrap.classList.remove("is-ai-loading", "is-ai-done", "is-ai-err");
+    if (cls) aiWrap.classList.add(cls);
+  };
+  const aiGen = function () {
+    if (aiBusy || aiCreating) return;
+    const descEl = $("tgbWizAiDesc");
+    const desc = descEl ? String(descEl.value || "").trim() : "";
+    if (!desc) { toast("请先描述你想要的机器人功能", "err"); if (descEl) descEl.focus(); return; }
+    const genBtn = $("tgbWizAiGen");
+    const tip = $("tgbWizAiTip");
+    const resBox = $("tgbWizAiRes");
+    clearAiAuto();
+    aiBusy = true;
+    aiSetState("is-ai-loading");
+    if (genBtn) { genBtn.disabled = true; genBtn.innerHTML = '<span class="tgb-wiz-spin"></span> AI 正在设计画布…'; }
+    if (tip) tip.textContent = "正在调用系统 AI，通常需要 10~60 秒，请稍候…";
+    if (resBox) {
+      resBox.style.display = "block";
+      resBox.className = "tgb-wiz-ai-res loading";
+      resBox.innerHTML = '<span class="tgb-wiz-spin"></span> 正在生成节点与连线' +
+        '<span class="tgb-wiz-dots"><i></i><i></i><i></i></span>';
+    }
+    const nameNow = ($("tgbWizName") && $("tgbWizName").value || "").trim();
+    fetch("/api/tgbot/ai_generate", {
+      method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ desc: desc, name: nameNow })
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (d) {
+        return { status: r.status, d: d || {} };
+      });
+    }).then(function (out) {
+      aiBusy = false;
+      if (genBtn) { genBtn.disabled = false; genBtn.innerHTML = '<i class="bi bi-magic"></i> AI 生成并创建（重新生成）'; }
+      const d = out.d || {};
+      if (out.status >= 400 || d.ok === false || !d.draft) {
+        aiSetState("is-ai-err");
+        let msg = d.error || ("AI 生成失败（HTTP " + out.status + "）");
+        if (d.disabled) msg += "；可在「设置 → 系统 AI」重新开启该模块";
+        else if (d.need_config) msg += "；请先到「设置 → AI 助手」添加接口";
+        if (resBox) {
+          resBox.style.display = "block";
+          resBox.className = "tgb-wiz-ai-res err";
+          resBox.innerHTML = '<i class="bi bi-exclamation-triangle"></i> ' + tgbEsc(msg);
+        }
+        if (tip) tip.textContent = "生成失败：可调整描述后重试，或在设置里检查 AI 接口";
+        return;
+      }
+      const dr = d.draft || {};
+      aiDraft = dr;
+      const nm = $("tgbWizName");
+      if (nm && dr.name) nm.value = dr.name;
+      if (dr.bot_type) {
+        const card = ov.querySelector('.tgb-wiz-card[data-t="' + dr.bot_type + '"]');
+        if (card) {
+          ov.querySelectorAll(".tgb-wiz-card").forEach(function (x) { x.classList.remove("sel"); });
+          card.classList.add("sel");
+          sel = dr.bot_type;
+        }
+      }
+      const tinfo = tgbTypeInfo(dr.bot_type || sel);
+      const nNodes = dr.node_count != null ? dr.node_count : ((dr.graph && dr.graph.nodes) || []).length;
+      const nEdges = dr.edge_count != null ? dr.edge_count : ((dr.graph && dr.graph.edges) || []).length;
+      if (resBox) {
+        resBox.style.display = "block";
+        resBox.className = "tgb-wiz-ai-res ok";
+        resBox.innerHTML = '<div class="hd"><i class="bi bi-check-circle"></i> 已生成画布：' +
+            nNodes + " 个节点 · " + nEdges + " 条连线</div>" +
+          '<div class="meta">模板类型：' + tgbEsc(tinfo.name) +
+            (d.model ? " · 模型：" + tgbEsc(d.model) : "") +
+            (d.elapsed_ms ? " · 耗时：" + (d.elapsed_ms / 1000).toFixed(1) + "s" : "") + "</div>" +
+          (dr.summary ? '<div class="sm">' + tgbEsc(dr.summary) + "</div>" : "") +
+          (d.warning ? '<div class="warn"><i class="bi bi-info-circle"></i> ' + tgbEsc(d.warning) + "</div>" : "") +
+          '<div class="hint">即将自动创建 Bot 并进入画布编排（也可先修改名称再手动创建）</div>';
+      }
+      const ok = $("tgbWizOk");
+      if (ok) ok.textContent = "创建并进入编排（AI 画布）";
+      if (tip) tip.textContent = "生成完成，正在自动创建并进入画布…";
+      aiSetState("is-ai-done");
+      // 留出成功动效的展示时间后自动创建 Bot 并打开画布编排
+      aiAutoTimer = setTimeout(function () {
+        aiAutoTimer = 0;
+        if (!aiBusy && !aiCreating && aiDraft === dr) doCreate(true);
+      }, 750);
+    }).catch(function (e) {
+      aiBusy = false;
+      aiSetState("is-ai-err");
+      if (genBtn) { genBtn.disabled = false; genBtn.innerHTML = '<i class="bi bi-magic"></i> AI 生成并创建'; }
+      if (resBox) {
+        resBox.style.display = "block";
+        resBox.className = "tgb-wiz-ai-res err";
+        resBox.innerHTML = '<i class="bi bi-exclamation-triangle"></i> ' +
+          tgbEsc(tgbErr(e && e.message, "无法连接到服务，请稍后重试"));
+      }
+      if (tip) tip.textContent = "生成失败：请检查网络或服务状态后重试";
+    });
+  };
+  $("tgbWizAiGen").onclick = aiGen;
+  $("tgbWizManual").onclick = toManual;
+  $("tgbWizBack").onclick = toAiStep;
+  ov.querySelectorAll(".tgb-wiz-step").forEach(function (el) {
+    el.onclick = function () {
+      const n = Number(el.dataset.s);
+      if (n === step) return;
+      if (n === 2) toManual(); else toAiStep();
+    };
+  });
+  $("tgbWizCancel").onclick = close;
+  $("tgbWizOk").onclick = function () { doCreate(false); };
   ov.onmousedown = function (e) { if (Date.now() - openedAt > 320 && e.target === ov) close(); };
   ov.onkeydown = function (e) { if (Date.now() - openedAt > 320 && e.key === "Escape") close(); };
-  setTimeout(function () { const i = $("tgbWizName"); if (i) i.focus(); }, 0);
+  setTimeout(function () { const i = $("tgbWizAiDesc"); if (i) i.focus(); }, 0);
 }
 
 /* ---------------- 导出 Bot（选择性导出 / Python 独立运行包） ---------------- */
@@ -582,6 +852,7 @@ function tgbBuildApp() {
     "</div><div class=\"tgb-bar-right\">" +
     '<span class="tgb-status" id="tgbStatus"></span>' +
     '<button class="tgb-btn" id="tgbAdminOpen" title="打开根据当前 Bot 功能卡片动态生成的后台管理网页"><i class="bi bi-window-stack"></i> 管理后台</button>' +
+    '<button class="tgb-btn" id="tgbAiChat" title="AI 助手：对话式新增 / 修改当前画布节点"><i class="bi bi-stars"></i> AI</button>' +
     '<button class="tgb-btn primary" id="tgbSave" title="保存配置与节点图"><i class="bi bi-save"></i> 保存</button>' +
     '<button class="tgb-btn" id="tgbToggle" title="启用 / 停用后台轮询"><i class="bi bi-power"></i> 启用</button>' +
     '<button class="tgb-btn" id="tgbNewInline" title="新建一个 Bot"><i class="bi bi-plus-lg"></i> 新建</button>' +
@@ -686,6 +957,37 @@ function tgbBuildApp() {
     '<div class="tgb-out scroll-thin" id="tgbUsersPane" style="display:none"></div>' +
     '<div class="tgb-db" id="tgbDbPane" style="display:none"></div>' +
     '<div class="tgb-out scroll-thin" id="tgbVarsPane" style="display:none"></div>' +
+    "</div>" +
+    '<div class="tgb-aichat" id="tgbAiChatPanel" style="display:none">' +
+    '<div class="tgb-ai-hd" id="tgbAiChatHd" title="按住拖动移动面板"><i class="bi bi-stars"></i><span class="tgb-ai-hd-t">AI 改画布</span>' +
+    '<span class="tgb-ai-hd-sub">对话式新增 / 修改当前画布节点</span>' +
+    '<button class="tgb-ai-ico" id="tgbAiChatClear" title="清空对话记录"><i class="bi bi-eraser"></i></button>' +
+    '<button class="tgb-ai-ico" id="tgbAiChatClose" title="关闭"><i class="bi bi-x-lg"></i></button>' +
+    "</div>" +
+    '<div class="tgb-ai-curbot" id="tgbAiChatBotBar"><i class="bi bi-robot"></i>' +
+    '<span class="tgb-ai-curbot-label">当前机器人</span>' +
+    '<strong class="tgb-ai-curbot-name" id="tgbAiChatBotName">-</strong></div>' +
+    '<div class="tgb-ai-perm" id="tgbAiChatPermBar">' +
+    '<span class="tgb-ai-perm-label"><i class="bi bi-shield-lock"></i> AI 权限</span>' +
+    '<button type="button" class="tgb-ai-perm-btn" id="tgbAiChatPermRo" data-perm="readonly" title="只读：AI 只读取画布回答问题或给建议，不会改动画布"><i class="bi bi-eye"></i> 只读</button>' +
+    '<button type="button" class="tgb-ai-perm-btn on" id="tgbAiChatPermFull" data-perm="full" title="全部权限：AI 可直接修改画布，支持 Ctrl+Z 撤销"><i class="bi bi-lightning-charge"></i> 全部权限</button>' +
+    "</div>" +
+    '<div class="tgb-ai-msgs scroll-thin" id="tgbAiMsgs"></div>' +
+    '<div class="tgb-ai-ft">' +
+    '<div class="tgb-ai-compose" id="tgbAiChatCompose">' +
+    '<div class="tgb-ai-imgs" id="tgbAiChatImgs" style="display:none"></div>' +
+    '<textarea class="tgb-ai-input" id="tgbAiChatInput" rows="2" placeholder="描述要新增或修改的功能…"></textarea>' +
+    '<div class="tgb-ai-compose-bar">' +
+    '<div class="tgb-ai-compose-left">' +
+    '<button type="button" class="tgb-ai-attach" id="tgbAiChatAttach" title="发送图片（支持选择 / 粘贴 / 拖入）"><i class="bi bi-image"></i></button>' +
+    '<input type="file" id="tgbAiChatFile" accept="image/*" multiple style="display:none">' +
+    '<span class="tgb-ai-compose-hint"><i class="bi bi-arrow-return-left"></i> 发送 · Shift+Enter 换行</span>' +
+    "</div>" +
+    '<button class="tgb-ai-send" id="tgbAiChatSend" title="发送（Enter）"><i class="bi bi-arrow-up"></i></button>' +
+    "</div></div>" +
+    "</div>" +
+    '<div class="tgb-ai-rs" id="tgbAiChatRs" title="拖动调整面板大小"></div>' +
+    "</div>" +
     "</div></div>";
   const dw = (typeof currentWrap === "function") ? currentWrap() : null;
   (dw || edGroups).appendChild(host);
@@ -1118,6 +1420,7 @@ function tgbOpenWorkbench(botId, opts) {
   tgbAutoExpandInit();
   tgbSimPosApply();
   tgbApplyBottomHeight();
+  tgbAiChatRestoreState();
   tgbLoadMeta().then(function () {
     return tgbLoadBots(true);
   }).then(function () {
@@ -1127,6 +1430,7 @@ function tgbOpenWorkbench(botId, opts) {
     else if (saved && tgbBotById(saved)) tgbSelectBot(saved);
     else if (!tgbBotById(TGB.currentId)) tgbSelectBot(TGB.bots.length ? TGB.bots[0].id : "");
     else tgbRenderApp();
+    tgbAiChatSyncBot();   // 异步加载完 Bot 后同步「当前机器人」信息条
   });
   return tab;
 }
@@ -5764,7 +6068,7 @@ function tgbBindWorkbench() {
 
   const on = function (id, ev, fn) { const el = $(id); if (el) el.addEventListener(ev, fn); };
   on("tgbBotSelect", "change", function (e) { tgbSelectBot(e.target.value); });
-  on("tgbName", "input", function (e) { if (TGB.draft) { TGB.draft.name = e.target.value; tgbMarkDirty(); } });
+  on("tgbName", "input", function (e) { if (TGB.draft) { TGB.draft.name = e.target.value; tgbMarkDirty(); tgbAiChatSyncBot(); } });
   on("tgbCanvasSelect", "change", function (e) { tgbCanvasSwitch(e.target.value); });
   on("tgbSelectMode", "click", function () {
     TGB.selectMode = !TGB.selectMode;
@@ -5778,6 +6082,57 @@ function tgbBindWorkbench() {
   on("tgbCanvasNew", "click", tgbCanvasNewDialog);
   on("tgbCanvasRename", "click", tgbCanvasRename);
   on("tgbCanvasDel", "click", tgbCanvasDelete);
+  on("tgbAiChat", "click", function () { tgbAiChatToggle(); });
+  on("tgbAiChatClose", "click", function () { tgbAiChatToggle(false); });
+  on("tgbAiChatClear", "click", function () {
+    if (TGB.aiChatBusy) { toast("AI 正在修改画布，请稍候…", "ok"); return; }
+    TGB.aiChatMsgs = [];
+    TGB.aiChatImgs = [];
+    tgbAiChatRenderImgs();
+    tgbAiChatRender();
+  });
+  on("tgbAiChatSend", "click", tgbAiChatSend);
+  on("tgbAiChatPermRo", "click", function () { tgbAiChatSetPerm("readonly"); });
+  on("tgbAiChatPermFull", "click", function () { tgbAiChatSetPerm("full"); });
+  on("tgbAiChatAttach", "click", function () {
+    if (TGB.aiChatBusy) { toast("AI 正在处理中，请稍候…", "ok"); return; }
+    const f = $("tgbAiChatFile"); if (f) f.click();
+  });
+  on("tgbAiChatFile", "change", function (e) {
+    tgbAiChatAddImgs(e.target.files);
+    e.target.value = "";
+  });
+  on("tgbAiChatInput", "keydown", function (e) {
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); tgbAiChatSend(); }
+  });
+  on("tgbAiChatInput", "paste", function (e) {
+    const fs = e.clipboardData && e.clipboardData.files;
+    if (fs && fs.length && Array.from(fs).some(function (f) { return (f.type || "").indexOf("image/") === 0; })) {
+      e.preventDefault();
+      tgbAiChatAddImgs(fs);
+    }
+  });
+  const aiCompose = $("tgbAiChatCompose");
+  if (aiCompose) {
+    aiCompose.addEventListener("dragover", function (e) {
+      if (e.dataTransfer && Array.from(e.dataTransfer.types || []).indexOf("Files") >= 0) {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "copy";
+        aiCompose.classList.add("drop-on");
+      }
+    });
+    aiCompose.addEventListener("dragleave", function (e) {
+      if (!aiCompose.contains(e.relatedTarget)) aiCompose.classList.remove("drop-on");
+    });
+    aiCompose.addEventListener("drop", function (e) {
+      const fs = e.dataTransfer && e.dataTransfer.files;
+      if (fs && fs.length) {
+        e.preventDefault();
+        aiCompose.classList.remove("drop-on");
+        tgbAiChatAddImgs(fs);
+      }
+    });
+  }
   on("tgbSettings", "click", tgbOpenSettings);
   on("tgbAdminOpen", "click", function () {
     if (!TGB.draft || !TGB.draft.id) { toast("请先保存 Bot，再打开管理后台网页", "err"); return; }
@@ -6103,7 +6458,12 @@ function tgbFloatBox() {
     el.id = "tgbNodeFloat";
     el.className = "tgb-node-float";
     el.style.display = "none";
-    (document.body || document.documentElement).appendChild(el);
+    // 挂进工作台根节点而非 body：IDE 顶层容器是 position:fixed 的独立层叠上下文，
+    // 挂 body 的大悬浮框(z 9999)会永远压住工作台内的模拟窗口/ AI 面板；
+    // 挂进 #tgbRoot 后与 .tgb-sim(10020)/自由 AI 面板(10010)/停靠 AI 面板(40) 同层比较，
+    // 大悬浮框打开时后两者仍可操作。切走标签页时随 .cm-host 一起隐藏，也更合理。
+    const tgbRootEl = $("tgbRoot");
+    (tgbRootEl || document.body || document.documentElement).appendChild(el);
     tgbBindNodeForm(el);
     tgbFloatBindDrag(el);
   }
@@ -9168,6 +9528,367 @@ function tgbDbRunSql() {
   }).catch(function (e) {
     st.busy = false; st.error = tgbErr(e, "SQL 执行失败"); tgbDbPaint();
   });
+}
+
+/* ---------------- AI 改画布：对话式新增 / 修改当前画布 ---------------- */
+const TGB_AI_OPEN_KEY = "ide.tgbot.aiChatOpen";
+const TGB_AI_POS_KEY = "ide.tgbot.aiChatPos";
+const TGB_AI_PERM_KEY = "ide.tgbot.aiChatPerm";
+function tgbAiChatToggle(force, silent) {
+  const want = force === true ? true : (force === false ? false : !TGB.aiChatOpen);
+  TGB.aiChatOpen = want;
+  try { localStorage.setItem(TGB_AI_OPEN_KEY, want ? "1" : "0"); } catch (_) {}
+  const tb = $("tgbAiChat");
+  if (tb) tb.classList.toggle("ai-on", want);   // 侧板打开时工具栏按钮高亮
+  const p = $("tgbAiChatPanel");
+  if (p) {
+    p.style.display = want ? "" : "none";
+    if (p._aiInTimer) { clearTimeout(p._aiInTimer); p._aiInTimer = null; }
+    p.classList.remove("tgb-ai-in");
+    if (want) {
+      tgbAiChatMakeDraggable();
+      tgbAiChatPosRestore();
+      if (!silent) {
+        // 入场动画只播一次，播完即移除 class；与拖动完全无关，松手不会重播抖动
+        void p.offsetWidth;   // 强制回流，确保重开时动画可重新触发
+        p.classList.add("tgb-ai-in");
+        p._aiInTimer = setTimeout(function () {
+          p.classList.remove("tgb-ai-in");
+          p._aiInTimer = null;
+        }, 260);
+      }
+      tgbAiChatRender();
+      if (!silent) {
+        const ta = $("tgbAiChatInput");
+        if (ta) setTimeout(function () { ta.focus(); }, 0);
+      }
+    }
+  }
+}
+// 恢复上次记住的位置 / 尺寸（仅当用户曾拖动过，且钳制在当前视口内）
+function tgbAiChatPosRestore() {
+  const panel = $("tgbAiChatPanel");
+  if (!panel || panel.dataset.free === "1") return;
+  let st = null;
+  try { st = JSON.parse(localStorage.getItem(TGB_AI_POS_KEY) || "null"); } catch (_) {}
+  if (!st || st.left === undefined || st.top === undefined) return;
+  const VW = window.innerWidth, VH = window.innerHeight;
+  const w = Math.max(280, Math.min(Number(st.width) || 330, VW));
+  const h = Math.max(220, Math.min(Number(st.height) || 600, VH));
+  const left = Math.max(0, Math.min(Number(st.left) || 0, Math.max(0, VW - w)));
+  const top = Math.max(0, Math.min(Number(st.top) || 0, Math.max(0, VH - h)));
+  panel.style.position = "fixed";
+  panel.style.width = Math.round(w) + "px";
+  panel.style.height = Math.round(h) + "px";
+  panel.style.left = Math.round(left) + "px";
+  panel.style.top = Math.round(top) + "px";
+  panel.style.right = "auto";
+  panel.style.bottom = "auto";
+  panel.style.zIndex = "10010";   // 高于节点编辑大悬浮框(9999)，大悬浮框打开时 AI 面板仍可拖动 / 操作
+  panel.dataset.free = "1";
+}
+// 工作台就绪后恢复 AI 侧板的打开状态 / 权限（刷新保持）
+function tgbAiChatRestoreState() {
+  try {
+    const pm = localStorage.getItem(TGB_AI_PERM_KEY);
+    if (pm === "readonly" || pm === "full") TGB.aiChatPerm = pm;
+  } catch (_) {}
+  let open = false;
+  try { open = localStorage.getItem(TGB_AI_OPEN_KEY) === "1"; } catch (_) {}
+  if (open) tgbAiChatToggle(true, true);
+}
+/* 侧板拖动：按住标题栏移动位置，左下角角标调整大小；
+   首次拖动时把 right/bottom 锚定改成显式 left/top/width/height（自由浮动） */
+function tgbAiChatMakeDraggable() {
+  const panel = $("tgbAiChatPanel");
+  if (!panel || panel.dataset.dragReady === "1") return;
+  const hd = $("tgbAiChatHd"), grip = $("tgbAiChatRs");
+  if (!hd || !grip) return;
+  panel.dataset.dragReady = "1";
+  const MIN_W = 280, MIN_H = 220;
+  let mode = null, sx = 0, sy = 0, r0 = null;
+  // 从工作台内锚定切换到 position:fixed——以浏览器窗口为参照系，
+  // 从而可以在整个网页范围内自由拖动（不受工作台容器边界限制）
+  const toFree = function () {
+    if (panel.dataset.free === "1") return;   // 已是自由定位，保持用户拖过的位置
+    const r = panel.getBoundingClientRect();
+    panel.style.position = "fixed";
+    panel.style.width = Math.round(r.width) + "px";
+    panel.style.height = Math.round(r.height) + "px";
+    panel.style.left = Math.round(r.left) + "px";
+    panel.style.top = Math.round(r.top) + "px";
+    panel.style.right = "auto";
+    panel.style.bottom = "auto";
+    panel.style.zIndex = "10010";   // 高于节点编辑大悬浮框(9999)，低于变量提示(10050)/按钮可视化(10060)
+    panel.dataset.free = "1";
+  };
+  const clamp = function (v, lo, hi) { return Math.max(lo, Math.min(hi, v)); };
+  const onMove = function (e) {
+    if (!mode) return;
+    const VW = window.innerWidth, VH = window.innerHeight;
+    if (mode === "move") {
+      const w = parseFloat(panel.style.width) || r0.w, h = parseFloat(panel.style.height) || r0.h;
+      // 全网页可拖：钳制在浏览器窗口可视范围内
+      panel.style.left = clamp(r0.left + (e.clientX - sx), 0, Math.max(0, VW - w)) + "px";
+      panel.style.top = clamp(r0.top + (e.clientY - sy), 0, Math.max(0, VH - h)) + "px";
+    } else {
+      const L = parseFloat(panel.style.left) || 0, T = parseFloat(panel.style.top) || 0;
+      // 右下角角标：往右拉变宽，往下拉变高（不出窗口右/下边）
+      const w = clamp(r0.w + (e.clientX - sx), MIN_W, VW - L);
+      const h = clamp(r0.h + (e.clientY - sy), MIN_H, VH - T);
+      panel.style.width = Math.round(w) + "px";
+      panel.style.height = Math.round(h) + "px";
+    }
+    e.preventDefault();
+  };
+  const onUp = function () {
+    mode = null;
+    panel.classList.remove("tgb-ai-drag");
+    document.removeEventListener("mousemove", onMove);
+    document.removeEventListener("mouseup", onUp);
+    // 记住拖动 / 缩放后的位置与尺寸，刷新后原样恢复
+    try {
+      const r = panel.getBoundingClientRect();
+      localStorage.setItem(TGB_AI_POS_KEY, JSON.stringify({
+        left: Math.round(r.left), top: Math.round(r.top),
+        width: Math.round(r.width), height: Math.round(r.height)
+      }));
+    } catch (_) {}
+  };
+  const down = function (e, m) {
+    if (panel.style.display === "none" || e.button !== 0) return;
+    // 拖动一开始就彻底结束入场动画，避免动画与拖动/松手相互干扰
+    if (panel._aiInTimer) { clearTimeout(panel._aiInTimer); panel._aiInTimer = null; }
+    panel.classList.remove("tgb-ai-in");
+    toFree();
+    const r = panel.getBoundingClientRect();
+    r0 = { left: parseFloat(panel.style.left) || 0, top: parseFloat(panel.style.top) || 0,
+           w: r.width, h: r.height };
+    mode = m; sx = e.clientX; sy = e.clientY;
+    panel.classList.add("tgb-ai-drag");
+    document.addEventListener("mousemove", onMove);
+    document.addEventListener("mouseup", onUp);
+    e.preventDefault();
+  };
+  hd.addEventListener("mousedown", function (e) {
+    if (e.target.closest && e.target.closest("button")) return; // 按钮保持可点
+    down(e, "move");
+  });
+  grip.addEventListener("mousedown", function (e) { down(e, "resize"); });
+}
+function tgbAiChatSyncBot() {
+  const el = $("tgbAiChatBotName");
+  if (!el) return;
+  const name = String((TGB.draft && TGB.draft.name) || "").trim();
+  el.textContent = name || "未命名 Bot";
+  el.title = el.textContent;
+}
+function tgbAiChatSetPerm(perm) {
+  TGB.aiChatPerm = perm === "readonly" ? "readonly" : "full";
+  try { localStorage.setItem(TGB_AI_PERM_KEY, TGB.aiChatPerm); } catch (_) {}
+  tgbAiChatRender();
+}
+/* ---------- AI 聊天图片：选择 / 粘贴 / 拖入 / 预览 / 压缩 ---------- */
+const TGB_AI_MAX_IMGS = 6;
+function tgbAiChatDownscale(dataUrl) {
+  return new Promise(function (resolve) {
+    if (!dataUrl || dataUrl.length < 1600000) { resolve(dataUrl); return; }
+    const im = new Image();
+    im.onload = function () {
+      const MAX = 2048;
+      const k = Math.min(1, MAX / Math.max(im.width, im.height));
+      const cv = document.createElement("canvas");
+      cv.width = Math.max(1, Math.round(im.width * k));
+      cv.height = Math.max(1, Math.round(im.height * k));
+      cv.getContext("2d").drawImage(im, 0, 0, cv.width, cv.height);
+      try { resolve(cv.toDataURL("image/jpeg", 0.92)); } catch (_) { resolve(dataUrl); }
+    };
+    im.onerror = function () { resolve(dataUrl); };
+    im.src = dataUrl;
+  });
+}
+function tgbAiChatAddImgs(fileList) {
+  const files = Array.from(fileList || []).filter(function (f) {
+    return (f.type || "").indexOf("image/") === 0;
+  });
+  if (!files.length) { toast("请选择图片文件（PNG / JPG / WEBP / GIF）", "warn"); return; }
+  files.forEach(function (f) {
+    if (TGB.aiChatImgs.length >= TGB_AI_MAX_IMGS) {
+      toast("一次最多附带 " + TGB_AI_MAX_IMGS + " 张图片", "warn"); return;
+    }
+    const rd = new FileReader();
+    rd.onload = function () {
+      tgbAiChatDownscale(String(rd.result || "")).then(function (u) {
+        if (!u || TGB.aiChatImgs.length >= TGB_AI_MAX_IMGS) return;
+        TGB.aiChatImgs.push({ src: u, name: f.name || "Image.png" });
+        tgbAiChatRenderImgs();
+        const ta = $("tgbAiChatInput"); if (ta) ta.focus();
+      });
+    };
+    rd.readAsDataURL(f);
+  });
+}
+function tgbAiChatRenderImgs() {
+  const box = $("tgbAiChatImgs");
+  if (!box) return;
+  box.style.display = TGB.aiChatImgs.length ? "" : "none";
+  box.innerHTML = "";
+  TGB.aiChatImgs.forEach(function (it, i) {
+    const d = document.createElement("div");
+    d.className = "tgb-ai-img-thumb";
+    const im = document.createElement("img");
+    im.src = it.src; im.alt = it.name || "图片";
+    im.title = "点击查看大图";
+    im.addEventListener("click", function () { tgbAiChatPreview(it.src); });
+    const rm = document.createElement("button");
+    rm.type = "button"; rm.className = "tgb-ai-img-rm"; rm.textContent = "×";
+    rm.title = "移除图片";
+    rm.addEventListener("click", function () {
+      TGB.aiChatImgs.splice(i, 1);
+      tgbAiChatRenderImgs();
+    });
+    d.appendChild(im); d.appendChild(rm); box.appendChild(d);
+  });
+}
+function tgbAiChatPreview(src) {
+  if (!src) return;
+  const old = document.getElementById("tgbAiChatLb");
+  if (old) old.remove();
+  const lb = document.createElement("div");
+  lb.id = "tgbAiChatLb"; lb.className = "tgb-ai-lb";
+  const im = document.createElement("img");
+  im.src = src; im.alt = "图片预览";
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "tgb-ai-lb-close";
+  closeBtn.title = "关闭预览";
+  closeBtn.setAttribute("aria-label", "关闭预览");
+  closeBtn.innerHTML = '<i class="bi bi-x-lg"></i>';
+  const tip = document.createElement("div");
+  tip.className = "tgb-ai-lb-tip";
+  tip.textContent = "点右上角 ×、空白处或按 Esc 关闭";
+  lb.appendChild(im); lb.appendChild(closeBtn); lb.appendChild(tip);
+  const close = function () {
+    lb.remove();
+    document.removeEventListener("keydown", onKey);
+  };
+  const onKey = function (e) { if (e.key === "Escape") close(); };
+  closeBtn.addEventListener("click", function (e) { e.stopPropagation(); close(); });
+  lb.addEventListener("click", close);
+  document.addEventListener("keydown", onKey);
+  document.body.appendChild(lb);
+}
+function tgbAiChatRender() {
+  tgbAiChatSyncBot();
+  const ro = TGB.aiChatPerm === "readonly";
+  const roBtn = $("tgbAiChatPermRo"), fullBtn = $("tgbAiChatPermFull");
+  if (roBtn) roBtn.classList.toggle("on", ro);
+  if (fullBtn) fullBtn.classList.toggle("on", !ro);
+  const ta = $("tgbAiChatInput");
+  if (ta && !TGB.aiChatBusy) {
+    ta.placeholder = ro ? "询问当前画布或获取建议（可附图，只读不动画布）…" : "描述要新增或修改的功能…（可附图片）";
+  }
+  const box = $("tgbAiMsgs");
+  if (!box) return;
+  if (!TGB.aiChatMsgs.length) {
+    box.innerHTML = '<div class="tgb-ai-empty"><i class="bi bi-stars"></i>' +
+      "用一句话让 AI 帮你改画布，例如：<br>「加一个 /help 命令回复帮助菜单」<br>「把欢迎语改成包含用户名字」<br>「新增一个抽奖功能」<br>" +
+      '<small>AI 会结合当前画布节点输出修改后的完整画布，可 Ctrl+Z 撤销</small></div>';
+  } else {
+    box.innerHTML = TGB.aiChatMsgs.map(function (m) {
+      if (m.kind === "loading") {
+        return '<div class="tgb-ai-bubble bot loading"><span class="tgb-wiz-spin"></span> AI 正在修改画布…</div>';
+      }
+      if (m.kind === "err") {
+        return '<div class="tgb-ai-bubble bot err"><i class="bi bi-exclamation-triangle"></i> ' + tgbEsc(m.content) + "</div>";
+      }
+      const cls = m.role === "user" ? "me" : "bot";
+      let html = tgbEsc(m.content).replace(/\n/g, "<br>");
+      const imgs = Array.isArray(m.imgs) ? m.imgs : [];
+      if (imgs.length) {
+        html += '<div class="tgb-ai-b-imgs">' + imgs.map(function (u, i) {
+          return '<img class="tgb-ai-b-img" src="' + tgbEsc(u) + '" alt="图片' + (i + 1) + '">';
+        }).join("") + "</div>";
+      }
+      return '<div class="tgb-ai-bubble ' + cls + '">' + html + "</div>";
+    }).join("");
+    box.onclick = function (e) {
+      const im = e.target.closest && e.target.closest(".tgb-ai-b-img");
+      if (im) tgbAiChatPreview(im.src);
+    };
+  }
+  box.scrollTop = box.scrollHeight;
+}
+function tgbAiChatApply(graph) {
+  const _cid = (tgbCanvasCurrent() || {}).id || "main";
+  tgbSetGraph(tgbCanvasRekey(graph, _cid));
+  TGB.selectedId = ""; TGB.selectedIds = []; TGB.selectedEdge = "";
+  TGB.linkFrom = null; TGB.tmpWire = null;
+  TGB.panX = 0; TGB.panY = 0; TGB.scale = 1;
+  tgbRenderApp();
+  tgbMarkDirty();
+}
+function tgbAiChatSend() {
+  const ta = $("tgbAiChatInput");
+  const desc = ((ta && ta.value) || "").trim();
+  const imgs = TGB.aiChatImgs.slice();
+  const imgUrls = imgs.map(function (x) { return x.src; });
+  const ro = TGB.aiChatPerm === "readonly";
+  if (TGB.aiChatBusy) { toast(ro ? "AI 正在分析画布，请稍候…" : "AI 正在修改画布，请稍候…", "ok"); return; }
+  if (!desc && !imgs.length) {
+    toast(ro ? "请输入要咨询的问题，或附上一张图片" : "请先描述要新增或修改的功能，或附上一张图片", "err");
+    if (ta) ta.focus(); return;
+  }
+  if (!TGB.draft) { toast("请先打开或新建一个 Bot", "err"); return; }
+  const aiDesc = desc || (ro ? "请参考所附图片分析当前画布" : "请参考所附图片修改当前画布");
+  const hist = TGB.aiChatMsgs.filter(function (m) { return !m.kind && m.content; }).slice(-6)
+    .map(function (m) { return { role: m.role, content: m.content }; });
+  TGB.aiChatMsgs.push({ role: "user", content: desc || "（见图）", imgs: imgs.length ? imgUrls : undefined });
+  TGB.aiChatMsgs.push({ role: "assistant", content: "", kind: "loading" });
+  TGB.aiChatBusy = true;
+  const sendBtn = $("tgbAiChatSend");
+  if (sendBtn) { sendBtn.disabled = true; sendBtn.innerHTML = '<span class="tgb-wiz-spin"></span>'; }
+  if (ta) ta.value = "";
+  TGB.aiChatImgs = [];
+  tgbAiChatRenderImgs();
+  tgbAiChatRender();
+  const body = { graph: tgbGraph(), desc: aiDesc, history: hist, images: imgUrls,
+    bot_name: TGB.draft.name || "", bot_type: TGB.draft.bot_type || "" };
+  const path = ro ? "/api/tgbot/ai_consult" : "/api/tgbot/ai_edit";
+  tgbApi(path, body, "POST")
+    .then(function (d) {
+      TGB.aiChatBusy = false;
+      if (sendBtn) { sendBtn.disabled = false; sendBtn.innerHTML = '<i class="bi bi-arrow-up"></i>'; }
+      TGB.aiChatMsgs.pop();                      // 移除 loading 气泡
+      if (!d || !d.ok) {
+        TGB.aiChatMsgs.pop();                    // 本次请求未生效，用户消息也不留在上下文
+        let errMsg = (d && d.error) || (ro ? "AI 咨询失败，请稍后重试" : "AI 修改失败，请稍后重试");
+        // 只读接口 404 → 后端未重启，明确提示，绝不误走可改画布的 ai_edit
+        if (ro && /服务请求失败|HTTP 404|404/.test(errMsg)) {
+          errMsg = "只读咨询接口未生效，请重启 5001 服务后重试（当前不会改动画布）";
+        }
+        TGB.aiChatMsgs.push({ role: "assistant", kind: "err", content: errMsg });
+        tgbAiChatRender();
+        return;
+      }
+      if (ro) {
+        // 只读：仅展示 AI 的回答 / 建议，绝不套用画布、不标记脏数据
+        TGB.aiChatMsgs.push({ role: "assistant", content: (d.answer || "（无回答）") +
+          "\n（只读模式 · 未改动画布；如需 AI 直接修改，可切到「全部权限」）" });
+        tgbAiChatRender();
+        return;
+      }
+      const draft = d.draft || {};
+      tgbAiChatApply(draft.graph || { nodes: [], edges: [] });
+      const warns = String(d.warning || "").trim();
+      const txt = (draft.summary || "已按要求修改画布") +
+        "\n" + (draft.node_count || 0) + " 个节点 · " + (draft.edge_count || 0) + " 条连线" +
+        (warns ? "\n⚠ " + warns : "") +
+        "\n（可 Ctrl+Z 撤销，点「保存」后生效）";
+      TGB.aiChatMsgs.push({ role: "assistant", content: txt });
+      tgbAiChatRender();
+      toast("AI 已修改画布，可 Ctrl+Z 撤销，记得保存", "ok");
+    });
 }
 
 /* ---------------- 侧栏初始化 ---------------- */
